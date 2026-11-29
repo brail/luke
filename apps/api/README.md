@@ -662,6 +662,35 @@ Creating a migration is a workflow of its own, not a single command: see [`docs/
 `schema.prisma` itself holds only the `generator` and `datasource` blocks.
 <!-- luke-docs:end:database -->
 
+### Concurrent writes
+
+A write derived from a read must hold what it read until it commits (`CLAUDE.md`, Development
+Patterns 3): under READ COMMITTED a `$transaction` alone holds nothing. The shapes in use (#249):
+
+- **The condition is on the row being written**: a conditional write, the condition in the
+  `where`, then its count, or Prisma's P2025 (`isRecordNotFound`): `cancelMilestone`, a reorder's
+  `updateMany` with `groupId`.
+- **The check spans statements on one row**: lock the row first, then read it again under the
+  lock (`lockRow`, `lockUserEmail`, `SELECT … FOR NO KEY UPDATE`): `assignUser`, the bill of
+  materials save, `uncancelMilestone`.
+- **The invariant spans rows**: an advisory lock (`acquireLastAdminLock`,
+  `acquireCalendarFreezeLock`) or one parent row. Collection layout writers that place rows or
+  groups, or write several, run in `inLayoutTransaction`: one lock per layout, its brand and season
+  first (the order `purge` takes them), with a 15 s timeout. A single-row writer takes only
+  `lockRow`, and nothing takes the layout lock after a row lock.
+- **A source the transaction copies but does not write**: lock what the copy depends on
+  `FOR SHARE` (the target parameter sets of a copy from season), or, for a snapshot across several
+  reads, read it in one `RepeatableRead` read-only transaction, which needs no retry. No code does
+  the latter yet.
+- **Not** `Serializable` or `RepeatableRead` for read → validate → write: there is no retry helper.
+
+Locks are taken in one order wherever they combine: parents before children (brand and season, then
+layout, then row; last-admin and AppConfig write locks, then user row, then credential or links). An audit row written through `tx` fails the change with it
+(#304). Every held site has a concurrency test: `whileHeld` (`test/helpers/heldTransaction.ts`)
+holds the lock on its own connection, proves the other side waits on it, commits a competing write
+and checks what the waiter did; holding a parent and then a child in `meanwhile` proves the lock
+order, since a writer that took them the other way round would deadlock.
+
 ### All-day event dates
 
 An all-day event is stored at the UTC midnight of its date. The API refuses any write that would leave an all-day row off midnight — moving only one end of a row already stored that way included — and refuses to clone one; older clients wrote the local midnight of whoever entered the event. `db:fix-allday-dates` rereads every all-day row in `Europe/Rome` and moves it to the UTC midnight of that day — the day a user in Rome picked, wrong only for a row entered from another zone — then resyncs the affected Google calendars (`--no-sync` skips that). Read the `--dry-run` list before applying it, and run it before users edit on a web that reads the stored date: changing such a row's dates in the event form writes the dates it shows, a day early for a row entered in Rome; a save that leaves them alone keeps them. The image pins `TZ=UTC`, so in the API container the compiled script takes the zone on its own command line:
