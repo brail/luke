@@ -616,8 +616,18 @@ function emit(write: () => void): void {
 }
 
 interface AuditWriteOptions {
+  /** Re-throw a failed write whatever the action. Implied by `tx`. */
   required?: boolean;
   tx?: Pick<PrismaClient, 'auditLog'>;
+}
+
+/**
+ * Whether a failed write must reach the caller. Always inside a transaction (#304, owner #114 a):
+ * the failed INSERT has aborted it, so swallowing the error would let the callback return, COMMIT
+ * roll back without an error, and the caller answer success for a change that was lost.
+ */
+function mustRethrow(options: AuditWriteOptions, actions: readonly string[]): boolean {
+  return !!options.tx || !!options.required || actions.some(action => CRITICAL_AUDIT_ACTIONS.has(action));
 }
 
 /** The stored row of `params`, its metadata sanitised. */
@@ -638,17 +648,18 @@ function auditRow(ctx: AuditContext, params: AuditParams): Prisma.AuditLogCreate
 /**
  * Persists an audit event to the database and emits a structured Pino log entry.
  * Metadata is sanitised before storage; keys matching sensitive patterns are redacted.
- * A failed write is logged and swallowed, except for actions in `CRITICAL_AUDIT_ACTIONS` and when
- * the caller passes `required: true`: then it is re-thrown, surfacing the compliance risk — and, in
- * a transaction, rolling back the change the row was meant to record.
+ * A failed write is logged and swallowed, except inside a transaction (`tx`), for actions in
+ * `CRITICAL_AUDIT_ACTIONS` and when the caller passes `required: true`: then it is re-thrown,
+ * surfacing the compliance risk — and, in a transaction, failing the change the row was meant to
+ * record (`mustRethrow`).
  *
  * @param ctx - Prisma (or a transaction client), and the session, trace, request and logger when
  *   there are any. See `AuditContext`.
  * @param params - Audit event details.
- * @param options.required - Re-throw a failed write whatever the action.
+ * @param options.required - Re-throw a failed write whatever the action (implied by `tx`).
  * @param options.tx - The transaction client that writes the row, so that it commits or rolls back
  *   with the change it records; without it, `ctx.prisma` writes it.
- * @throws If the DB write fails and the action is critical or the write required.
+ * @throws If the DB write fails inside a transaction, or the action is critical or the write required.
  */
 export async function logAudit(
   ctx: AuditContext,
@@ -666,9 +677,7 @@ export async function logAudit(
     await (options.tx ?? ctx.prisma).auditLog.create({ data });
   } catch (error) {
     emit(() => log.error({ traceId: ctx.traceId, err: error, action: params.action }, 'Failed to log audit event'));
-    if (options.required || CRITICAL_AUDIT_ACTIONS.has(params.action)) {
-      throw error;
-    }
+    if (mustRethrow(options, [params.action])) throw error;
     return;
   }
 
@@ -686,7 +695,8 @@ export async function logAudit(
 
 /**
  * `logAudit` for several rows in one insert, for a write that records many changes at once. Same
- * sanitising and failure rule: re-thrown when the write is required or any row's action is critical.
+ * sanitising and failure rule (`mustRethrow`): re-thrown in a transaction, when required, or when any
+ * row's action is critical.
  * No rows, no write.
  */
 export async function logAuditMany(
@@ -704,9 +714,7 @@ export async function logAuditMany(
     await (options.tx ?? ctx.prisma).auditLog.createMany({ data });
   } catch (error) {
     emit(() => log.error({ traceId: ctx.traceId, err: error, actions }, 'Failed to log audit events'));
-    if (options.required || rows.some(row => CRITICAL_AUDIT_ACTIONS.has(row.action))) {
-      throw error;
-    }
+    if (mustRethrow(options, actions)) throw error;
     return;
   }
 

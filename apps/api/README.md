@@ -259,7 +259,10 @@ retention sweep keeps them for `auditLog.criticalRetentionDays` instead of
 default retention: the access change each makes is in the rows above. A row is
 written through the `tx` option of `logAudit` or `logAuditMany` (several rows in
 one insert); the Semgrep rule `luke-audit-row-transaction` refuses either inside a
-`$transaction` callback without it.
+`$transaction` callback without it. A row written through `tx` that cannot be stored
+fails the transaction, whatever its action: the change it records is not committed
+and the caller gets the error (#304). Outside a transaction only a critical or
+`required` row does.
 
 The initial access snapshot (`src/lib/accessSnapshot.ts`) is the state these rows are folded
 over: one `ACCESS_SNAPSHOT` row per user, team, membership, per-person share, event with functions

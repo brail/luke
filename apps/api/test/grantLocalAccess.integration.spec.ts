@@ -250,8 +250,8 @@ describe('a failed audit write', () => {
     const earlier = await prisma.userToken.create({
       data: { userId: user.id, type: 'RESET', tokenHash: 'earlier-link', expiresAt: new Date(Date.now() + 60_000) },
     });
-    // The real `logAudit`, writing to a store that refuses: an ordinary action would be swallowed,
-    // so this fails only if the command requires the write.
+    // The real `logAudit`, writing to a store that refuses: a row written through `tx` fails the
+    // change with it (#304), so the issuance must roll back whole.
     const realLogAudit = auditLog.logAudit;
     vi.spyOn(auditLog, 'logAudit').mockImplementation((ctx, params, options) =>
       realLogAudit(ctx, params, {
