@@ -194,9 +194,8 @@ export async function filterAllowedBrandIds(
 // nonexistent id isn't a permission problem.
 //
 // Chains: layout → `brandId` (0 hop) · group and row → `collectionLayout.brandId`
-// (1 hop, `collectionLayoutId` is denormalized on the row) · quotation →
-// `row.collectionLayout.brandId` (2 hop) · season calendar and pricing parameter set → `brandId`
-// (0 hop) · calendar event and planning group → `calendar.brandId` (1 hop).
+// (1 hop, `collectionLayoutId` is denormalized on the row) · season calendar and pricing parameter
+// set → `brandId` (0 hop) · calendar event and planning group → `calendar.brandId` (1 hop).
 
 /** Layout, by `collectionLayoutId`. */
 export async function resolveLayoutBrandAccess(
@@ -253,30 +252,6 @@ export async function resolveRowBrandAccess(ctx: BrandScopeCtx, rowId: string) {
 
   await assertBrandAccess(ctx, row.collectionLayout.brandId);
   return row;
-}
-
-/** Quotation, by `quotationId`. */
-export async function resolveQuotationBrandAccess(
-  ctx: BrandScopeCtx,
-  quotationId: string
-) {
-  const quotation = await ctx.prisma.collectionRowQuotation.findUnique({
-    where: { id: quotationId },
-    select: {
-      id: true,
-      rowId: true,
-      row: { select: { collectionLayout: { select: { brandId: true } } } },
-    },
-  });
-  if (!quotation) {
-    throw new TRPCError({
-      code: 'NOT_FOUND',
-      message: 'Quotazione non trovata',
-    });
-  }
-
-  await assertBrandAccess(ctx, quotation.row.collectionLayout.brandId);
-  return quotation;
 }
 
 /**

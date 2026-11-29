@@ -13,6 +13,8 @@ import {
 import { imageFetchLimiter } from '../lib/export/concurrency.js';
 import { PERSON_REFERENCE_SELECT } from '../lib/personReference.js';
 
+import { inLayoutTransaction } from './collectionLayout.service.js';
+
 // ─── Return types ─────────────────────────────────────────────────────────────
 
 /** The author of a revision as its pages show it: the name, nothing that identifies the account. */
@@ -137,10 +139,10 @@ export async function createRevision(
     );
   }
 
-  const detail = await prisma.$transaction(async tx => {
-    // Raw SQL exception: a transaction-scoped advisory lock. Under READ COMMITTED the `_max` read holds
-    // nothing, so without it two revisions of a layout take the same number.
-    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`collection-layout-revision:${input.collectionLayoutId}`}))`;
+  // Under the layout lock (#249): a revision marks every row revised, so it is a multi-row writer;
+  // the lock also serializes revisions of the layout, so two cannot take the same number (under READ
+  // COMMITTED the `_max` read alone holds nothing). A 2000-row layout takes about 1 s.
+  const detail = await inLayoutTransaction(prisma, input.collectionLayoutId, async tx => {
 
     // Next revision number (0-indexed)
     const aggregate = await tx.collectionLayoutRevision.aggregate({
@@ -247,8 +249,7 @@ export async function createRevision(
         },
       },
     });
-  // A 2000-row layout takes about 1 s; the timeout also covers the wait for the numbering lock.
-  }, { timeout: 15_000 }) as unknown as RevisionDetail;
+  }) as unknown as RevisionDetail;
 
   return { revision: detail, missingPhotoRowIds };
 }

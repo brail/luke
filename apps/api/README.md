@@ -542,7 +542,7 @@ values in the environment table below, and no configuration file is read. Ration
 | `brand.*` | Brand management (CRUD, soft delete, logo upload, hard delete, purge of an inactive test brand with its data) |
 | `catalog.*` | Master Brand/Season lists for context selection, filtered by the user's allowlist |
 | `collectionCatalog.*` | Collection catalog items |
-| `collectionLayout.*` | Collection plan — layout, groups, rows, quotations, drag-and-drop ordering |
+| `collectionLayout.*` | Collection plan — layout, groups, rows, quotations (saved with the row), drag-and-drop ordering |
 | `collectionLayoutRevision.*` | Collection plan revisions (ISO 9001 snapshots) |
 | `company.*` | Company profile, functions, teams and brand scopes |
 | `config.*` | AppConfig keys — centralized runtime configuration |

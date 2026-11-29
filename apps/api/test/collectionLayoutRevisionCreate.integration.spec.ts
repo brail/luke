@@ -23,7 +23,7 @@ import { createRevision } from '../src/services/collectionLayoutRevision.service
 import { resolveDefaultPlanningGroupId } from '../src/services/seasonCalendar.service';
 
 import { createCallerWithSession, createTestUser, setupTestDb } from './helpers';
-import { whileHeld } from './helpers/heldTransaction';
+import { holdRow, whileHeld } from './helpers/heldTransaction';
 
 import type { UserSession } from '../src/lib/auth';
 
@@ -116,12 +116,12 @@ describe('createRevision', () => {
       prisma
     );
 
-  it('waits on the numbering lock, then numbers after what the holder committed', async () => {
+  it('waits on the layout lock, then numbers after what the holder committed', async () => {
     const { id } = await newLayout();
     await snapshot(id);
 
     const outcome = await whileHeld(
-      holder => holder.query('SELECT pg_advisory_xact_lock(hashtext($1))', [`collection-layout-revision:${id}`]),
+      holdRow('collection_layouts', id),
       () => snapshot(id),
       holder =>
         holder.query(

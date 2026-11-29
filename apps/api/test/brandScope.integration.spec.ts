@@ -54,7 +54,6 @@ const outRes = {
   layoutId: '',
   groupId: '',
   rowId: '',
-  quotationId: '',
   revisionId: '',
 };
 
@@ -113,7 +112,7 @@ beforeAll(async () => {
     });
     const group = await asAdmin.collectionLayout.groups.create({
       collectionLayoutId: layout.id,
-      data: { name: 'Gruppo', order: 0 },
+      data: { name: 'Gruppo' },
     });
     const row = await asAdmin.collectionLayout.rows.create({
       groupId: group.id,
@@ -131,11 +130,6 @@ beforeAll(async () => {
   outRes.layoutId = built.layoutId;
   outRes.groupId = built.groupId;
   outRes.rowId = built.rowId;
-
-  const quotation = await asAdmin.collectionLayout.quotations.create({
-    rowId: outRes.rowId,
-  });
-  outRes.quotationId = quotation.id;
 
   // The revision by hand: `create` validates `revisionTypeValue` against a catalog
   // that this spec has no reason to seed.
@@ -393,7 +387,7 @@ describe('brand scope — indirect resources', () => {
     ['groups.create', () =>
       as().collectionLayout.groups.create({
         collectionLayoutId: outRes.layoutId,
-        data: { name: 'X', order: 0 },
+        data: { name: 'X' },
       })],
     ['groups.update', () =>
       as().collectionLayout.groups.update({ groupId: outRes.groupId, data: { name: 'X' } })],
@@ -423,17 +417,6 @@ describe('brand scope — indirect resources', () => {
       as().collectionLayout.rows.bulkAssignPlanningGroup({
         rowIds: [outRes.rowId],
         planningGroupId: randomUUID(),
-      })],
-    ['quotations.create', () =>
-      as().collectionLayout.quotations.create({ rowId: outRes.rowId })],
-    ['quotations.update', () =>
-      as().collectionLayout.quotations.update({ quotationId: outRes.quotationId, data: {} })],
-    ['quotations.delete', () =>
-      as().collectionLayout.quotations.delete({ quotationId: outRes.quotationId })],
-    ['quotations.reorder', () =>
-      as().collectionLayout.quotations.reorder({
-        rowId: outRes.rowId,
-        orderedIds: [outRes.quotationId],
       })],
     ['updateSettings', () =>
       as().collectionLayout.updateSettings({ collectionLayoutId: outRes.layoutId })],
@@ -522,49 +505,36 @@ describe('brand scope — copyFromSeason', () => {
 
 describe('reorder — the ids must belong to the parent', () => {
   /**
-   * A different class of bug from brand scope, found alongside it. `reorder` took the
-   * list of ids and ran `update({ where: { id } })` on each, without filtering
-   * on the parent: a legitimate `rowId` was enough to reorder another user's row's
-   * quotations. The brand guard doesn't catch it, because the `rowId` passed
-   * really is yours.
+   * A different class of bug from brand scope, found alongside it: `reorder` once ran
+   * `update({ where: { id } })` on each id it was given, so a legitimate parent id was enough to
+   * reorder another parent's children. The brand guard doesn't catch it, because the parent passed
+   * really is yours. A row reorder now takes exactly its group's rows (#249).
    */
-  it('a quotation of another row is not touched', async () => {
+  it('a row of another group is refused and not touched', async () => {
     const asAdmin = createCallerWithSession(adminSession);
-
-    // Two distinct rows, each with its own quotation.
-    const mine = await asAdmin.collectionLayout.rows.create({
-      groupId: outRes.groupId,
+    const other = await asAdmin.collectionLayout.groups.create({
+      collectionLayoutId: outRes.layoutId,
+      data: { name: 'Altro' },
+    });
+    const foreign = await asAdmin.collectionLayout.rows.create({
+      groupId: other.id,
       gender: 'MAN',
-      line: 'Mia',
+      line: 'Altrui',
       status: COLLECTION_STATUS[0],
       productCategory: 'TEST',
       skuForecast: null,
       qtyForecast: null,
     });
-    const mineQuotation = await asAdmin.collectionLayout.quotations.create({
-      rowId: mine.id,
-    });
-    const foreignQuotation = await asAdmin.collectionLayout.quotations.create({
-      rowId: outRes.rowId,
-    });
+    const own = await prisma.collectionLayoutRow.findMany({ where: { groupId: outRes.groupId }, select: { id: true } });
+    const before = await prisma.collectionLayoutRow.findUniqueOrThrow({ where: { id: foreign.id }, select: { order: true, groupId: true } });
 
-    const before = await prisma.collectionRowQuotation.findUnique({
-      where: { id: foreignQuotation.id },
-      select: { order: true, rowId: true },
-    });
+    // The group's own rows, with the other group's row slipped in at position 0.
+    await expect(asAdmin.collectionLayout.rows.reorder({
+      groupId: outRes.groupId,
+      orderedIds: [foreign.id, ...own.map(r => r.id)],
+    })).rejects.toMatchObject({ code: 'CONFLICT' });
 
-    // Reordering "my" row, but slipping the other user's quotation into the list at
-    // position 0 — which is what would change its order.
-    await asAdmin.collectionLayout.quotations.reorder({
-      rowId: mine.id,
-      orderedIds: [foreignQuotation.id, mineQuotation.id],
-    });
-
-    const after = await prisma.collectionRowQuotation.findUnique({
-      where: { id: foreignQuotation.id },
-      select: { order: true, rowId: true },
-    });
-
-    expect(after).toEqual(before);
+    expect(await prisma.collectionLayoutRow.findUniqueOrThrow({ where: { id: foreign.id }, select: { order: true, groupId: true } }))
+      .toEqual(before);
   });
 });

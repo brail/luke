@@ -44,7 +44,13 @@ function buildFakePrisma(opts: FakePrismaOpts = {}) {
         brandId: opts.layoutBrandId ?? 'brand-1',
         seasonId: opts.layoutSeasonId ?? 'season-1',
       })),
+      // `lockLayout`: the layout's scope, then its row locks (the locked row comes back).
+      findUnique: vi.fn(async () => ({
+        brandId: opts.layoutBrandId ?? 'brand-1',
+        seasonId: opts.layoutSeasonId ?? 'season-1',
+      })),
     },
+    $queryRaw: vi.fn(async () => [{ id: LAYOUT_ID }]),
     planningGroup: {
       findUnique: vi.fn(async () =>
         opts.planningGroupExists === false

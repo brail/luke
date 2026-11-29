@@ -105,7 +105,7 @@ beforeAll(async () => {
   layoutId = layout.id;
   const group = await asAdmin().collectionLayout.groups.create({
     collectionLayoutId: layout.id,
-    data: { name: 'Gruppo', order: 0 },
+    data: { name: 'Gruppo' },
   });
   groupId = group.id;
 
@@ -746,7 +746,7 @@ async function createIsolatedLayout(): Promise<{ layoutId: string; groupId: stri
   });
   const group = await asAdmin().collectionLayout.groups.create({
     collectionLayoutId: layout.id,
-    data: { name: 'Gruppo', order: 0 },
+    data: { name: 'Gruppo' },
   });
   return { layoutId: layout.id, groupId: group.id };
 }

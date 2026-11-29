@@ -53,7 +53,7 @@ beforeAll(async () => {
     prisma.season.create({ data: { code: `DS${uid}`, name: `Duplicate Season ${uid}`, year: 2034, isActive: true } }),
   ]);
   const layout = await asAdmin().collectionLayout.getOrCreate({ brandId: brand.id, seasonId: season.id, availableGenders: ['MAN'] });
-  groupId = (await asAdmin().collectionLayout.groups.create({ collectionLayoutId: layout.id, data: { name: 'Gruppo', order: 0 } })).id;
+  groupId = (await asAdmin().collectionLayout.groups.create({ collectionLayoutId: layout.id, data: { name: 'Gruppo' } })).id;
 });
 
 describe('rows.duplicate — quotations', () => {

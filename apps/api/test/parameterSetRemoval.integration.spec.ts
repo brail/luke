@@ -77,7 +77,7 @@ beforeEach(async () => {
   });
   const group = await admin.collectionLayout.groups.create({
     collectionLayoutId: layout.id,
-    data: { name: 'Gruppo', order: 0 },
+    data: { name: 'Gruppo' },
   });
   const row = await admin.collectionLayout.rows.create({
     groupId: group.id,
@@ -93,6 +93,9 @@ beforeEach(async () => {
 
 const remove = () =>
   admin.pricing.parameterSets.remove({ id: setId, brandId, seasonId });
+/** A quotation on the row linked to the set, saved as the row drawer saves it. */
+const linkQuotation = () =>
+  admin.collectionLayout.rows.update({ rowId, data: { quotations: [{ pricingParameterSetId: setId }] } });
 const linkedQuotations = () =>
   prisma.collectionRowQuotation.count({
     where: { pricingParameterSetId: setId },
@@ -105,10 +108,7 @@ describe('removing a parameter set in use', () => {
     prisma.pricingParameterSet.delete({ where: { id: setId } }).catch((e: unknown) => e);
 
   it('the database names the quotation key when the set is deleted', async () => {
-    await admin.collectionLayout.quotations.create({
-      rowId,
-      pricingParameterSetId: setId,
-    });
+    await linkQuotation();
 
     expect(isForeignKeyViolation(await directDelete(), FOREIGN_KEYS.quotationParameterSet)).toBe(true);
   });
@@ -153,10 +153,7 @@ describe('removing a parameter set in use', () => {
   });
 
   it('a set used by a quotation is refused, and the quotation stays linked', async () => {
-    await admin.collectionLayout.quotations.create({
-      rowId,
-      pricingParameterSetId: setId,
-    });
+    await linkQuotation();
 
     await expect(remove()).rejects.toMatchObject({
       code: 'CONFLICT',
@@ -222,11 +219,18 @@ describe('removing a parameter set while a quotation links to it', () => {
     ]);
   };
 
-  it('delete first: a quotation write waits on the foreign key, then gets the check answer', async () => {
+  it('delete first: a new row with a quotation waits on the foreign key, gets the check answer, and is not created', async () => {
+    const { groupId } = await prisma.collectionLayoutRow.findUniqueOrThrow({ where: { id: rowId }, select: { groupId: true } });
     const outcome = await whileHeld(deleteSet, () =>
-      admin.collectionLayout.quotations.create({
-        rowId,
-        pricingParameterSetId: setId,
+      admin.collectionLayout.rows.create({
+        groupId,
+        gender: 'MAN',
+        line: 'New',
+        status: COLLECTION_STATUS[0],
+        productCategory: 'TEST',
+        skuForecast: null,
+        qtyForecast: null,
+        quotations: [{ pricingParameterSetId: setId }],
       })
     );
 
@@ -234,9 +238,7 @@ describe('removing a parameter set while a quotation links to it', () => {
       status: 'rejected',
       reason: { code: 'BAD_REQUEST' },
     });
-    expect(
-      await prisma.collectionRowQuotation.count({ where: { rowId } })
-    ).toBe(0);
+    expect(await prisma.collectionLayoutRow.count({ where: { groupId, line: 'New' } })).toBe(0);
   });
 
   it('delete first: the row drawer save waits, gets the check answer, and rolls back whole', async () => {
@@ -267,10 +269,7 @@ describe('removing a parameter set while a quotation links to it', () => {
   });
 
   it('a set a row uses cannot go, so the row keeps its link and still duplicates', async () => {
-    await admin.collectionLayout.quotations.create({
-      rowId,
-      pricingParameterSetId: setId,
-    });
+    await linkQuotation();
 
     await expect(
       prisma.$executeRaw`DELETE FROM pricing_parameter_sets WHERE id = ${setId}`

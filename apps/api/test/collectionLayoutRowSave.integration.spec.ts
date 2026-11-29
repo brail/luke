@@ -3,8 +3,7 @@
  * sync quotations + phase + planning group within the same row transaction,
  * with a single consolidated audit for the row (plus one for each quotation
  * touched, as before) — instead of the immediate mutations the drawer used to
- * call (`quotations.create/update/delete`, which still exist but have no UI
- * caller, and `rows.changePhase`, removed) that wrote to the DB regardless of
+ * call (`quotations.create/update/delete` and `rows.changePhase`, both removed) that wrote to the DB regardless of
  * the drawer's Save/Cancel.
  *
  * Covers: quotation sync (create/update/delete by diff), a quotation id
@@ -65,7 +64,7 @@ beforeAll(async () => {
   });
   const group = await asAdmin().collectionLayout.groups.create({
     collectionLayoutId: layout.id,
-    data: { name: 'Gruppo', order: 0 },
+    data: { name: 'Gruppo' },
   });
   groupId = group.id;
 

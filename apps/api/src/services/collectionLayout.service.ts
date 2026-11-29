@@ -373,6 +373,9 @@ export async function copyFromSeason(
   let layoutId: string;
   try {
     layoutId = await prisma.$transaction(async tx => {
+      // Brand and season first, as `purge` takes them, then the layout: the copy may go on to create
+      // the target calendar (#249).
+      await lockLayoutParents(tx, toBrandId, toSeasonId);
       const layout = await copyTarget(tx, toBrandId, toSeasonId, {
         availableGenders: source.availableGenders,
         hiddenColumns: hiddenColumns ?? Prisma.DbNull,
@@ -382,10 +385,13 @@ export async function copyFromSeason(
         where: { calendar: { brandId: toBrandId, seasonId: toSeasonId } },
         select: { id: true, name: true, isDefault: true },
       });
-      const parameterSets = await tx.pricingParameterSet.findMany({
-        where: { brandId: toBrandId, seasonId: toSeasonId },
-        select: { id: true, name: true, purchaseCurrency: true, sellingCurrency: true },
-      });
+      // Held until the commit, and only the sets this read locked (#249): a currency changed meanwhile
+      // waits for the copy, so the amounts kept match the currency committed with them; a set
+      // created meanwhile is simply not a target. Raw SQL exception: a row lock (`FOR SHARE`,
+      // as `lockActiveFunctions`) inside an interactive transaction.
+      const parameterSets = await tx.$queryRaw<(TargetSet & { name: string })[]>(Prisma.sql`
+        SELECT id, name, "purchaseCurrency", "sellingCurrency" FROM pricing_parameter_sets
+        WHERE "brandId" = ${toBrandId} AND "seasonId" = ${toSeasonId} FOR SHARE`);
       const planningGroupByName = new Map(planningGroups.map(pg => [pg.name, pg.id]));
       const setByName = new Map(parameterSets.map(ps => [ps.name, ps]));
       // A row in the default group (matched by `isDefault`, never by name: #128), or in a group of a
@@ -405,10 +411,7 @@ export async function copyFromSeason(
           groupId,
           planningGroupId: (planningGroup.isDefault ? undefined : planningGroupByName.get(planningGroup.name))
             ?? (defaultPlanningGroupId ??= await resolveDefaultPlanningGroupId(toBrandId, toSeasonId, tx)),
-          phaseId: null,
-          pictureKey: null,
-          completedAt: null,
-          lastRevisedAt: null,
+          ...NEW_ROW_STATE,
         });
       }
 
@@ -440,7 +443,7 @@ export async function copyFromSeason(
 // ─────────────────────────────────────────────────────────────────
 
 /**
- * Creates a new group in the given collection layout.
+ * Creates a new group, last in the given collection layout (under `lockLayout`).
  *
  * @throws {TRPCError} NOT_FOUND if the layout does not exist.
  */
@@ -449,33 +452,16 @@ export async function createGroup(
   input: CollectionGroupInput,
   prisma: PrismaClient
 ): Promise<CollectionGroup> {
-  const layout = await prisma.collectionLayout.findUnique({
-    where: { id: collectionLayoutId },
-  });
-
-  if (!layout) {
-    throw new TRPCError({
-      code: 'NOT_FOUND',
-      message: 'Collection layout non trovato',
+  return inLayoutTransaction(prisma, collectionLayoutId, async tx => {
+    const { _max } = await tx.collectionGroup.aggregate({ where: { collectionLayoutId }, _max: { order: true } });
+    return tx.collectionGroup.create({
+      data: { collectionLayoutId, name: input.name, order: placedLast(_max.order), skuBudget: input.skuBudget ?? null },
     });
-  }
-
-  const existingCount = await prisma.collectionGroup.count({
-    where: { collectionLayoutId },
-  });
-
-  return prisma.collectionGroup.create({
-    data: {
-      collectionLayoutId,
-      name: input.name,
-      order: input.order ?? existingCount,
-      skuBudget: input.skuBudget ?? null,
-    },
   });
 }
 
 /**
- * Updates an existing group's name, order, or SKU budget.
+ * Updates an existing group's name or SKU budget (its order is the server's: #249).
  *
  * @throws {TRPCError} NOT_FOUND if the group does not exist.
  */
@@ -501,7 +487,6 @@ export async function updateGroup(
     where: { id: groupId },
     data: {
       ...(input.name !== undefined && { name: input.name }),
-      ...(input.order !== undefined && { order: input.order }),
       ...('skuBudget' in input && { skuBudget: input.skuBudget }),
     },
   });
@@ -529,7 +514,11 @@ export async function deleteGroup(
   }
   await assertUnlocked('COLLECTION_LAYOUT', group.collectionLayoutId, userId, prisma);
 
-  await prisma.collectionGroup.delete({ where: { id: groupId } });
+  // Its rows go with it (cascade): a multi-row write, under the layout lock.
+  await inLayoutTransaction(prisma, group.collectionLayoutId, async tx => {
+    const { count } = await tx.collectionGroup.deleteMany({ where: { id: groupId } });
+    if (count === 0) throw new TRPCError({ code: 'NOT_FOUND', message: 'Gruppo non trovato' });
+  });
 }
 
 // ─────────────────────────────────────────────────────────────────
@@ -541,15 +530,17 @@ type RowWrite = Omit<CollectionLayoutRowInput, 'removePicture' | 'pendingPicture
   & { pictureKey?: string | null };
 
 /**
- * Creates a new row in the specified group. Validates that the gender is allowed by the
+ * Creates a new row, last in the specified group. Validates that the gender is allowed by the
  * layout's availableGenders filter.
  *
+ * @param prisma - A transaction holding `lockLayout` on the group's layout: the group then cannot
+ *   go, and the order holds.
  * @throws {TRPCError} NOT_FOUND if the group does not exist.
  * @throws {TRPCError} BAD_REQUEST if the gender is not in the layout's allowed set.
  */
 export async function createRow(
   input: RowWrite,
-  prisma: PrismaClient | Prisma.TransactionClient,
+  prisma: Prisma.TransactionClient,
   userId: string
 ): Promise<RowWithVendor> {
   const group = await prisma.collectionGroup.findUnique({
@@ -574,11 +565,7 @@ export async function createRow(
     });
   }
 
-  const existingCount = await prisma.collectionLayoutRow.count({
-    where: { groupId: input.groupId },
-  });
-
-  const { order, planningGroupId, ...rowData } = input;
+  const { planningGroupId, ...rowData } = input;
   if (planningGroupId) {
     await assertPlanningGroupInLayoutScope(group.collectionLayoutId, planningGroupId, prisma);
   }
@@ -592,7 +579,7 @@ export async function createRow(
     data: {
       collectionLayoutId: group.collectionLayoutId,
       planningGroupId: resolvedPlanningGroupId,
-      order: order ?? existingCount,
+      order: await nextRowOrder(prisma, input.groupId),
       gender: rowData.gender,
       vendorId: rowData.vendorId ?? null,
       line: rowData.line,
@@ -627,6 +614,84 @@ export async function lockRow(tx: Prisma.TransactionClient, rowId: string): Prom
 }
 
 /**
+ * Holds a brand and a season against a purge until the transaction commits, before a layout of
+ * theirs is locked or created: `purge` locks them `FOR UPDATE`, then their layouts, so taking them in
+ * the same order means a writer that goes on to create the season calendar cannot close a cycle
+ * with it (#249). SHARE keeps them unchanged without blocking other holders of the same lock; a
+ * brand or season edit waits for the commit. A brand or season already gone locks nothing: the
+ * caller's own lock or foreign key then answers NOT_FOUND.
+ * Raw SQL exception: row locks (`FOR SHARE`), which the ORM cannot express, inside an interactive
+ * transaction.
+ */
+export async function lockLayoutParents(tx: Prisma.TransactionClient, brandId: string, seasonId: string): Promise<void> {
+  await tx.$queryRaw(Prisma.sql`
+    SELECT 1 FROM brands b, seasons s WHERE b.id = ${brandId} AND s.id = ${seasonId} FOR SHARE`);
+}
+
+const layoutNotFound = () => new TRPCError({ code: 'NOT_FOUND', message: 'Collection layout non trovato' });
+
+/**
+ * Holds a layout until the transaction commits (#249). Every writer that assigns a row or group
+ * order, or writes more than one row or group of the layout, takes it **first** in its transaction
+ * (`inLayoutTransaction`), brand and season before the layout row: those writers then run one at a time per layout,
+ * so none of them holds row locks in an order another inverts. A writer of a single row takes only
+ * `lockRow`, and nobody takes this after a row lock. A layout never changes brand or season, and a
+ * row or group never changes layout, so the id is known before the transaction.
+ * Raw SQL exception: a row lock inside an interactive transaction. NO KEY: the foreign key checks of
+ * groups and rows on the layout do not wait on it.
+ * ponytail: one lock per layout (the edit lock already admits one editor); per-group locks if a
+ * layout gets concurrent editors.
+ *
+ * @throws {TRPCError} NOT_FOUND if the layout does not exist.
+ */
+export async function lockLayout(tx: Prisma.TransactionClient, layoutId: string): Promise<void> {
+  // Brand and season first, from the layout's own row (`lockLayoutParents`' order, in one statement).
+  const parents = await tx.$queryRaw<{ id: string }[]>(Prisma.sql`
+    SELECT l.id FROM collection_layouts l
+    JOIN brands b ON b.id = l."brandId" JOIN seasons s ON s.id = l."seasonId"
+    WHERE l.id = ${layoutId} FOR SHARE OF b, s`);
+  if (parents.length === 0) throw layoutNotFound();
+  const locked = await tx.$queryRaw<{ id: string }[]>(Prisma.sql`
+    SELECT id FROM collection_layouts WHERE id = ${layoutId} FOR NO KEY UPDATE`);
+  if (locked.length === 0) throw layoutNotFound();
+}
+
+/**
+ * How long a transaction that takes `lockLayout` may run, its wait for the lock included: as long as
+ * the longest ordinary holder (a row save, a bulk assignment, a revision), not Prisma's default 5 s.
+ */
+export const LAYOUT_LOCK_TIMEOUT_MS = 15_000;
+
+/** A transaction that holds `layoutId` (`lockLayout`) from its first statement, with its timeout. */
+export function inLayoutTransaction<T>(
+  prisma: PrismaClient,
+  layoutId: string,
+  write: (tx: Prisma.TransactionClient) => Promise<T>
+): Promise<T> {
+  return prisma.$transaction(async tx => {
+    await lockLayout(tx, layoutId);
+    return write(tx);
+  }, { timeout: LAYOUT_LOCK_TIMEOUT_MS });
+}
+
+/** The order after `max`, the highest one present (none: first). Under `lockLayout`: a count would tie after a delete. */
+const placedLast = (max: number | null) => (max ?? -1) + 1;
+
+/** The order that places a new row last in `groupId`. */
+async function nextRowOrder(tx: Prisma.TransactionClient, groupId: string): Promise<number> {
+  const { _max } = await tx.collectionLayoutRow.aggregate({ where: { groupId }, _max: { order: true } });
+  return placedLast(_max.order);
+}
+
+/**
+ * What a copied row does not inherit, whether duplicated or copied from another season: it starts as
+ * a new row (owner #43 a), and keeps no shared picture reference.
+ */
+const NEW_ROW_STATE = { phaseId: null, completedAt: null, lastRevisedAt: null, pictureKey: null } as const;
+
+const rowNotFound = () => new TRPCError({ code: 'NOT_FOUND', message: 'Riga non trovata' });
+
+/**
  * The error that freezes a completed row. A completed row shows an outcome measured against its
  * phase and its planning group's milestones: moving either without reopening it would change
  * that outcome after the fact. The other fields stay editable — completion concerns progress,
@@ -659,7 +724,7 @@ export async function updateRow(
   rowId: string,
   input: Partial<RowWrite>,
   existingRow: Pick<CollectionLayoutRow, 'collectionLayoutId' | 'groupId' | 'phaseId' | 'planningGroupId' | 'completedAt'>,
-  prisma: PrismaClient | Prisma.TransactionClient,
+  prisma: Prisma.TransactionClient,
   userId: string
 ): Promise<RowWithVendor> {
   await assertUnlocked('COLLECTION_LAYOUT', existingRow.collectionLayoutId, userId, prisma);
@@ -708,12 +773,17 @@ export async function updateRow(
     }
   }
 
+  // A row moved to another group goes last in it (#249); the caller holds `lockLayout` for a move.
+  const targetGroupId = input.groupId !== existingRow.groupId ? input.groupId : undefined;
   const updated = await prisma.collectionLayoutRow.update({
     where: { id: rowId },
     // Unchecked: the domain treats FKs (groupId, vendorId, etc.) as direct
     // scalars, not relation-connect — Prisma requires the explicit type to
     // pick that branch of the union instead of the other.
-    data: input as Prisma.CollectionLayoutRowUncheckedUpdateInput,
+    data: {
+      ...input,
+      order: targetGroupId ? await nextRowOrder(prisma, targetGroupId) : undefined,
+    } as Prisma.CollectionLayoutRowUncheckedUpdateInput,
     include: ROW_VENDOR_INCLUDE,
   }).catch(rethrowPlanningGroupGone) as RowWithVendor;
 
@@ -754,7 +824,8 @@ export async function bulkAssignRowsPlanningGroup(
   // action that silently skips part of it is worse than an error, because the returned count would
   // look like an intended partial success. The write repeats the condition, so it holds until the
   // commit: a row completed or moved since the read falls short, and the transaction rolls back.
-  return prisma.$transaction(async tx => {
+  // Several rows: under the layout lock (#249).
+  return inLayoutTransaction(prisma, layoutId, async tx => {
     const expected = await tx.collectionLayoutRow.findMany({
       where: {
         id: { in: rowIds },
@@ -773,7 +844,7 @@ export async function bulkAssignRowsPlanningGroup(
       throw new TRPCError({ code: 'CONFLICT', message: 'Le righe selezionate sono cambiate nel frattempo: riprova' });
     }
     return { success: true as const, count };
-  }, { timeout: 15_000 }); // as long as the save it can wait on
+  });
 }
 
 /**
@@ -817,12 +888,7 @@ export async function deleteRow(
     where: { id: rowId },
   });
 
-  if (!row) {
-    throw new TRPCError({
-      code: 'NOT_FOUND',
-      message: 'Riga non trovata',
-    });
-  }
+  if (!row) throw rowNotFound();
   await assertUnlocked('COLLECTION_LAYOUT', row.collectionLayoutId, userId, prisma);
 
   await prisma.collectionLayoutRow.delete({ where: { id: rowId } });
@@ -831,7 +897,8 @@ export async function deleteRow(
 /**
  * Duplicates a row, inserting the copy immediately after the source row and shifting
  * subsequent rows down by 1. Quotations are copied unless `includeQuotations` is false; the picture
- * key never is (shared references avoided).
+ * key never is (shared references avoided). The copy starts as a new row: not completed, no phase,
+ * never revised.
  *
  * @throws {TRPCError} NOT_FOUND if the source row does not exist.
  * @throws {TRPCError} CONFLICT if a copied quotation's parameter set was deleted meanwhile; the
@@ -843,29 +910,32 @@ export async function duplicateRow(
   userId: string,
   includeQuotations = true
 ): Promise<RowWithVendor> {
-  const row = await prisma.collectionLayoutRow.findUnique({
+  const located = await prisma.collectionLayoutRow.findUnique({
     where: { id: rowId },
-    include: {
-      quotations: includeQuotations ? { orderBy: { order: 'asc' as const } } : false,
-    },
+    select: { collectionLayoutId: true },
   });
+  if (!located) throw rowNotFound();
+  await assertUnlocked('COLLECTION_LAYOUT', located.collectionLayoutId, userId, prisma);
 
-  if (!row) {
-    throw new TRPCError({
-      code: 'NOT_FOUND',
-      message: 'Riga non trovata',
-    });
-  }
-  await assertUnlocked('COLLECTION_LAYOUT', row.collectionLayoutId, userId, prisma);
-
-  // A set in use cannot be deleted, so its foreign key can refuse here only if the row's quotation
-  // and then the set both went between the read above and the copy.
+  // A set in use cannot be deleted, so its foreign key can refuse here only if a quotation's set went
+  // between the copy's read and its insert, which the source row lock makes all but impossible.
   const setGone = () =>
     new TRPCError({
       code: 'CONFLICT',
       message: 'Un set di parametri della riga è stato eliminato durante la duplicazione: riprova',
     });
-  return refuseOnForeignKey(FOREIGN_KEYS.quotationParameterSet, setGone, () => prisma.$transaction(async tx => {
+  // Shifts siblings, so under the layout lock; then the source row, which a single-row save or delete
+  // holds alone: the copy is of what committed (#249).
+  return refuseOnForeignKey(FOREIGN_KEYS.quotationParameterSet, setGone, () => inLayoutTransaction(prisma, located.collectionLayoutId, async tx => {
+    await lockRow(tx, rowId);
+    const row = await tx.collectionLayoutRow.findUnique({
+      where: { id: rowId },
+      include: {
+        quotations: includeQuotations ? { orderBy: { order: 'asc' as const } } : false,
+      },
+    });
+    if (!row) throw rowNotFound();
+
     // Shift rows below source by +1
     await tx.collectionLayoutRow.updateMany({
       where: {
@@ -875,14 +945,10 @@ export async function duplicateRow(
       data: { order: { increment: 1 } },
     });
 
-    const { id: _id, createdAt: _ca, updatedAt: _ua, pictureKey: _pic, quotations, ...rowData } = row;
+    const { id: _id, createdAt: _ca, updatedAt: _ua, quotations, ...rowData } = row;
 
     const newRow = await tx.collectionLayoutRow.create({
-      data: {
-        ...rowData,
-        order: row.order + 1,
-        pictureKey: null, // picture not duplicated, to avoid shared references
-      },
+      data: { ...rowData, order: row.order + 1, ...NEW_ROW_STATE },
     });
 
     // Duplicate quotations (none were read when they are not wanted)
@@ -914,12 +980,7 @@ export async function updateLayoutSettings(
     where: { id: collectionLayoutId },
   });
 
-  if (!layout) {
-    throw new TRPCError({
-      code: 'NOT_FOUND',
-      message: 'Collection layout non trovato',
-    });
-  }
+  if (!layout) throw layoutNotFound();
 
   return prisma.collectionLayout.update({
     where: { id: collectionLayoutId },
@@ -938,8 +999,9 @@ export async function updateLayoutSettings(
 /**
  * Reassigns the order index of all rows in a group based on the provided ordered ID list.
  *
- * @param orderedIds - Row IDs in the desired display order (0-indexed).
+ * @param orderedIds - Every row id of the group, once each, in the desired display order (0-indexed).
  * @throws {TRPCError} NOT_FOUND if the group does not exist.
+ * @throws {TRPCError} CONFLICT if `orderedIds` is not exactly the group's rows.
  */
 export async function reorderRows(
   groupId: string,
@@ -959,16 +1021,24 @@ export async function reorderRows(
   }
   await assertUnlocked('COLLECTION_LAYOUT', group.collectionLayoutId, userId, prisma);
 
-  // `updateMany` with `groupId` in the where: see `reorderQuotations`. An id
-  // that doesn't belong to the group is left untouched instead of being reordered.
-  await prisma.$transaction(
-    orderedIds.map((rowId, index) =>
-      prisma.collectionLayoutRow.updateMany({
-        where: { id: rowId, groupId },
-        data: { order: index },
-      })
-    )
-  );
+  const rowsChanged = () => new TRPCError({ code: 'CONFLICT', message: 'Le righe del gruppo sono cambiate: ricarica e riprova' });
+  // Several rows: under the layout lock (#249).
+  await inLayoutTransaction(prisma, group.collectionLayoutId, async tx => {
+    // Exactly the group's rows, each once: a partial list would leave the omitted rows tied with
+    // the renumbered ones, and a stale one would drop a row added meanwhile.
+    const current = await tx.collectionLayoutRow.findMany({ where: { groupId }, select: { id: true, order: true } });
+    const orderOf = new Map(current.map(r => [r.id, r.order]));
+    if (orderedIds.length !== orderOf.size || new Set(orderedIds).size !== orderOf.size || !orderedIds.every(id => orderOf.has(id))) {
+      throw rowsChanged();
+    }
+    // Only the rows whose place changes. `groupId` in the where: a row deleted since the read (a
+    // delete holds only its row) is missed, not a 500, and the reorder rolls back with the same answer.
+    for (const [index, rowId] of orderedIds.entries()) {
+      if (orderOf.get(rowId) === index) continue;
+      const { count } = await tx.collectionLayoutRow.updateMany({ where: { id: rowId, groupId }, data: { order: index } });
+      if (count === 0) throw rowsChanged();
+    }
+  });
 }
 
 /**

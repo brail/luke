@@ -56,7 +56,7 @@ beforeEach(async () => {
   });
   const group = await asAdmin.collectionLayout.groups.create({
     collectionLayoutId: layout.id,
-    data: { name: 'Gruppo', order: 0 },
+    data: { name: 'Gruppo' },
   });
   const row = await asAdmin.collectionLayout.rows.create({
     groupId: group.id,

@@ -1,7 +1,5 @@
 import { z } from 'zod';
 
-import { partialWithoutDefaults } from '../utils/zod.js';
-
 import { MandatoryReasonSchema } from './reason.js';
 
 /**
@@ -81,10 +79,12 @@ export type Iso9001Category = (typeof ISO9001_CATEGORIES)[number];
 export const REVISION_CAUSES = ['MANUAL', 'MILESTONE'] as const;
 export type RevisionCause = (typeof REVISION_CAUSES)[number];
 
-/** Input schema for creating or updating a collection group. `skuBudget` belongs to the group, not to individual rows. */
+/**
+ * Input schema for creating or updating a collection group. `skuBudget` belongs to the group, not to
+ * individual rows. No `order`: the server places a new group last, under the layout lock (#249).
+ */
 export const CollectionGroupInputSchema = z.object({
   name: z.string().min(1, 'Nome obbligatorio').max(100),
-  order: z.number().int().optional(),
   skuBudget: z.number().int().min(0).optional().nullable(),
 });
 export type CollectionGroupInput = z.infer<typeof CollectionGroupInputSchema>;
@@ -118,7 +118,7 @@ export const CollectionLayoutRowInputSchema = z.object({
   groupId: z.string().min(1),
   // FK to PlanningGroup. Omitted on create → backend resolves the season's default planning group.
   planningGroupId: z.uuid().optional(),
-  order: z.number().int().optional(),
+  // No `order`: the server places a new row, or one moved to another group, last in its group (#249).
   // Required
   gender: z.enum(COLLECTION_GENDER, { error: 'Gender non valido' }),
   vendorId: z.uuid().nullable().optional(),
@@ -188,34 +188,18 @@ export type CollectionRowSetCompletedInput = z.infer<
   typeof CollectionRowSetCompletedInputSchema
 >;
 
-/** Input schema for creating or updating a quotation attached to a collection row. */
-export const CollectionRowQuotationInputSchema = z.object({
-  rowId: z.uuid(),
-  order: z.number().int().optional(),
+/** Quotation draft buffered client-side in the row drawer: `id` present = existing row to
+ *  update, absent = new one to create. No `order`: the server recomputes it from the position
+ *  in the array sent on save (leaving it to the client makes no sense with interleaved
+ *  inserts/deletes). */
+export const CollectionRowQuotationDraftSchema = z.object({
+  id: z.uuid().optional(),
   pricingParameterSetId: z.string().optional().nullable(),
   retailPrice: z.number().positive().optional().nullable(),
   supplierQuotation: z.number().positive().optional().nullable(),
   notes: z.string().optional().nullable(),
   sku: z.number().int().min(1).optional().nullable(),
 });
-export type CollectionRowQuotationInput = z.infer<
-  typeof CollectionRowQuotationInputSchema
->;
-
-export const CollectionRowQuotationUpdateSchema = partialWithoutDefaults(
-  CollectionRowQuotationInputSchema.omit({ rowId: true })
-);
-export type CollectionRowQuotationUpdate = z.infer<
-  typeof CollectionRowQuotationUpdateSchema
->;
-
-/** Quotation draft buffered client-side in the row drawer: `id` present = existing row to
- *  update, absent = new one to create. `order` omitted: the server recomputes it from the position
- *  in the array sent on save (leaving it to the client makes no sense with interleaved
- *  inserts/deletes). */
-export const CollectionRowQuotationDraftSchema = CollectionRowQuotationInputSchema
-  .omit({ rowId: true, order: true })
-  .extend({ id: z.uuid().optional() });
 export type CollectionRowQuotationDraft = z.infer<
   typeof CollectionRowQuotationDraftSchema
 >;

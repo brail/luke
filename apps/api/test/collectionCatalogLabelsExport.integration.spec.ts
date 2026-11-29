@@ -48,7 +48,7 @@ beforeAll(async () => {
     prisma.season.create({ data: { code: `CL${uid}`, name: `Catalog Labels ${uid}`, year: 2035, isActive: true } }),
   ]);
   const layout = await asAdmin.collectionLayout.getOrCreate({ brandId: brand.id, seasonId: season.id, availableGenders: ['MAN'] });
-  const group = await asAdmin.collectionLayout.groups.create({ collectionLayoutId: layout.id, data: { name: 'Gruppo', order: 0 } });
+  const group = await asAdmin.collectionLayout.groups.create({ collectionLayoutId: layout.id, data: { name: 'Gruppo' } });
   await asAdmin.collectionLayout.rows.create({
     groupId: group.id,
     gender: 'MAN',

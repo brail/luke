@@ -5,7 +5,6 @@
  *  - collectionLayout.get / getOrCreate / copyFromSeason / updateSettings
  *  - collectionLayout.groups.create / update / delete
  *  - collectionLayout.rows.create / update / delete / duplicate / reorder
- *  - collectionLayout.quotations.create / update / delete / reorder
  *  - collectionLayout.export.xlsx / pdf / rowXlsx / rowPdf
  */
 
@@ -19,8 +18,6 @@ import {
   CollectionLayoutRowInputSchema,
   CollectionLayoutBulkAssignPlanningGroupInputSchema,
   CollectionLayoutSettingsSchema,
-  CollectionRowQuotationInputSchema,
-  CollectionRowQuotationUpdateSchema,
   CollectionRowSetCompletedInputSchema,
   partialWithoutDefaults,
   type CollectionColumnKey,
@@ -43,7 +40,6 @@ import {
   assertBrandAccessAll,
   resolveGroupBrandAccess,
   resolveLayoutBrandAccess,
-  resolveQuotationBrandAccess,
   resolveRowBrandAccess,
   resolveRowsBrandAccess,
 } from '../services/brandScope.service';
@@ -62,6 +58,9 @@ import {
   deleteGroup,
   createRow,
   updateRow,
+  inLayoutTransaction,
+  LAYOUT_LOCK_TIMEOUT_MS,
+  lockLayout,
   lockRow,
   setRowCompleted,
   deleteRow,
@@ -72,93 +71,13 @@ import {
   readHiddenColumns,
 } from '../services/collectionLayout.service';
 import { createRevisionsForCompletedPhase } from '../services/collectionLayoutAutoRevision.service';
-import {
-  createQuotation,
-  updateQuotation,
-  deleteQuotation,
-  reorderQuotations,
-  syncRowQuotations,
-} from '../services/collectionRow.quotation.service';
+import { syncRowQuotations } from '../services/collectionRow.quotation.service';
 import { assertUnlocked } from '../services/editLock.service';
 import { missingPhasesForRowInZone } from '../services/phaseAlert.service';
 import { deleteObjectByKey } from '../storage';
 
 import type { Context } from '../lib/trpc';
 import type { QuotationSyncResult } from '../services/collectionRow.quotation.service';
-
-const quotationsRouter = router({
-  /**
-   * Creates a price quotation for a collection layout row.
-   *
-   * @auth collection_layout:update
-   * @input CollectionRowQuotationInputSchema — rowId plus the quotation fields (vendor, pricing parameter set, etc.)
-   * @output The created CollectionRowQuotation record.
-   */
-  create: protectedProcedure
-    .use(requirePermission('collection_layout:update'))
-    .use(withRateLimit('configMutations'))
-    .input(CollectionRowQuotationInputSchema)
-    .mutation(async ({ input, ctx }) => {
-      await resolveRowBrandAccess(ctx, input.rowId);
-      const result = await createQuotation(input, ctx.prisma);
-      await logAudit(ctx, { action: 'COLLECTION_QUOTATION_CREATE', targetType: 'CollectionRowQuotation', targetId: result.id, result: 'SUCCESS', metadata: { rowId: input.rowId } });
-      return result;
-    }),
-
-  /**
-   * Updates an existing row quotation.
-   *
-   * @auth collection_layout:update
-   * @input { quotationId: string (uuid), data: CollectionRowQuotationUpdateSchema }
-   * @output The updated CollectionRowQuotation record.
-   */
-  update: protectedProcedure
-    .use(requirePermission('collection_layout:update'))
-    .use(withRateLimit('configMutations'))
-    .input(z.object({ quotationId: z.uuid(), data: CollectionRowQuotationUpdateSchema }))
-    .mutation(async ({ input, ctx }) => {
-      const quotation = await resolveQuotationBrandAccess(ctx, input.quotationId);
-      const result = await updateQuotation(input.quotationId, input.data, ctx.prisma);
-      await logAudit(ctx, { action: 'COLLECTION_QUOTATION_UPDATE', targetType: 'CollectionRowQuotation', targetId: input.quotationId, result: 'SUCCESS', metadata: { rowId: quotation.rowId, changedFields: Object.keys(input.data) } });
-      return result;
-    }),
-
-  /**
-   * Deletes a row quotation.
-   *
-   * @auth collection_layout:update
-   * @input { quotationId: string (uuid) }
-   * @output { success: true }
-   */
-  delete: protectedProcedure
-    .use(requirePermission('collection_layout:update'))
-    .use(withRateLimit('configMutations'))
-    .input(z.object({ quotationId: z.uuid() }))
-    .mutation(async ({ input, ctx }) => {
-      const quotation = await resolveQuotationBrandAccess(ctx, input.quotationId);
-      await deleteQuotation(input.quotationId, ctx.prisma);
-      await logAudit(ctx, { action: 'COLLECTION_QUOTATION_DELETE', targetType: 'CollectionRowQuotation', targetId: input.quotationId, result: 'SUCCESS', metadata: { rowId: quotation.rowId } });
-      return { success: true };
-    }),
-
-  /**
-   * Reorders the quotations attached to a row.
-   *
-   * @auth collection_layout:update
-   * @input { rowId: string (uuid), orderedIds: string[] (uuid) — new quotation order }
-   * @output { success: true }
-   */
-  reorder: protectedProcedure
-    .use(requirePermission('collection_layout:update'))
-    .use(withRateLimit('configMutations'))
-    .input(z.object({ rowId: z.uuid(), orderedIds: z.array(z.uuid()) }))
-    .mutation(async ({ input, ctx }) => {
-      await resolveRowBrandAccess(ctx, input.rowId);
-      await reorderQuotations(input.rowId, input.orderedIds, ctx.prisma);
-      await logAudit(ctx, { action: 'COLLECTION_QUOTATION_REORDER', targetType: 'CollectionLayoutRow', targetId: input.rowId, result: 'SUCCESS', metadata: { count: input.orderedIds.length } });
-      return { success: true };
-    }),
-});
 
 const groupsRouter = router({
   /**
@@ -229,9 +148,8 @@ const groupsRouter = router({
 });
 
 /**
- * Per-quotation audit entries for a `syncRowQuotations` result — same action codes and metadata
- * shape as the standalone `quotations.create/update/delete` endpoints, batched here since the
- * buffered row save fires them all after one Save instead of one per blur/click. Returns unfired
+ * Per-quotation audit entries for a `syncRowQuotations` result, batched since the buffered row save
+ * fires them all after one Save instead of one per blur/click. Returns unfired
  * promises to spread into the caller's own `Promise.all` alongside its row-level `logAudit`
  * (`rows.create`/`update`) — not awaited here, so the two stay one atomic batch of independent
  * audit inserts instead of two sequential rounds.
@@ -284,14 +202,15 @@ const rowsRouter = router({
       const group = await resolveGroupBrandAccess(ctx, rowInput.groupId);
       const layoutScope = { brandId: group.collectionLayout.brandId, seasonId: group.collectionLayout.seasonId };
 
-      const { result, quotationsSync } = await ctx.prisma.$transaction(async tx => {
+      // Under the layout lock: the new row's order holds, and its group cannot go meanwhile (#249).
+      const { result, quotationsSync } = await inLayoutTransaction(ctx.prisma, group.collectionLayoutId, async tx => {
         const pictureKey = pendingPictureFileObjectId
           ? await confirmRowPicture(tx, pendingPictureFileObjectId, ctx.session!.user.id)
           : undefined;
         const row = await createRow({ ...rowInput, pictureKey }, tx, ctx.session!.user.id);
         const sync = await syncRowQuotations(row.id, quotations ?? [], layoutScope, tx);
         return { result: row, quotationsSync: sync };
-      }, { timeout: 15000 });
+      });
 
       // An independent INSERT per audit row (row + each quotation), not nested inside the
       // row transaction (already closed) — no dependency between them, a single Promise.all instead
@@ -331,6 +250,9 @@ const rowsRouter = router({
       const layoutScope = { brandId: rowAccess.collectionLayout.brandId, seasonId: rowAccess.collectionLayout.seasonId };
 
       const { result, before, quotationsSync, oldPictureKey } = await ctx.prisma.$transaction(async tx => {
+        // A group in the input may move the row, which then goes last in its new group: the layout
+        // lock first, before the row's (#249). The drawer always sends the group, so most saves take it.
+        if (rowData.groupId !== undefined) await lockLayout(tx, rowAccess.collectionLayoutId);
         // The row read below then stays true until the commit. `updateRow`'s completed-row check
         // holds against a completion, which waits here. The stored picture key is the one deleted
         // after the commit: a concurrent picture change of this row waits instead of replacing it
@@ -365,7 +287,7 @@ const rowsRouter = router({
           : { created: [], updated: [], deletedIds: [] };
 
         return { result: row, before: beforeRow, quotationsSync: sync, oldPictureKey: replacedKey };
-      }, { timeout: 15000 });
+      }, { timeout: LAYOUT_LOCK_TIMEOUT_MS });
 
       if (oldPictureKey) {
         try {
@@ -472,7 +394,7 @@ const rowsRouter = router({
           });
         }
         return { row: await setRowCompleted(input.rowId, input.completed, tx), missingPhases };
-      }, { timeout: 15000 }); // as long as the save it can wait on
+      }, { timeout: LAYOUT_LOCK_TIMEOUT_MS }); // as long as the save it can wait on
 
       await logAudit(ctx, {
         action: input.completed ? 'COLLECTION_ROW_COMPLETE' : 'COLLECTION_ROW_REOPEN',
@@ -945,5 +867,4 @@ export const collectionLayoutRouter = router({
   export: exportRouter,
   groups: groupsRouter,
   rows: rowsRouter,
-  quotations: quotationsRouter,
 });

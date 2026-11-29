@@ -12,6 +12,7 @@ import { SortableContext, arrayMove, useSortable, verticalListSortingStrategy } 
 import { CSS } from '@dnd-kit/utilities';
 import { AlertTriangle, ArrowDown, ArrowUp, ArrowUpDown, Check, ChevronDown, ChevronRight, Copy, FileText, GripVertical, ImageIcon, ListFilter, Pencil, Plus, RotateCcw, Trash2 } from 'lucide-react';
 import { type CSSProperties, type HTMLAttributes, type ReactNode, useCallback, useEffect, useMemo, useState } from 'react';
+import { toast } from 'sonner';
 
 import type { RouterOutputs } from '@luke/api';
 import {
@@ -55,6 +56,7 @@ import { useCatalog } from '../../../../../hooks/useCatalog';
 import { isRowCatalogField, ROW_CATALOG_TYPE } from '../../../../../lib/catalogOptions';
 import { matchesCriticality } from '../../../../../lib/criticalityBands';
 import { trpc } from '../../../../../lib/trpc';
+import { getTrpcErrorMessage } from '../../../../../lib/trpcErrorMessages';
 import { cn } from '../../../../../lib/utils';
 import {
   MARGIN_STATUS_TEXT_CLASS,
@@ -444,6 +446,7 @@ export function CollectionGroupSection({
     });
   }, [group.rows]);
 
+  const utils = trpc.useUtils();
   const reorderMutation = trpc.collectionLayout.rows.reorder.useMutation();
 
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 5 } }));
@@ -462,11 +465,19 @@ export function CollectionGroupSection({
       const newOrder = arrayMove(prev, oldIdx, newIdx);
       reorderMutation.mutate(
         { groupId: group.id, orderedIds: newOrder },
-        { onError: () => setLocalRowOrder(prev) },
+        {
+          // A refusal (the group's rows changed meanwhile) says so and reloads the rows, so the
+          // next drag sends the current set.
+          onError: err => {
+            setLocalRowOrder(prev);
+            toast.error(getTrpcErrorMessage(err));
+            void utils.collectionLayout.get.invalidate();
+          },
+        },
       );
       return newOrder;
     });
-  }, [group.id, reorderMutation]);
+  }, [group.id, reorderMutation, utils]);
 
   const hasActiveFilters = !!sortCol || Object.keys(columnFilters).length > 0;
 

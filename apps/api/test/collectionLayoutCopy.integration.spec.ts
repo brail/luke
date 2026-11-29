@@ -65,7 +65,7 @@ beforeAll(async () => {
   });
   const group = await asAdmin.collectionLayout.groups.create({
     collectionLayoutId: layout.id,
-    data: { name: 'Borse', order: 0 },
+    data: { name: 'Borse' },
   });
   for (const line of ['Tote', 'Clutch', 'Zaino']) {
     const row = await asAdmin.collectionLayout.rows.create({
@@ -76,8 +76,8 @@ beforeAll(async () => {
       productCategory: 'TEST',
       skuForecast: null,
       qtyForecast: null,
+      quotations: [{}],
     });
-    await asAdmin.collectionLayout.quotations.create({ rowId: row.id });
     rowIds.push(row.id);
   }
 });
