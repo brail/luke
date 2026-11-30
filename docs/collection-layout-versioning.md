@@ -79,9 +79,12 @@ entries:
    revision's audit row (`missingPhotoRowIds`), provided storage served at
    least one other photo of the layout. When it served none, and on any other
    copy failure, the revision fails
-6. The transaction creates the `CollectionLayoutRevision` plus the group and
+6. The transaction takes the layout lock and sets `lastRevisedAt = now()` on
+   every row of the layout, which holds them until the commit, then reads them,
+   so a concurrent row save is either in the snapshot or waits for it (#249)
+7. Photos of rows created or changed since the copy are copied at this point;
+   the transaction then creates the `CollectionLayoutRevision` plus the group and
    row snapshots
-7. Every row still in the layout gets `lastRevisedAt = now()`
 
 ### History view
 
@@ -217,9 +220,9 @@ runs is lost for that revision.
 |------|-----------|
 | Live row deleted after the revision | `sourceRowId` is a soft FK — the backward lookup still works |
 | `wasDeleted=true` | Means the row was already deleted at revision time — filtered out of time travel. No write path sets it today: `createRevision` always writes `false`, so a row deleted between two revisions still appears, from its last snapshot, when the later revision is viewed |
-| Row photo gone from live storage when the revision is taken | The row is snapshotted without a photo, named in the revision's audit row (`missingPhotoRowIds`) and in a warning. Includes a photo replaced or removed while the snapshot runs: the old object is deleted once the row update commits |
+| Row photo gone from live storage when the revision is taken | The row is snapshotted without a photo, named in the revision's audit row (`missingPhotoRowIds`) and in a warning. A photo replaced while the revision waits is copied from the key the row holds under the lock, and is not reported missing |
 | No row photo of the layout readable | The revision fails: a storage that serves none is more likely looking in the wrong place (an empty volume, a new bucket) than to have lost them all, so it is retried rather than recorded without photos |
-| Row deleted while the revision is taken | Snapshotted as the layout was loaded; only its `lastRevisedAt` write is skipped |
+| Row deleted while the revision is taken | Left out if deleted before the revision marks the rows; a delete after that waits for the revision's commit, so the row is in it |
 | Orphan photos in the immutable bucket | Kept with their `FileObject` row and reused by a retried revision (see the Immutable Bucket section) |
 | Revision with 0 rows (layout with no rows) | Allowed — the groups are snapshotted with no rows |
 | Same row snapshotted twice in the same revision | Blocked by `@@unique([revisionId, sourceRowId])` |

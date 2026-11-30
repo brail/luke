@@ -67,8 +67,10 @@ export type CollectionLayoutAsOfRevision = {
 // ─── createRevision ───────────────────────────────────────────────────────────
 
 /**
- * Snapshots the current collection layout as a new revision. Photos are copied to the
- * immutable bucket before the transaction to keep the transaction short.
+ * Snapshots the current collection layout as a new revision, read under the layout's lock after
+ * marking every row revised, which holds them, so the rows it marks are the ones it recorded
+ * (#249). Photos are copied to the immutable bucket before the transaction to keep it short; only
+ * those of rows created or changed after the last copy pass are copied inside it.
  *
  * A row whose photo object is gone from live storage is snapshotted without a photo and reported
  * in `missingPhotoRowIds`, for the caller to record: the row cannot be copied as it was loaded,
@@ -87,62 +89,86 @@ export async function createRevision(
   copyPhoto: (sourceKey: string) => Promise<string>,
   prisma: PrismaClient,
 ): Promise<{ revision: RevisionDetail; missingPhotoRowIds: string[] }> {
-  // Load layout with all relations before entering transaction
-  const layout = await prisma.collectionLayout.findUniqueOrThrow({
-    where: { id: input.collectionLayoutId },
-    include: {
-      groups: {
-        include: {
-          rows: {
-            include: {
-              vendor: { select: { id: true, name: true, nickname: true } },
-              phase: { select: { value: true } },
-              quotations: {
-                include: { pricingParameterSet: { select: { id: true, name: true } } },
-                orderBy: { order: 'asc' },
-              },
-            },
-            orderBy: { order: 'asc' },
-          },
-        },
-        orderBy: { order: 'asc' },
-      },
-    },
-  });
-
-  const allRows = layout.groups.flatMap(g => g.rows);
-
-  // Pre-copy photos OUTSIDE the transaction — orphan files if tx fails are acceptable
-  // (CAS via sha256 dedup ensures no data loss, only unreferenced bytes in the bucket).
-  // A bounded number at a time: each copy holds its photo in memory.
-  const rowsWithPhotos = allRows.filter(r => !!r.pictureKey);
-  const photoCopyMap = new Map<string, string>();
+  // Photos are copied outside the transaction, a bounded number at a time (each copy holds its photo
+  // in memory), from the keys the rows hold now; orphan files if the transaction fails are acceptable
+  // (sha256 dedup: only unreferenced bytes in the bucket). Source key → copied key, null when gone.
+  const photoCopies = new Map<string, string | null>();
   const limit = imageFetchLimiter();
-  await Promise.all(
-    rowsWithPhotos.map(r => limit(async () => {
+  // Copies `keys`, none of them in `photoCopies` yet.
+  const copyPhotos = (keys: string[]) => Promise.all(
+    [...new Set(keys)].map(key => limit(async () => {
       try {
-        photoCopyMap.set(r.id, await copyPhoto(r.pictureKey!));
+        photoCopies.set(key, await copyPhoto(key));
       } catch (err) {
-        if (err instanceof StorageObjectNotFoundError) return;
+        if (err instanceof StorageObjectNotFoundError) {
+          photoCopies.set(key, null);
+          return;
+        }
         limit.clearQueue(); // the revision fails: start no further copies
         throw err;
       }
     })),
   );
-  const missingPhotoRowIds = rowsWithPhotos.filter(r => !photoCopyMap.has(r.id)).map(r => r.id);
-  // Absence is believed only from a storage that served at least one photo of this layout: one
-  // that serves none is more likely looking in the wrong place (an empty volume, a new bucket) than
-  // to have lost every photo, and a revision recorded then would stay without them for good.
-  if (missingPhotoRowIds.length > 0 && photoCopyMap.size === 0) {
-    throw new Error(
-      `No photo of layout ${input.collectionLayoutId} could be read from storage (${missingPhotoRowIds.length} rows); not recording a revision without them`,
-    );
+  // Again until a read finds nothing new: photos changed during a long copy are caught here, so
+  // what is left for inside the lock is the change of the last moment.
+  // ponytail: three passes; a layout whose photos change faster copies the rest under the lock.
+  for (let pass = 0; pass < 3; pass++) {
+    const current = await prisma.collectionLayoutRow.findMany({
+      where: { collectionLayoutId: input.collectionLayoutId, pictureKey: { not: null } },
+      select: { pictureKey: true },
+    });
+    const fresh = current.flatMap(r => (r.pictureKey && !photoCopies.has(r.pictureKey) ? [r.pictureKey] : []));
+    if (fresh.length === 0) break;
+    await copyPhotos(fresh);
   }
 
   // Under the layout lock (#249): a revision marks every row revised, so it is a multi-row writer;
   // the lock also serializes revisions of the layout, so two cannot take the same number (under READ
   // COMMITTED the `_max` read alone holds nothing). A 2000-row layout takes about 1 s.
-  const detail = await inLayoutTransaction(prisma, input.collectionLayoutId, async tx => {
+  return inLayoutTransaction(prisma, input.collectionLayoutId, async tx => {
+    // Mark the rows revised first: the update holds each of them until the commit, so the snapshot
+    // read below is what each stamped row holds. A concurrent single-row save either committed before
+    // it or waits for the commit; a row creator waits on the layout lock.
+    await tx.collectionLayoutRow.updateMany({
+      where: { collectionLayoutId: input.collectionLayoutId },
+      data: { lastRevisedAt: new Date() },
+    });
+    const layout = await tx.collectionLayout.findUniqueOrThrow({
+      where: { id: input.collectionLayoutId },
+      include: {
+        groups: {
+          include: {
+            rows: {
+              include: {
+                vendor: { select: { id: true, name: true, nickname: true } },
+                phase: { select: { value: true } },
+                quotations: {
+                  include: { pricingParameterSet: { select: { id: true, name: true } } },
+                  orderBy: { order: 'asc' },
+                },
+              },
+              orderBy: { order: 'asc' },
+            },
+          },
+          orderBy: { order: 'asc' },
+        },
+      },
+    });
+    const allRows = layout.groups.flatMap(g => g.rows);
+
+    // Rows created, or whose photo changed, since the last copy pass: copied here, under the lock
+    // and within its timeout (`LAYOUT_LOCK_TIMEOUT_MS`); usually none.
+    await copyPhotos(allRows.flatMap(r => (r.pictureKey && !photoCopies.has(r.pictureKey) ? [r.pictureKey] : [])));
+    const copyOf = (row: { pictureKey: string | null }) => (row.pictureKey ? photoCopies.get(row.pictureKey) ?? null : null);
+    const missingPhotoRowIds = allRows.filter(r => r.pictureKey && !copyOf(r)).map(r => r.id);
+    // Absence is believed only from a storage that served at least one photo of this layout: one
+    // that serves none is more likely looking in the wrong place (an empty volume, a new bucket) than
+    // to have lost every photo, and a revision recorded then would stay without them for good.
+    if (missingPhotoRowIds.length > 0 && !allRows.some(copyOf)) {
+      throw new Error(
+        `No photo of layout ${input.collectionLayoutId} could be read from storage (${missingPhotoRowIds.length} rows); not recording a revision without them`,
+      );
+    }
 
     // Next revision number (0-indexed)
     const aggregate = await tx.collectionLayoutRevision.aggregate({
@@ -201,7 +227,7 @@ export async function createRevision(
         styleStatus: row.styleStatus,
         progress: row.phase?.value ?? null,
         designer: row.designer,
-        pictureKey: photoCopyMap.get(row.id) ?? null,
+        pictureKey: copyOf(row),
         styleNotes: row.styleNotes,
         materialNotes: row.materialNotes,
         colorNotes: row.colorNotes,
@@ -226,14 +252,8 @@ export async function createRevision(
       ),
     });
 
-    // Mark rows as revised, in one statement: a row deleted since the layout was loaded is skipped.
-    await tx.collectionLayoutRow.updateMany({
-      where: { id: { in: allRows.map(r => r.id) } },
-      data: { lastRevisedAt: new Date() },
-    });
-
     // Return full revision detail
-    return tx.collectionLayoutRevision.findUniqueOrThrow({
+    const revisionDetail = await tx.collectionLayoutRevision.findUniqueOrThrow({
       where: { id: revision.id },
       omit: REVISION_OMIT,
       include: {
@@ -249,9 +269,8 @@ export async function createRevision(
         },
       },
     });
-  }) as unknown as RevisionDetail;
-
-  return { revision: detail, missingPhotoRowIds };
+    return { revision: revisionDetail, missingPhotoRowIds };
+  });
 }
 
 // ─── listRevisions ────────────────────────────────────────────────────────────

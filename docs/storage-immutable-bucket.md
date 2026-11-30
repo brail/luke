@@ -9,8 +9,9 @@ formal revisions (ISO 9001:2015 quality register).
 
 `copyToImmutableBucket()` in `apps/api/src/storage/index.ts`. The
 `collectionLayoutRevision.create` procedure passes it to the `createRevision`
-service, which calls it for every row with a photo BEFORE the Prisma
-transaction. A source object that is gone makes it throw
+service, which calls it once per photo key of the layout's rows BEFORE the Prisma
+transaction, then inside it only for the keys of rows created or changed while
+the revision waited for its lock. A source object that is gone makes it throw
 `StorageObjectNotFoundError`, and that row is snapshotted without a photo as long
 as another photo of the layout was read (see
 [collection-layout-versioning.md](collection-layout-versioning.md#creating-a-revision)).

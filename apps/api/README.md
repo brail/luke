@@ -677,7 +677,8 @@ Patterns 3): under READ COMMITTED a `$transaction` alone holds nothing. The shap
   `acquireCalendarFreezeLock`) or one parent row. Collection layout writers that place rows or
   groups, or write several, run in `inLayoutTransaction`: one lock per layout, its brand and season
   first (the order `purge` takes them), with a 15 s timeout. A single-row writer takes only
-  `lockRow`, and nothing takes the layout lock after a row lock.
+  `lockRow`, and nothing takes the layout lock after a row lock. A revision marks every row of the
+  layout revised first, which holds them, then reads its snapshot.
 - **A source the transaction copies but does not write**: lock what the copy depends on
   `FOR SHARE` (the target parameter sets of a copy from season), or, for a snapshot across several
   reads, read it in one `RepeatableRead` read-only transaction, which needs no retry. No code does

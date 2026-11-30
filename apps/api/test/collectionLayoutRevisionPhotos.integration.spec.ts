@@ -6,7 +6,7 @@
  *   no photo could be read at all: a storage that serves none is more likely the wrong place
  *   than one that lost everything, so that revision fails and is retried.
  * - Any other copy failure still fails the revision, so it is retried rather than recorded short.
- * - A row deleted while the snapshot is taken does not fail it.
+ * - A row deleted while the photos are copied does not fail it, and is left out.
  * - Photos are copied a bounded number at a time, never all at once.
  *
  * Storage is real (local, in a temp dir) where the photo bytes matter.
@@ -183,18 +183,19 @@ describe('any other copy failure', () => {
   });
 });
 
-describe('a row deleted while the snapshot is taken', () => {
-  it('does not fail the revision', async () => {
+describe('a row deleted while the photos are copied', () => {
+  it('does not fail the revision, and is left out of it', async () => {
     await row('2026/01/01/a.png');
     const doomed = await row();
 
-    await createRevision(input(), adminId, async () => {
-      // Between the layout load and the snapshot transaction.
+    const { revision } = await createRevision(input(), adminId, async () => {
+      // During the copy before the transaction, which reads the rows only under its lock.
       await prisma.collectionLayoutRow.delete({ where: { id: doomed } });
       return 'copied/a.png';
     }, prisma);
 
     expect(await revisionCount()).toBe(1);
+    expect(await prisma.collectionLayoutRowRevision.count({ where: { revisionId: revision.id, sourceRowId: doomed } })).toBe(0);
   });
 });
 

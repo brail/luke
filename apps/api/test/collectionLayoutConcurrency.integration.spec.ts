@@ -9,7 +9,7 @@ import { randomUUID } from 'crypto';
 
 import { beforeEach, describe, expect, it } from 'vitest';
 
-import { COLLECTION_STATUS } from '@luke/core';
+import { COLLECTION_STATUS, StorageObjectNotFoundError } from '@luke/core';
 import type { PrismaClient } from '@luke/db';
 
 import { createRevision } from '../src/services/collectionLayoutRevision.service';
@@ -266,8 +266,100 @@ describe('rows.duplicate', () => {
   });
 });
 
+describe('a revision reads its rows under the lock', () => {
+  const copied: string[] = [];
+  // The service, not the procedure, as below; the copier records each key it copies.
+  const revise = () => createRevision(
+    { collectionLayoutId: layoutId, revisionTypeValue: 'TEST', cause: 'MANUAL' }, admin.user.id,
+    async key => {
+      copied.push(key);
+      if (key.startsWith('gone')) throw new StorageObjectNotFoundError('collection-row-pictures', key);
+      return `copy:${key}`;
+    }, prisma,
+  );
+  /** Holds `row` while `revise` starts, then points it at `pictureKey` and commits. */
+  const reviseWhileSaving = (rowId: string, pictureKey: string) => whileHeld(
+    holdRow('collection_layout_rows', rowId),
+    revise,
+    holder => holder.query('UPDATE collection_layout_rows SET "pictureKey" = $2 WHERE id = $1', [rowId, pictureKey])
+  );
+  const snapshotOf = (revisionId: string, sourceRowId: string) =>
+    prisma.collectionLayoutRowRevision.findFirst({ where: { revisionId, sourceRowId } });
+
+  beforeEach(() => { copied.length = 0; });
+
+  it('waits for a single-row save and records what it committed, then marks the row revised', async () => {
+    const group = await newGroup();
+    const row = await newRow(group.id, 'Prima');
+
+    const outcome = await whileHeld(
+      holdRow('collection_layout_rows', row.id),
+      revise,
+      holder => holder.query(`UPDATE collection_layout_rows SET line = 'Salvata' WHERE id = $1`, [row.id])
+    );
+
+    if (outcome.status !== 'fulfilled') throw outcome.reason;
+    expect(await snapshotOf(outcome.value.revision.id, row.id)).toMatchObject({ line: 'Salvata' });
+    expect((await prisma.collectionLayoutRow.findUniqueOrThrow({ where: { id: row.id } })).lastRevisedAt).not.toBeNull();
+  });
+
+  it('copies the photo the row holds once the save commits', async () => {
+    const group = await newGroup();
+    const row = await newRow(group.id);
+    await prisma.collectionLayoutRow.update({ where: { id: row.id }, data: { pictureKey: 'before.jpg' } });
+
+    const outcome = await reviseWhileSaving(row.id, 'after.jpg');
+
+    if (outcome.status !== 'fulfilled') throw outcome.reason;
+    expect(await snapshotOf(outcome.value.revision.id, row.id)).toMatchObject({ pictureKey: 'copy:after.jpg' });
+    expect(outcome.value.missingPhotoRowIds).toEqual([]);
+    expect(copied).toEqual(['before.jpg', 'after.jpg']);
+  });
+
+  it('names the row whose new photo is gone, counting only photos the rows hold under the lock', async () => {
+    const group = await newGroup();
+    const [kept, changed] = [await newRow(group.id), await newRow(group.id)];
+    await prisma.collectionLayoutRow.update({ where: { id: kept.id }, data: { pictureKey: 'kept.jpg' } });
+    await prisma.collectionLayoutRow.update({ where: { id: changed.id }, data: { pictureKey: 'before.jpg' } });
+
+    const outcome = await reviseWhileSaving(changed.id, 'gone.jpg');
+
+    if (outcome.status !== 'fulfilled') throw outcome.reason;
+    expect(outcome.value.missingPhotoRowIds).toEqual([changed.id]);
+    expect(await snapshotOf(outcome.value.revision.id, changed.id)).toMatchObject({ pictureKey: null });
+    expect(await snapshotOf(outcome.value.revision.id, kept.id)).toMatchObject({ pictureKey: 'copy:kept.jpg' });
+  });
+
+  it('fails when no photo the rows hold under the lock was served, though an earlier one was', async () => {
+    const group = await newGroup();
+    const row = await newRow(group.id);
+    await prisma.collectionLayoutRow.update({ where: { id: row.id }, data: { pictureKey: 'served.jpg' } });
+
+    const outcome = await reviseWhileSaving(row.id, 'gone.jpg');
+
+    expect(outcome).toMatchObject({ status: 'rejected', reason: { message: expect.stringContaining('No photo of layout') } });
+    expect(await prisma.collectionLayoutRevision.count({ where: { collectionLayoutId: layoutId } })).toBe(0);
+    expect((await prisma.collectionLayoutRow.findUniqueOrThrow({ where: { id: row.id } })).lastRevisedAt).toBeNull();
+  });
+
+  it('leaves out a row deleted while it waited', async () => {
+    const group = await newGroup();
+    const [kept, doomed] = [await newRow(group.id, 'Resta'), await newRow(group.id, 'Va')];
+
+    const outcome = await whileHeld(
+      holdRow('collection_layout_rows', doomed.id),
+      revise,
+      holder => holder.query('DELETE FROM collection_layout_rows WHERE id = $1', [doomed.id])
+    );
+
+    if (outcome.status !== 'fulfilled') throw outcome.reason;
+    const recorded = await prisma.collectionLayoutRowRevision.findMany({ where: { revisionId: outcome.value.revision.id } });
+    expect(recorded.map(r => r.sourceRowId)).toEqual([kept.id]);
+  });
+});
+
 describe('no two writers deadlock', () => {
-  it('duplicate, reorder, move, bulk assign, revision and group delete together', async () => {
+  it('duplicate, reorder, move, bulk assign, row saves, revision and group delete together', async () => {
     const [group, other, doomed] = [await newGroup('G'), await newGroup('O'), await newGroup('X')];
     const rows = [];
     for (const line of ['A', 'B', 'C', 'D']) rows.push(await newRow(group.id, line));
@@ -281,6 +373,9 @@ describe('no two writers deadlock', () => {
         asAdmin().collectionLayout.rows.reorder({ groupId: group.id, orderedIds: [...ids].reverse() }),
         asAdmin().collectionLayout.rows.update({ rowId: rows[3]!.id, data: { groupId: round % 2 ? group.id : other.id } }),
         asAdmin().collectionLayout.rows.bulkAssignPlanningGroup({ rowIds: ids, planningGroupId: planningGroup.id }),
+        // Single-row writers, which hold only their row: the revision holds every row.
+        asAdmin().collectionLayout.rows.update({ rowId: rows[1]!.id, data: { line: `B${round}` } }),
+        asAdmin().collectionLayout.rows.setCompleted({ rowId: rows[2]!.id, completed: round % 2 === 0, force: true, note: 'Prova di concorrenza' }),
         // The service, not the procedure: the procedure checks the revision type against a catalog this spec does not seed.
         createRevision({ collectionLayoutId: layoutId, revisionTypeValue: 'TEST', cause: 'MANUAL' }, admin.user.id, async key => key, prisma),
         ...(round === 0 ? [asAdmin().collectionLayout.groups.delete({ groupId: doomed.id })] : []),
