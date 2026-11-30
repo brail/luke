@@ -32,7 +32,7 @@ import { toErrorMessage } from '../error';
 
 import { forEachArchiveEntry } from './archiveFormat';
 import { createPendingBackupRecord, getLatestMigrationName, runBackupJob, type BackupLogger } from './dumpPipeline';
-import { buildPostgresUrl, parseDatabaseUrl, runCommand, runPgBinary } from './pgConnection';
+import { buildPostgresUrl, dropDatabase, parseDatabaseUrl, recreateDatabase, runCommand } from './pgConnection';
 import { openBackupArchiveStream, restoreDatabaseFromFile } from './restorePipeline';
 
 import type { PgConnectionParts } from './pgConnection';
@@ -146,16 +146,6 @@ async function runMigrateDeploy(db: PgConnectionParts): Promise<void> {
   });
 }
 
-async function dropTempDatabase(mainDb: PgConnectionParts, tempDbName: string, logger: BackupLogger): Promise<void> {
-  await runPgBinary(
-    'dropdb',
-    ['--if-exists', '--host', mainDb.host, '--port', mainDb.port, '--username', mainDb.user, tempDbName],
-    mainDb.password
-  ).catch(err => {
-    logger.error({ err, tempDatabase: tempDbName }, 'Migration bridge: dropping the temporary DB failed — manual cleanup required');
-  });
-}
-
 export interface RunMigrationBridgeJobParams {
   prisma: PrismaClient;
   /** Id of the MIGRATED `BackupRecord`, already created PENDING by the caller — the router needs
@@ -208,12 +198,7 @@ export async function runMigrationBridgeJob(params: RunMigrationBridgeJobParams)
     // on the other, only the subsequent pg_restore needs both.
     await Promise.all([
       (async () => {
-        await dropTempDatabase(mainDb, tempDbName, logger);
-        await runPgBinary(
-          'createdb',
-          ['--host', mainDb.host, '--port', mainDb.port, '--username', mainDb.user, tempDbName],
-          mainDb.password
-        );
+        await recreateDatabase(mainDb, tempDbName, logger);
       })(),
       (async () => {
         await mkdir(stagingDir, { recursive: true, mode: 0o700 });
@@ -263,7 +248,7 @@ export async function runMigrationBridgeJob(params: RunMigrationBridgeJobParams)
       data: { status: 'FAILED', errorMessage: message.slice(0, 2000) },
     }).catch(() => { /* best-effort — the record row itself may be the source of the failure */ });
   } finally {
-    await dropTempDatabase(mainDb, tempDbName, logger);
+    await dropDatabase(mainDb, tempDbName, logger);
     await rm(stagingDir, { recursive: true, force: true }).catch(() => { /* best-effort cleanup */ });
   }
 }

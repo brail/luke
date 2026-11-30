@@ -527,9 +527,11 @@ root), e.g. `pnpm -C apps/web exec eslint --fix <files>` with paths relative to 
 `.env` allows ONLY infrastructural bootstrap. Everything else goes in AppConfig.
 
 **Allowed in API `.env`**: `DATABASE_URL`, `PORT`, `HOST`, `NODE_ENV`, `LUKE_CORS_ALLOWED_ORIGINS`,
-`LUKE_TRUSTED_PROXY_CIDR`, `OTEL_*`, `LOG_LEVEL`, `APP_VERSION`. An invalid
+`LUKE_TRUSTED_PROXY_CIDR`, `OTEL_*`, `LOG_LEVEL`, `APP_VERSION`, `LUKE_INSTANCE_ROLE`. An invalid
 `LUKE_TRUSTED_PROXY_CIDR` stops apps/api at boot, and so does a missing one in production
-(`apps/api/src/lib/trustProxy.ts`).
+(`apps/api/src/lib/trustProxy.ts`). `LUKE_INSTANCE_ROLE` — bootstrap instance role (`production` or
+`non-production`); absence defaults to `production`, and any other value refuses API startup before
+database access or scheduler startup (`apps/api/src/lib/instanceRole.ts`).
 
 **Allowed in Web `.env`** (framework exceptions): `INTERNAL_API_URL`, `NEXT_PUBLIC_FRONTEND_URL`,
 `NEXTAUTH_URL`, `NEXTAUTH_SECRET`, `COOKIE_SECURE`, `NEXT_PUBLIC_APP_VERSION`,

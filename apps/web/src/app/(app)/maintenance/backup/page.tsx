@@ -153,8 +153,13 @@ export default function MaintenanceBackupPage() {
   });
 
   const restoreMutation = trpc.maintenance.backup.restore.useMutation({
-    onSuccess: () => {
-      toast.success('Ripristino completato');
+    onSuccess: result => {
+      // A non-production instance (the RC) restores without production's outbound settings (#200).
+      toast.success(result.neutralized ? 'Ripristino completato: impostazioni esterne di produzione rimosse' : 'Ripristino completato');
+      if (result.authWarnings.length > 0) {
+        // In the toast too: the restoring administrator may not be among the restored users notified.
+        toast.warning(`Configurazione di accesso da verificare: ${result.authWarnings.join(' ')}`);
+      }
       setRestoreTarget(null);
       void utils.maintenance.backup.list.invalidate();
     },

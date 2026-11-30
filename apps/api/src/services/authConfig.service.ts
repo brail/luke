@@ -6,14 +6,17 @@
 
 import { TRPCError } from '@trpc/server';
 
-import type { AppConfigKey } from '@luke/core';
+import type { AppConfigKey, LdapStrategy } from '@luke/core';
 import type { Prisma, PrismaClient } from '@luke/db';
 
 import {
   acquireAppConfigWriteLock,
   assertValidConfigValues,
+  getAuthStrategy,
   getConfig,
+  isLdapEnabled,
   ldapEnabledFrom,
+  UnreadableStoredConfigError,
   writeConfigsTx,
   type ConfigWriteOf,
 } from '../lib/configManager';
@@ -72,4 +75,36 @@ export async function saveAuthConfig(prisma: PrismaClient, writes: readonly Auth
 
     return writeConfigsTx(tx, writes);
   });
+}
+
+/** What `signInProblemsAfterRestore` reports: each keeps the administrators from signing in as configured. */
+export type SignInProblem = 'strategy-unreadable' | 'ldap-only-without-ldap' | 'no-local-admin';
+
+/**
+ * Whether a restored sign-in configuration still lets the administrators in (#200): a full restore
+ * writes the strategy and the LDAP switch as the backup holds them, without `saveAuthConfig`'s
+ * checks. Reports, never corrects:
+ * - `strategy-unreadable`: the strategy is absent, invalid, or stored encrypted under another
+ *   master key (an earlier release's row from another instance);
+ * - `ldap-only-without-ldap`: `ldap-only` with LDAP off;
+ * - `no-local-admin`: no administrator who can sign in with a local password (`countBreakGlassAdmins`)
+ *   where that is the only way in — `local-only`, or any strategy with LDAP off (a non-production
+ *   restore removes LDAP) — or the break-glass one, under `ldap-only`.
+ */
+export async function signInProblemsAfterRestore(prisma: PrismaClient): Promise<SignInProblem[]> {
+  let strategy: LdapStrategy | null;
+  try {
+    strategy = await getAuthStrategy(prisma);
+  } catch (err) {
+    if (!(err instanceof UnreadableStoredConfigError)) throw err;
+    strategy = null;
+  }
+  if (!strategy) return ['strategy-unreadable'];
+
+  const problems: SignInProblem[] = [];
+  const ldapOn = await isLdapEnabled(prisma);
+  if (strategy === 'ldap-only' && !ldapOn) problems.push('ldap-only-without-ldap');
+  const needsLocalAdmin = strategy === 'ldap-only' || strategy === 'local-only' || !ldapOn;
+  if (needsLocalAdmin && (await countBreakGlassAdmins(prisma)) === 0) problems.push('no-local-admin');
+  return problems;
 }

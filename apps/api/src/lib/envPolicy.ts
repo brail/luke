@@ -18,6 +18,8 @@ import type { FastifyBaseLogger } from 'fastify';
  *   APP_VERSION               — build-time release identity (Docker ARG/ENV from the git tag)
  *   LUKE_CORS_ALLOWED_ORIGINS — deploy CORS override (not a secret)
  *   LUKE_TRUSTED_PROXY_CIDR   — reverse-proxy range for `trustProxy`, read before any DB exists
+ *   LUKE_INSTANCE_ROLE        — `production` (default) or `non-production`; any other value refuses
+ *                               startup before database access or scheduler startup (`instanceRole.ts`)
  *   OTEL_*, LOG_LEVEL         — observability infra
  *
  * Web container exceptions (not touched by this guard):

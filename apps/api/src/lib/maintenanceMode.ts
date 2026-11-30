@@ -11,7 +11,7 @@
  * transition (an admin ending maintenance should unblock users within seconds, not a full TTL).
  */
 
-import { hasPermission, MaintenanceModeStateSchema, Roles, type MaintenanceModeState, type Role } from '@luke/core';
+import { hasPermission, MaintenanceModeStateSchema, Roles, type AppConfigKey, type MaintenanceModeState, type Role } from '@luke/core';
 import type { Prisma, PrismaClient } from '@luke/db';
 
 import {
@@ -28,7 +28,8 @@ import { sseStore } from './sseStore';
 
 export type { MaintenanceModeState, MaintenanceModeStatus } from '@luke/core';
 
-const CONFIG_KEY = 'maintenance.mode.state';
+/** The AppConfig key holding the state (written by `writeMaintenanceState`, and into a restore's staging copy). */
+export const MAINTENANCE_STATE_KEY = 'maintenance.mode.state' satisfies AppConfigKey;
 
 /** The inactive state with nothing scheduled: what a missing row reads as, and what ending or cancelling writes. */
 export const DEFAULT_STATE: MaintenanceModeState = {
@@ -49,7 +50,7 @@ let cached: { state: MaintenanceModeState; timestamp: number } | null = null;
 /** The stored state, never cached. Missing or corrupt state fails safe to `DEFAULT_STATE` (INACTIVE). */
 async function readStoredState(prisma: Prisma.TransactionClient): Promise<MaintenanceModeState> {
   // A row that does not decrypt is corrupt state too; a database error still propagates.
-  const raw = await getConfig(prisma, CONFIG_KEY).catch((error: unknown) => {
+  const raw = await getConfig(prisma, MAINTENANCE_STATE_KEY).catch((error: unknown) => {
     if (error instanceof UnreadableStoredConfigError) return null;
     throw error;
   });
@@ -129,7 +130,7 @@ export async function assertNotBlockedByMaintenance(prisma: PrismaClient, role: 
 export async function writeMaintenanceState(prisma: PrismaClient, next: MaintenanceModeState): Promise<MaintenanceModeState> {
   // `saveConfig` takes the AppConfig write lock, so this unconditional write cannot land inside a
   // `transitionMaintenanceState` between its check and its write.
-  await saveConfig(prisma, CONFIG_KEY, JSON.stringify(next), false);
+  await saveConfig(prisma, MAINTENANCE_STATE_KEY, JSON.stringify(next), false);
   publish(next);
   return next;
 }
@@ -152,7 +153,7 @@ export async function transitionMaintenanceState(
     const previous = await readStoredState(tx);
     const next = decide(previous);
     if (!next) return null;
-    await writeConfigsTx(tx, [{ key: CONFIG_KEY, value: JSON.stringify(next), encrypt: false }]);
+    await writeConfigsTx(tx, [{ key: MAINTENANCE_STATE_KEY, value: JSON.stringify(next), encrypt: false }]);
     return { previous, next };
   });
   if (transition) publish(transition.next);

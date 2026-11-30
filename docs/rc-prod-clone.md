@@ -80,9 +80,10 @@ boundary, and both are discarded at the end of the run.
 - An admin account on **RC** with `maintenance:read` and
   `maintenance:backup_restore`.
 - `@luke/api` and `@trpc/client` installed at the root (`pnpm install`).
-- The RC API cut off from outside systems (`LUKE_RC_EGRESS_OFF=true`, checked as
-  `OPERATIONS.md`, "Restore drill on the RC", describes): the restore brings back
-  production's configuration and neutralizes none of it yet.
+- The RC API running with `LUKE_INSTANCE_ROLE=non-production` (`docker-compose.rc.yml`), so the
+  restore removes production's outbound settings, and cut off from outside systems
+  (`LUKE_RC_EGRESS_OFF=true`, checked as `OPERATIONS.md`, "Restore drill on the RC", describes)
+  as a second barrier.
 
 ## Usage
 
@@ -110,30 +111,27 @@ history.
 
 ## Known limitations
 
-- Every encrypted `AppConfig` value — LDAP connection settings and bind password,
-  SMTP password, NAV password, Google service key and OAuth secrets, S3 access and
-  secret keys, GitHub feedback token — remains encrypted at column level with
-  **prod's** master key —
-  encryption independent of the backup's DEK;
-  see `apps/api/src/lib/configManager.ts`. After the restore, reading them on RC
-  throws at runtime at the point of use, not at boot. Reset them by hand with
-  RC-appropriate values for each integration RC needs; until then LDAP login,
-  mail delivery, S3 storage, NAV sync, Google sync and GitHub feedback fail on RC.
-  The LDAP, storage, Google, mail and NAV settings pages open with an unreadable
-  credential marked, and saving a new value there repairs it; Google's refresh
-  token is repaired by connecting the account again.
+- On an RC with `LUKE_INSTANCE_ROLE=non-production` the restore removes the mail,
+  NAV, Google, GitHub and LDAP settings and keeps the RC's own storage, base URL
+  and NextAuth secret, so nothing encrypted with **prod's** master key is left to
+  fail; set mail, NAV, Google, GitHub and LDAP for RC again before relying on
+  them. Without the variable, every encrypted `AppConfig` value stays encrypted
+  at column level with prod's master key (independent of the backup's DEK, see
+  `apps/api/src/lib/configManager.ts`) and throws at the point of use, not at
+  boot: LDAP login, mail, S3 storage, NAV sync, Google sync and GitHub feedback
+  fail on RC until reset by hand. The settings pages open with an unreadable
+  credential marked, and saving a new value there repairs it.
 - Only encrypted values are protected that way. A credential in
   `SECRET_CONFIG_KEYS` is always stored encrypted, but any other key is stored
   unencrypted unless an admin asked for encryption (a later save that does not
   say keeps the stored choice), and a credential an earlier
   release stored in plaintext stays so until `db:encrypt-secret-config` encrypts
-  it; such a value works on RC as it does on prod. `refresh-rc-db.sh` deletes the SMTP, GitHub, S3, NAV host, LDAP
-  switch and plaintext credential rows before the RC API starts; this flow
-  restores into a running RC API and neutralizes nothing, so its schedulers
-  start on prod's configuration at once. Run it only with the RC API cut off
-  from outside systems: `LUKE_RC_EGRESS_OFF=true` on the RC stack makes its only
-  way out internal (`OPERATIONS.md`, "Restore drill on the RC"). The restore
-  neutralizing that configuration by itself is planned for a later release.
+  it; such a value works on RC as it does on prod. On an RC with
+  `LUKE_INSTANCE_ROLE=non-production` the restore removes every outbound family
+  (mail, NAV, Google, GitHub, LDAP), plaintext or not, before the RC's database is
+  touched, and the script prints what it removed (#200). Without the variable the
+  restore keeps prod's configuration and the script warns: then the network switch
+  (`LUKE_RC_EGRESS_OFF=true`) is the only protection.
 - The script reads the whole `.lukebak` package into memory before uploading it
   (no streaming multipart client in scope). Acceptable for `DB`-only backups; to
   be revisited if the flow is ever extended to `DB_AND_FILES`. Past the script,
@@ -145,6 +143,6 @@ history.
 
 The two scripts coexist. As of 2026-10-07 this flow has not been used in a real
 release, and it cannot clone a prod older than 3.0.0, so `refresh-rc-db.sh`
-remains the operational path. Deprecating or removing it is a separate decision,
-to be taken only after this flow has run on a real release and neutralizes the
-restored configuration as the script does.
+remains the operational path. The 3.1.0-rc.3 drill ran this flow and the restore now
+neutralizes the configuration (#200): the script is retired once an RC refresh has
+run through `rc:clone` with it.

@@ -543,12 +543,19 @@ Before every minor release (X.Y.0), its RC restores a fresh production backup an
 A backup nobody has restored is a hope: the drill is the only run of the emergency flow — production
 backup, `.lukebak` export, import on another instance, restore — on real data (#200).
 
-The RC then holds production's configuration, and the restore neutralizes none of it yet: encrypted
-credentials fail only because the RC's master key differs, while plaintext settings, a credential an
-earlier release stored in plaintext or an anonymous LDAP bind would work against production
-([rc-prod-clone.md](docs/rc-prod-clone.md#known-limitations)). So the drill runs with the RC API cut
-off from everything outside its stack. Its volumes are the RC's own; nothing in the RC stack mounts
-production's.
+The RC runs with `LUKE_INSTANCE_ROLE=non-production` (`docker-compose.rc.yml`), so the restore never
+writes production's outbound settings (#200): before touching the RC's database it restores the backup
+into a staging database, removes the mail, NAV, Google, GitHub and LDAP settings and production's
+Google calendar ids there, keeps the RC's own storage, base URL and legacy NextAuth secret, turns
+`ldap-only` into `local-only`, and restores that copy. `pnpm rc:clone` prints what was removed and
+kept; without the variable it prints a warning that production's settings are live. The drill still
+runs with the RC API cut off from everything outside its stack, as a second barrier until an outbound
+kill switch exists (#309). Its volumes are the RC's own; nothing in the RC stack mounts production's.
+
+A non-production restore needs the `CREATEDB` privilege for the API's database role (as the migration
+bridge does), disk for the unpacked backup, the staging database, the neutralized dump and the safety
+snapshot, and takes about twice as long. A staging database left by a crash (`luke_restore_staging`)
+is dropped by the next restore; to drop it by hand: `dropdb luke_restore_staging`.
 
 From 3.1 on, a production backup that holds two user addresses differing only by case, or one
 outside printable ASCII, does not restore: the restore replays migration
@@ -579,9 +586,8 @@ one `closed`.
    production backup (database only, as the script creates it), export, import on the RC, restore.
    Never with `--restore-files`: step 4's safety snapshot holds the database only and cannot take
    production's files back off the RC. Note the backup's size and the time of each step.
-2. Leave maintenance on. Do not restart `api-rc` from here until step 4: after the restore the
-   storage settings are production's, and the API reaches the RC's own storage only through the
-   provider it already holds.
+2. Leave maintenance on. Check what `pnpm rc:clone` printed: removed settings, settings kept from the
+   RC, cleared tables, and any sign-in configuration to check (also sent as a notification).
 3. Check, signed in as an administrator:
    - sign-in works;
    - record counts of a few key tables against production (users, collection rows, calendar
@@ -590,16 +596,10 @@ one `closed`.
    - the settings pages mark the credentials this instance cannot read;
    - the import of a large package succeeded (#197).
 4. Restore the safety snapshot the restore took first (`Manutenzione` → `Backup & Restore`, the entry
-   marked `Snapshot di sicurezza`). It must complete; then the storage and mail settings pages show
-   the RC's own values again.
+   marked `Snapshot di sicurezza`). It must complete; then the mail, NAV, Google, GitHub and LDAP
+   settings pages show the RC's own values again.
 
-If `api-rc` restarted before step 4 (a crash, a host reboot), it now reads production's storage
-settings and cannot open the snapshot. Keep egress off, save the RC's own storage settings again
-(`Impostazioni` → `Storage`, the SeaweedFS of this stack), then do step 4.
-
-**After.** Only once step 4 completed and the settings show the RC's values: `LUKE_RC_EGRESS_OFF=false`,
-update the stack, end maintenance. Until then the RC holds production's configuration, and opening
-the network would let its schedulers act on production.
+**After.** Only once step 4 completed: `LUKE_RC_EGRESS_OFF=false`, update the stack, end maintenance.
 
 **Record.** Each drill leaves a record outside this repository, since it holds production sizes and
 counts; the drill's issue gets only the outcome. Template:
@@ -614,9 +614,6 @@ Checks: sign-in, record counts (table: production / RC), pages, unreadable crede
 Outcome: passed / failed
 Problems (one issue each):
 ```
-
-The restore will neutralize production's configuration by itself on a non-production instance in a
-later release; until then the network switch is the drill's protection.
 
 ---
 

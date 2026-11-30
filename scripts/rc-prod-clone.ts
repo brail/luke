@@ -285,7 +285,7 @@ async function main() {
     }
 
     console.log('== Restoring on RC ==');
-    await rc.maintenance.backup.restore.mutate({
+    const restored = await rc.maintenance.backup.restore.mutate({
       id: restoreTargetId,
       preserveAuditLog: !values['wipe-audit-log'],
       restoreFiles: values['restore-files'],
@@ -293,8 +293,17 @@ async function main() {
     });
 
     console.log('\nDone. RC now reflects PROD data, with the migrations of this release applied.');
-    console.log('Reminder: encrypted AppConfig secrets (LDAP/SMTP) stay encrypted with the PROD master key and will not be readable on RC until you set them again.');
-    console.log('Plaintext settings were NOT neutralized: check SMTP, NAV and GitHub on RC before relying on it.');
+    if (restored.neutralized) {
+      console.log('Production settings removed (RC runs LUKE_INSTANCE_ROLE=non-production):');
+      console.log(`   removed: ${restored.neutralized.removedKeys.join(', ') || 'none'}`);
+      console.log(`   kept from RC: ${restored.neutralized.copiedKeys.join(', ') || 'none'}`);
+      console.log(`   cleared: ${restored.neutralized.clearedTables.join(', ') || 'none'}`);
+      console.log('Set mail, NAV, Google, GitHub and LDAP for RC again before relying on them.');
+    } else {
+      console.log('WARNING: RC restored as production (LUKE_INSTANCE_ROLE not set to non-production): production\'s mail, NAV, Google, GitHub and LDAP settings are live on RC. Keep egress off and fix the compose.');
+      process.exitCode = 1;
+    }
+    if (restored.authWarnings.length > 0) console.log(`Sign-in configuration to check: ${restored.authWarnings.join(' ')}`);
   } finally {
     await rm(workDir, { recursive: true, force: true }).catch(() => { /* best-effort cleanup */ });
   }

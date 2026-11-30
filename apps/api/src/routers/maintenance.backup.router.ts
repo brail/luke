@@ -19,12 +19,14 @@ import {
   BackupScheduleConfigSchema,
   RunMigrationBridgeInputSchema,
   type BackupExportHeader,
+  type MaintenanceModeState,
 } from '@luke/core';
 
-import { logAudit } from '../lib/auditLog';
+import { logAudit, type AuditParams } from '../lib/auditLog';
 import { unwrapDek, wrapDekWithPassphrase } from '../lib/backup/crypto';
 import { createPendingBackupRecord, deleteBackupBlob, runBackupJob } from '../lib/backup/dumpPipeline';
 import { classifySchemaCompatibility, runMigrationBridgeJob } from '../lib/backup/migrationBridge';
+import { neutralizeStagedRestore, type NeutralizationReport } from '../lib/backup/nonProductionRestore';
 import {
   applyStagedRestore,
   assertPgToolchainCompatible,
@@ -35,10 +37,13 @@ import {
 import { getBackupScheduleSettings, saveConfigs } from '../lib/configManager';
 import { toErrorCode } from '../lib/error';
 import { withIdempotency } from '../lib/idempotencyTrpc';
+import { instanceRole } from '../lib/instanceRole';
 import { forceLogoutNonAdmins, writeMaintenanceState } from '../lib/maintenanceMode';
+import { notifyAdmins } from '../lib/notifications';
 import { requirePermission } from '../lib/permissions';
 import { clearTokenVersionCache } from '../lib/tokenVersionCache';
-import { router, protectedProcedure } from '../lib/trpc';
+import { router, protectedProcedure, type Context } from '../lib/trpc';
+import { signInProblemsAfterRestore, type SignInProblem } from '../services/authConfig.service';
 import { getStorageProvider } from '../storage';
 import { signExportToken } from '../utils/downloadToken';
 
@@ -86,6 +91,48 @@ function preflightError(err: unknown, fallback: string, prefix = ''): TRPCError 
 
 /** The end of a fixed answer whose cause is only in the tRPC `onError` log line. */
 const DETAIL_IN_LOG = 'il dettaglio è nel log del server';
+
+/** What the administrators read for each problem `signInProblemsAfterRestore` reports. */
+const SIGN_IN_PROBLEM_TEXT: Record<SignInProblem, string> = {
+  'strategy-unreadable': 'La strategia di accesso ripristinata manca, non è valida o non è leggibile su questa istanza.',
+  'ldap-only-without-ldap': 'La strategia è ldap-only ma LDAP è disattivato: possono accedere solo gli amministratori con password locale.',
+  'no-local-admin': 'Nessun amministratore attivo e approvato può accedere con una password locale.',
+};
+
+/** The warning when the check itself could not run: never read as "nothing to report". */
+const SIGN_IN_CHECK_FAILED = 'Non è stato possibile controllare la configurazione di accesso ripristinata: verificala a mano.';
+
+/**
+ * Checks the sign-in configuration a restore brought back, unchecked (#200), and tells the
+ * administrators. Reports, never corrects, and never fails the restore.
+ *
+ * @returns The warnings' texts, also for the caller: the restoring administrator may not be among
+ *   the restored users the notice reaches.
+ */
+async function reportSignInProblems(ctx: Context): Promise<string[]> {
+  let problems: SignInProblem[];
+  try {
+    problems = await signInProblemsAfterRestore(ctx.prisma);
+  } catch (err) {
+    ctx.logger.error({ err }, 'Restore: checking the restored sign-in configuration failed');
+    return [SIGN_IN_CHECK_FAILED];
+  }
+  const warnings = problems.map(p => SIGN_IN_PROBLEM_TEXT[p]);
+  if (warnings.length === 0) return warnings;
+  ctx.logger.warn({ problems }, 'Restore: the restored sign-in configuration can keep administrators out');
+  try {
+    const notified = await notifyAdmins(ctx.prisma, {
+      category: 'SYSTEM',
+      title: 'Accesso da verificare dopo il ripristino',
+      message: `${warnings.join(' ')} Correggi le impostazioni di autenticazione prima di terminare la manutenzione.`,
+      data: { type: 'restore_sign_in', problems },
+    });
+    if (!notified) ctx.logger.warn({ problems }, 'Restore: no administrator received the sign-in configuration notice');
+  } catch (err) {
+    ctx.logger.error({ err }, 'Restore: notifying the administrators of the sign-in configuration failed');
+  }
+  return warnings;
+}
 
 /** The fixed answer of a toolchain check (pg_dump, pg_restore, the server's version) that failed for a reason other than a refusal. */
 const TOOLCHAIN_CHECK_FAILED = `Controllo di compatibilità di pg_dump e pg_restore non riuscito: ${DETAIL_IN_LOG}`;
@@ -406,7 +453,10 @@ export const backupRouter = router({
    *
    * @auth {maintenance:backup_restore}
    * @input `{ id: string, preserveAuditLog: boolean, restoreFiles: boolean }`
-   * @output `{ success: true, safetySnapshotId: string }`
+   * @output `{ success: true, safetySnapshotId: string, neutralized?: { removedKeys, copiedKeys, clearedTables },
+   *   authWarnings: string[] }` —
+   *   `neutralized` on a non-production instance only; `authWarnings`: the texts of the sign-in problems
+   *   of the restored configuration (`signInProblemsAfterRestore`), also sent to the administrators (#200)
    */
   restore: protectedProcedure
     .use(requirePermission('maintenance:backup_restore'))
@@ -446,13 +496,32 @@ export const backupRouter = router({
           throw preflightError(err, TOOLCHAIN_CHECK_FAILED);
         }
 
+        // Once the database is restored, the restoring administrator may not be among its users (an
+        // RC's own admin, a fresh one on a recovery server): the audit row's foreign key would refuse
+        // them and fail a restore that completed. Their username is recorded instead (#200).
+        let actorGone = false;
+        const restoringActorGone = async () => {
+          const actor = await ctx.prisma.user.findUnique({ where: { id: ctx.session.user.id }, select: { id: true } })
+            .catch((err: unknown) => {
+              ctx.logger.warn({ err }, 'Restore: could not check whether the restoring user still exists; auditing by username');
+              return null;
+            });
+          return actor === null;
+        };
+        const auditRestore = (params: AuditParams) => logAudit(actorGone ? { ...ctx, session: null } : ctx, params);
+
         /** The audit row of a restore that did not complete: a stable code, never the caught message. */
-        const auditRestoreFailure = (errorCode: string) => logAudit(ctx, {
+        const auditRestoreFailure = (errorCode: string) => auditRestore({
           action: 'BACKUP_RESTORE',
           targetType: 'BackupRecord',
           targetId: target.id,
           result: 'FAILURE',
-          metadata: { preserveAuditLog: input.preserveAuditLog, restoreFiles: input.restoreFiles, errorCode },
+          metadata: {
+            preserveAuditLog: input.preserveAuditLog,
+            restoreFiles: input.restoreFiles,
+            errorCode,
+            username: actorGone ? ctx.session.user.username : undefined,
+          },
         });
 
         // Download, decrypt, unpack and verify the archive before anything else. All of it is
@@ -482,6 +551,40 @@ export const backupRouter = router({
         // backup on local disk. The safety snapshot, the maintenance write and the audit writes can
         // all throw, and none of them is a reason to leave gigabytes behind under ~/.luke.
         try {
+          // The lockdown activated below, before the database is touched; also written into a
+          // neutralized copy.
+          const maintenanceState: MaintenanceModeState = {
+            status: 'ACTIVE',
+            scheduledAt: null,
+            activatedAt: new Date().toISOString(),
+            message: 'Ripristino database in corso',
+            forceLogout: true,
+            warningLeadMinutes: [],
+            warningsSent: [],
+            activatedByUserId: ctx.session.user.id,
+            notifyByEmail: false,
+          };
+
+          // A non-production instance never writes production's outbound settings (#200): the live
+          // restore uses a neutralized copy, prepared before anything live is touched.
+          let neutralized: NeutralizationReport | undefined;
+          if (instanceRole() === 'non-production') {
+            try {
+              ({ staged, neutralized } = await neutralizeStagedRestore({
+                prisma: ctx.prisma, staged, maintenance: maintenanceState, logger: ctx.logger,
+              }));
+            } catch (err) {
+              ctx.logger.error({ err }, 'Restore: neutralizing the staged copy failed; nothing live was touched');
+              await auditRestoreFailure('INTERNAL_SERVER_ERROR');
+              throw new TRPCError({
+                code: 'INTERNAL_SERVER_ERROR',
+                // The usual causes, never the caught text: the CREATEDB privilege and disk space.
+                message: `Restore annullato prima di toccare il database (verifica il privilegio CREATEDB e lo spazio su disco): ${DETAIL_IN_LOG}`,
+                cause: err,
+              });
+            }
+          }
+
           // Mandatory safety snapshot: if it fails, the restore doesn't start — nothing has been touched.
           const safety = await createPendingBackupRecord(ctx.prisma, {
             scope: 'DB',
@@ -506,17 +609,6 @@ export const backupRouter = router({
           // touching the DB — a restore is already a deliberate action, so activation is immediate,
           // not scheduled. Stays ACTIVE even after the restore completes: an admin must end it
           // explicitly after verifying that everything works.
-          const maintenanceState = {
-            status: 'ACTIVE' as const,
-            scheduledAt: null,
-            activatedAt: new Date().toISOString(),
-            message: 'Ripristino database in corso',
-            forceLogout: true,
-            warningLeadMinutes: [],
-            warningsSent: [],
-            activatedByUserId: ctx.session.user.id,
-            notifyByEmail: false,
-          };
           await writeMaintenanceState(ctx.prisma, maintenanceState);
           await forceLogoutNonAdmins(ctx.prisma);
           await logAudit(ctx, {
@@ -535,6 +627,7 @@ export const backupRouter = router({
               logger: ctx.logger,
             });
           } catch (err) {
+            actorGone = await restoringActorGone();
             await auditRestoreFailure(toErrorCode(err));
             throw new TRPCError({ code: 'INTERNAL_SERVER_ERROR', message: `Restore fallito: ${DETAIL_IN_LOG}`, cause: err });
           } finally {
@@ -556,7 +649,10 @@ export const backupRouter = router({
             }
           }
 
-          await logAudit(ctx, {
+          // Before the audit row, which can fail the call: the restore has happened either way.
+          const authWarnings = await reportSignInProblems(ctx);
+          actorGone = await restoringActorGone();
+          await auditRestore({
             action: 'BACKUP_RESTORE',
             targetType: 'BackupRecord',
             targetId: target.id,
@@ -565,10 +661,11 @@ export const backupRouter = router({
               preserveAuditLog: input.preserveAuditLog,
               restoreFiles: input.restoreFiles,
               safetySnapshotId: safety.id,
+              username: actorGone ? ctx.session.user.username : undefined,
             },
           });
 
-          return { success: true, safetySnapshotId: safety.id };
+          return { success: true, safetySnapshotId: safety.id, neutralized, authWarnings };
         } finally {
           await discardStagedRestore(staged);
         }

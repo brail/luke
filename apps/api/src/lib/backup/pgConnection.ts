@@ -7,6 +7,8 @@
 
 import { spawn } from 'child_process';
 
+import type { FastifyBaseLogger } from 'fastify';
+
 export interface PgConnectionParts {
   host: string;
   port: string;
@@ -118,4 +120,25 @@ export function runCommand(
 ): Promise<void> {
   // nosemgrep: luke-no-direct-env -- the child inherits the environment (PATH, locale); no application value is read
   return spawnAndCapture(command, args, { env: { ...process.env, ...options.env }, cwd: options.cwd }, stderrLimit);
+}
+
+/**
+ * Drops a disposable database of this server (a migration bridge's or a restore's staging copy),
+ * closing any connection still open on it (`--force`). Never throws: a failure is logged with the
+ * command that finishes the job by hand, since the database may hold a full copy of the data.
+ */
+export async function dropDatabase(mainDb: PgConnectionParts, name: string, logger: FastifyBaseLogger): Promise<void> {
+  await runPgBinary(
+    'dropdb',
+    ['--if-exists', '--force', '--host', mainDb.host, '--port', mainDb.port, '--username', mainDb.user, name],
+    mainDb.password
+  ).catch(err => {
+    logger.error({ err, database: name }, `Dropping the temporary database failed: drop it by hand (dropdb ${name})`);
+  });
+}
+
+/** Creates a disposable database, after dropping one of the same name a crashed run may have left. */
+export async function recreateDatabase(mainDb: PgConnectionParts, name: string, logger: FastifyBaseLogger): Promise<void> {
+  await dropDatabase(mainDb, name, logger);
+  await runPgBinary('createdb', ['--host', mainDb.host, '--port', mainDb.port, '--username', mainDb.user, name], mainDb.password);
 }

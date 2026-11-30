@@ -77,10 +77,10 @@ export interface BackupSidecarMeta {
 
 /**
  * Runs `pg_dump` (custom format, compressed) directly to a local file via `--file`.
- * `db` defaults to this instance's own database — the migration bridge overrides it to point at
- * its disposable temp database instead, both before and after applying migrations there.
+ * `db` defaults to this instance's own database — the migration bridge and a non-production
+ * restore point it at their disposable databases instead.
  */
-async function dumpDatabaseToFile(destPath: string, db: PgConnectionParts = parseDatabaseUrl()): Promise<void> {
+export async function dumpDatabaseToFile(destPath: string, db: PgConnectionParts = parseDatabaseUrl()): Promise<void> {
   await runPgBinary('pg_dump', [
     '--format=custom',
     '--no-owner',
