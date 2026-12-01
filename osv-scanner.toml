@@ -1,3 +1,8 @@
 # Every entry names one advisory, says why its code never runs in production, and
 # expires: past `effectiveUntil` the finding is reported again and the gate goes
 # red, so the decision is re-taken instead of forgotten.
+
+[[IgnoredVulns]]
+id = "GHSA-ghv9-86vm-4v8m"
+ignoreUntil = 2026-12-03T00:00:00Z
+reason = "cross-spawn command injection through batch files run by cmd.exe, Windows only (the advisory: other platforms are not affected). Luke's images run on Linux and development on macOS. Fixed in 7.1.0, published 2026-11-28 and still inside the 72 h release-age quarantine (checked 2026-12-01); the deps unit after it takes the newest 7.1.x past the quarantine and removes this entry."
