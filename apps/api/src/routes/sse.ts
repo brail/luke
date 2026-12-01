@@ -14,6 +14,7 @@ import { SESSION_ABSOLUTE_LIFETIME_SECONDS } from '@luke/core';
 import type { PrismaClient } from '@luke/db';
 
 import { isWithinSessionLifetime } from '../lib/auth';
+import { refusedByRestoreLockdown } from '../lib/maintenanceMode';
 import { sseStore, type SseSession } from '../lib/sseStore';
 import { verifyTokenVersion } from '../lib/tokenVersionCache';
 
@@ -23,12 +24,14 @@ import type { FastifyInstance } from 'fastify';
 const HEARTBEAT_INTERVAL_MS = 30_000;
 
 /**
- * `true` while `session` may still receive pushes: within 12 h of its login, its version still the
- * user's, the user active. A revocation is seen by the first check that starts after it commits.
+ * `true` while `session` may still receive pushes: within 12 h of its login, not refused by a
+ * running restore (`refusedByRestoreLockdown`), its version still the user's, the user active. A
+ * revocation is seen by the first check that starts after it commits.
  */
 export async function isSseSessionLive(session: SseSession, prisma: PrismaClient): Promise<boolean> {
   return (
     isWithinSessionLifetime(session.authTime) &&
+    !refusedByRestoreLockdown(session.role) &&
     (await verifyTokenVersion(session.userId, session.tokenVersion, prisma))
   );
 }

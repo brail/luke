@@ -9,6 +9,7 @@ import type { PrismaClient } from '@luke/db';
 
 import { getTraceId } from './error';
 import { JWT_CLOCK_TOLERANCE_SECONDS, signJWT, verifyJWT, type JWTPayload } from './jwt';
+import { refusedByRestoreLockdown } from './maintenanceMode';
 import { logAccessDenied } from './permissions';
 import { verifyTokenVersion } from './tokenVersionCache';
 
@@ -173,11 +174,12 @@ export function rateLimitKeyFromRequest(request: FastifyRequest): string {
 
 /**
  * The session a bearer stands for, or `null`: signature, expiry and absolute lifetime
- * (`createUserSession`), then revocation (`verifyTokenVersion`, cached).
+ * (`createUserSession`), a running restore (only maintenance roles stay signed in,
+ * `refusedByRestoreLockdown`), then revocation (`verifyTokenVersion`, cached).
  */
 async function sessionFromBearer(token: string, prisma: PrismaClient): Promise<UserSession | null> {
   const session = createUserSession(token);
-  if (!session) return null;
+  if (!session || refusedByRestoreLockdown(session.user.role)) return null;
   const stillValid = await verifyTokenVersion(session.user.id, session.user.tokenVersion, prisma);
   return stillValid ? session : null;
 }

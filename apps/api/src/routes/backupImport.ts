@@ -18,6 +18,7 @@ import type { PrismaClient } from '@luke/db';
 
 import { logAudit } from '../lib/auditLog';
 import { requireSessionWithPermission } from '../lib/auth';
+import { tryClaimBackupWork } from '../lib/backup/exclusion';
 import { BackupImportValidationError, runImportJob } from '../lib/backup/importPipeline';
 
 import type { Context } from '../lib/trpc';
@@ -60,6 +61,14 @@ export async function registerBackupImportRoute(
       return;
     }
 
+    // Writes a backup row: refused while a restore runs, and holds a restore off until it ends (#308).
+    const release = tryClaimBackupWork();
+    if (typeof release === 'string') {
+      data.file.resume();
+      reply.code(409).send({ error: 'Conflict', message: release });
+      return;
+    }
+
     try {
       const { id, scope } = await runImportJob({
         prisma,
@@ -97,6 +106,8 @@ export async function registerBackupImportRoute(
       }
       fastify.log.error({ err }, 'Backup import failed');
       reply.code(500).send({ error: 'Internal Server Error', message: 'Import fallito' });
+    } finally {
+      release();
     }
   });
 }

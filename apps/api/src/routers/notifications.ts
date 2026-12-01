@@ -222,12 +222,12 @@ export const notificationsRouter = router({
    *   request's session always has (a hand-built one may not).
    */
   getSseTicket: selfProcedure.mutation(async ({ ctx }) => {
-    const { id: userId, tokenVersion, authTime } = ctx.session.user;
+    const { id: userId, role, tokenVersion, authTime } = ctx.session.user;
     if (tokenVersion === undefined || authTime === undefined) {
       throw new SessionEndedError();
     }
     const ticket = randomUUID();
-    sseStore.createTicket(ticket, { userId, tokenVersion, authTime });
+    sseStore.createTicket(ticket, { userId, role, tokenVersion, authTime });
     return { ticket };
   }),
 });

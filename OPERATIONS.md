@@ -299,6 +299,17 @@ import (`config.setMultiple`, `config.importJson`) keeps the text of a refusal
 the app wrote for one key, and names any other failure with a fixed text, the
 error in the `Configuration item not saved` log line.
 
+A restore and backup work exclude each other (#308). While a restore runs, creating, deleting,
+importing or bridging a backup is refused, as are the maintenance commands, and the hourly backup tick
+is skipped (the next tick takes the latest slot if it is still missing); a restore is refused while any
+backup work runs, an import for as long as its upload lasts. From its maintenance write until it writes
+that state back, the restore keeps the instance in maintenance in the API's memory, whatever the
+database holds, and only maintenance roles stay signed in. If the write-back fails, the restore says so
+in its answer, the API logs `could not write the maintenance state back` and retries every 30 seconds,
+and the instance stays closed — restores, backup work and maintenance commands refused — until it
+succeeds. A restart before then reopens the instance on whatever the database holds: fix the database
+first, and activate maintenance again at once if the API restarted.
+
 Failure text the server stores and shows only to administrators is intended:
 the error of a backup record in the backup list, the NAV and Google sync status,
 and the scheduled-sync failure notifications.

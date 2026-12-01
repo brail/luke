@@ -93,6 +93,8 @@ function connectedUserIds(): string[] {
 /** The session a ticket was issued from: what the stream it opens is checked against. */
 export interface SseSession {
   userId: string;
+  /** The session's role: a running restore keeps only maintenance roles signed in (`refusedByRestoreLockdown`). */
+  role: string;
   tokenVersion: number;
   /** Unix seconds of the login the session descends from. */
   authTime: number;

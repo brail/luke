@@ -105,10 +105,12 @@ export function invalidateTokenVersionCache(userId: string): void {
 }
 
 /**
- * Clears every cached entry. Only for a wholesale rewrite of the users table — a backup restore —
- * which no revocation records; every revocation goes through `revokingTransaction`.
+ * Clears every cached entry, and the cached TTL setting. Only for a wholesale rewrite of the users
+ * table and the settings — a backup restore — which no revocation records; every revocation goes
+ * through `revokingTransaction`.
  */
 export function clearTokenVersionCache(): void {
   generation++;
   tokenVersionCache.clear();
+  cachedTTLValue = null;
 }

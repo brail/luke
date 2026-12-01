@@ -21,10 +21,12 @@ import {
   type BackupExportHeader,
   type MaintenanceModeState,
 } from '@luke/core';
+import { invalidateRbacCache } from '@luke/core/server';
 
 import { logAudit, type AuditParams } from '../lib/auditLog';
 import { unwrapDek, wrapDekWithPassphrase } from '../lib/backup/crypto';
 import { createPendingBackupRecord, deleteBackupBlob, runBackupJob } from '../lib/backup/dumpPipeline';
+import { claimBackupWork, claimRestore } from '../lib/backup/exclusion';
 import { classifySchemaCompatibility, runMigrationBridgeJob } from '../lib/backup/migrationBridge';
 import { neutralizeStagedRestore, type NeutralizationReport } from '../lib/backup/nonProductionRestore';
 import {
@@ -38,7 +40,14 @@ import { getBackupScheduleSettings, saveConfigs } from '../lib/configManager';
 import { toErrorCode } from '../lib/error';
 import { withIdempotency } from '../lib/idempotencyTrpc';
 import { instanceRole } from '../lib/instanceRole';
-import { forceLogoutNonAdmins, writeMaintenanceState } from '../lib/maintenanceMode';
+import {
+  forceLogoutNonAdmins,
+  holdRestoreLockdown,
+  releaseRestoreLockdown,
+  WRITE_BACK_RETRY_MS,
+  writeBackRestoreLockdown,
+  writeMaintenanceState,
+} from '../lib/maintenanceMode';
 import { notifyAdmins } from '../lib/notifications';
 import { requirePermission } from '../lib/permissions';
 import { clearTokenVersionCache } from '../lib/tokenVersionCache';
@@ -136,25 +145,6 @@ async function reportSignInProblems(ctx: Context): Promise<string[]> {
 
 /** The fixed answer of a toolchain check (pg_dump, pg_restore, the server's version) that failed for a reason other than a refusal. */
 const TOOLCHAIN_CHECK_FAILED = `Controllo di compatibilità di pg_dump e pg_restore non riuscito: ${DETAIL_IN_LOG}`;
-
-/**
- * Backup work that must not run twice at once (#248): a second restore would take a second safety
- * snapshot and run a second `pg_restore --clean` on the live database; two migration bridges of one
- * backup share its temporary database and directory, and one would drop the other's. In memory, not
- * in the database: the restored database replaces any lock kept in it, and production runs one API
- * replica. A restart ends the guarded work together with its guard.
- */
-// ponytail: per-process guard, one API replica; move it outside the restored database (e.g. a file lock on the backup volume) if the API ever runs more than one replica
-const running = new Set<string>();
-
-/** Takes the guard `key`, or refuses with `busy` while it is held. Returns its release. */
-function claim(key: string, busy: string): () => void {
-  if (running.has(key)) throw new TRPCError({ code: 'CONFLICT', message: busy });
-  running.add(key);
-  return () => {
-    running.delete(key);
-  };
-}
 
 /** The prefix of a staging failure's answer, a refusal's text or the fixed fallback after it. */
 const NOT_RESTORABLE = 'Backup non ripristinabile: ';
@@ -300,30 +290,38 @@ export const backupRouter = router({
     .input(BackupCreateInputSchema)
     .use(withIdempotency())
     .mutation(async ({ ctx, input }) => {
-      const record = await createPendingBackupRecord(ctx.prisma, {
-        scope: input.scope,
-        trigger: 'MANUAL',
-        createdById: ctx.session.user.id,
-        label: input.label,
-      });
+      // Held until the background job ends; released here only if the job never started.
+      const release = claimBackupWork();
+      let started = false;
+      try {
+        const record = await createPendingBackupRecord(ctx.prisma, {
+          scope: input.scope,
+          trigger: 'MANUAL',
+          createdById: ctx.session.user.id,
+          label: input.label,
+        });
 
-      // Fire-and-forget: runBackupJob never throws, it captures every error in the record itself.
-      void runBackupJob({
-        prisma: ctx.prisma,
-        backupId: record.id,
-        scope: input.scope,
-        logger: ctx.logger,
-      });
+        // Fire-and-forget: runBackupJob never throws, it captures every error in the record itself.
+        void runBackupJob({
+          prisma: ctx.prisma,
+          backupId: record.id,
+          scope: input.scope,
+          logger: ctx.logger,
+        }).finally(release);
+        started = true;
 
-      await logAudit(ctx, {
-        action: 'BACKUP_CREATE',
-        targetType: 'BackupRecord',
-        targetId: record.id,
-        result: 'SUCCESS',
-        metadata: { scope: input.scope, trigger: 'MANUAL' },
-      });
+        await logAudit(ctx, {
+          action: 'BACKUP_CREATE',
+          targetType: 'BackupRecord',
+          targetId: record.id,
+          result: 'SUCCESS',
+          metadata: { scope: input.scope, trigger: 'MANUAL' },
+        });
 
-      return { id: record.id };
+        return { id: record.id };
+      } finally {
+        if (!started) release();
+      }
     }),
 
   /**
@@ -343,76 +341,77 @@ export const backupRouter = router({
     .input(RunMigrationBridgeInputSchema)
     .use(withIdempotency())
     .mutation(async ({ ctx, input }) => {
-      const target = await ctx.prisma.backupRecord.findUnique({ where: { id: input.id } });
-      if (!target || target.status !== 'COMPLETED') {
-        throw new TRPCError({ code: 'BAD_REQUEST', message: 'Backup non trovato o non completato' });
-      }
-      if (!target.ivHex || !target.authTagHex || !target.wrappedDekHex) {
-        throw new TRPCError({ code: 'BAD_REQUEST', message: 'Metadati crittografici del backup mancanti' });
-      }
-
-      // Always re-validates server-side, never trust the classification shown to the client.
-      const compat = await classifySchemaCompatibility(ctx.prisma, target.schemaMigrationName);
-      if (compat.classification !== 'OLDER' || !target.schemaMigrationName || !compat.currentSchemaMigrationName) {
-        throw new TRPCError({
-          code: 'PRECONDITION_FAILED',
-          message: 'Questo backup non ha uno schema più vecchio di quello corrente: il migration bridge non si applica.',
-        });
-      }
-
-      // Same pg_restore, same skew — the bridge restores into a temp database on this same server.
-      try {
-        await assertPgToolchainCompatible(ctx.prisma);
-      } catch (err) {
-        throw preflightError(err, TOOLCHAIN_CHECK_FAILED);
-      }
-
       // Held until the background job ends, its failure included: it names its temporary database
-      // and directory after the source backup.
-      const release = claim(`bridge:${target.id}`, 'Il migration bridge di questo backup è già in corso');
-      let migrated: { id: string };
+      // and directory after the source backup. Taken before the reads, so a restore cannot start
+      // between them; released here only if the job never started.
+      const release = claimBackupWork({ id: `bridge:${input.id}`, busy: 'Il migration bridge di questo backup è già in corso' });
+      let started = false;
       try {
-        migrated = await createPendingBackupRecord(ctx.prisma, {
+        const target = await ctx.prisma.backupRecord.findUnique({ where: { id: input.id } });
+        if (!target || target.status !== 'COMPLETED') {
+          throw new TRPCError({ code: 'BAD_REQUEST', message: 'Backup non trovato o non completato' });
+        }
+        if (!target.ivHex || !target.authTagHex || !target.wrappedDekHex) {
+          throw new TRPCError({ code: 'BAD_REQUEST', message: 'Metadati crittografici del backup mancanti' });
+        }
+
+        // Always re-validates server-side, never trust the classification shown to the client.
+        const compat = await classifySchemaCompatibility(ctx.prisma, target.schemaMigrationName);
+        if (compat.classification !== 'OLDER' || !target.schemaMigrationName || !compat.currentSchemaMigrationName) {
+          throw new TRPCError({
+            code: 'PRECONDITION_FAILED',
+            message: 'Questo backup non ha uno schema più vecchio di quello corrente: il migration bridge non si applica.',
+          });
+        }
+
+        // Same pg_restore, same skew — the bridge restores into a temp database on this same server.
+        try {
+          await assertPgToolchainCompatible(ctx.prisma);
+        } catch (err) {
+          throw preflightError(err, TOOLCHAIN_CHECK_FAILED);
+        }
+
+        const migrated = await createPendingBackupRecord(ctx.prisma, {
           scope: 'DB',
           trigger: 'MIGRATED',
           createdById: ctx.session.user.id,
           sourceBackupId: target.id,
         });
-      } catch (err) {
-        release();
-        throw err;
+
+        // Fire-and-forget: runMigrationBridgeJob never throws, it captures every error in the record itself.
+        void runMigrationBridgeJob({
+          prisma: ctx.prisma,
+          migratedBackupId: migrated.id,
+          sourceBackup: {
+            id: target.id,
+            filename: target.filename,
+            ivHex: target.ivHex,
+            authTagHex: target.authTagHex,
+            wrappedDekHex: target.wrappedDekHex,
+            schemaMigrationName: target.schemaMigrationName,
+          },
+          pendingMigrations: compat.pendingMigrations,
+          currentSchemaMigrationName: compat.currentSchemaMigrationName,
+          createdById: ctx.session.user.id,
+          logger: ctx.logger,
+        })
+          .finally(release)
+          // The job records its own errors; a rejection left is one that could not be recorded.
+          .catch((err: unknown) => ctx.logger.error({ err, migratedBackupId: migrated.id }, 'Migration bridge job failed unrecorded'));
+        started = true;
+
+        await logAudit(ctx, {
+          action: 'BACKUP_MIGRATION_BRIDGE',
+          targetType: 'BackupRecord',
+          targetId: target.id,
+          result: 'SUCCESS',
+          metadata: { migratedBackupId: migrated.id, migrationsApplied: compat.pendingMigrations.length },
+        });
+
+        return { id: migrated.id };
+      } finally {
+        if (!started) release();
       }
-
-      // Fire-and-forget: runMigrationBridgeJob never throws, it captures every error in the record itself.
-      void runMigrationBridgeJob({
-        prisma: ctx.prisma,
-        migratedBackupId: migrated.id,
-        sourceBackup: {
-          id: target.id,
-          filename: target.filename,
-          ivHex: target.ivHex,
-          authTagHex: target.authTagHex,
-          wrappedDekHex: target.wrappedDekHex,
-          schemaMigrationName: target.schemaMigrationName,
-        },
-        pendingMigrations: compat.pendingMigrations,
-        currentSchemaMigrationName: compat.currentSchemaMigrationName,
-        createdById: ctx.session.user.id,
-        logger: ctx.logger,
-      })
-        .finally(release)
-        // The job records its own errors; a rejection left is one that could not be recorded.
-        .catch((err: unknown) => ctx.logger.error({ err, migratedBackupId: migrated.id }, 'Migration bridge job failed unrecorded'));
-
-      await logAudit(ctx, {
-        action: 'BACKUP_MIGRATION_BRIDGE',
-        targetType: 'BackupRecord',
-        targetId: target.id,
-        result: 'SUCCESS',
-        metadata: { migratedBackupId: migrated.id, migrationsApplied: compat.pendingMigrations.length },
-      });
-
-      return { id: migrated.id };
     }),
 
   /**
@@ -426,24 +425,34 @@ export const backupRouter = router({
     .use(requirePermission('maintenance:backup_delete'))
     .input(BackupIdSchema)
     .mutation(async ({ ctx, input }) => {
-      const record = await ctx.prisma.backupRecord.findUnique({ where: { id: input.id } });
-      if (!record) throw new TRPCError({ code: 'NOT_FOUND', message: 'Backup non trovato' });
+      // A restore puts back the inventory it copied aside: a row deleted meanwhile would return
+      // without its file.
+      const release = claimBackupWork();
+      try {
+        const record = await ctx.prisma.backupRecord.findUnique({ where: { id: input.id } });
+        if (!record) throw new TRPCError({ code: 'NOT_FOUND', message: 'Backup non trovato' });
 
-      if (record.filename) {
-        const provider = await getStorageProvider(ctx.prisma);
-        await deleteBackupBlob(provider, record.id).catch(() => { /* best-effort */ });
+        if (record.filename) {
+          const provider = await getStorageProvider(ctx.prisma);
+          await deleteBackupBlob(provider, record.id).catch((err: unknown) => {
+            // Best-effort: the row goes anyway; the file stays in storage, unlisted.
+            ctx.logger.warn({ err, backupId: record.id }, 'Backup delete: file not removed from storage');
+          });
+        }
+        await ctx.prisma.backupRecord.delete({ where: { id: input.id } });
+
+        await logAudit(ctx, {
+          action: 'BACKUP_DELETE',
+          targetType: 'BackupRecord',
+          targetId: input.id,
+          result: 'SUCCESS',
+          metadata: { scope: record.scope, filename: record.filename },
+        });
+
+        return { success: true };
+      } finally {
+        release();
       }
-      await ctx.prisma.backupRecord.delete({ where: { id: input.id } });
-
-      await logAudit(ctx, {
-        action: 'BACKUP_DELETE',
-        targetType: 'BackupRecord',
-        targetId: input.id,
-        result: 'SUCCESS',
-        metadata: { scope: record.scope, filename: record.filename },
-      });
-
-      return { success: true };
     }),
 
   /**
@@ -456,15 +465,17 @@ export const backupRouter = router({
    * @output `{ success: true, safetySnapshotId: string, neutralized?: { removedKeys, copiedKeys, clearedTables },
    *   authWarnings: string[] }` —
    *   `neutralized` on a non-production instance only; `authWarnings`: the texts of the sign-in problems
-   *   of the restored configuration (`signInProblemsAfterRestore`), also sent to the administrators (#200)
+   *   of the restored configuration (`signInProblemsAfterRestore`), also sent to the administrators (#200),
+   *   preceded by a warning when the maintenance state could not be written back yet (#308)
    */
   restore: protectedProcedure
     .use(requirePermission('maintenance:backup_restore'))
     .input(BackupRestoreInputSchema)
     .mutation(async ({ ctx, input }) => {
-      // One restore at a time (#248), from its first read to its last cleanup: the reads below can
-      // fail while another restore's pg_restore reloads the tables, so the guard comes first.
-      const release = claim('restore', 'Un ripristino è già in corso');
+      // Alone (#248, #308), from its first read to its last cleanup: no other restore, no backup work.
+      // The reads below can fail while another restore's pg_restore reloads the tables, so the guard
+      // comes first. Its own safety snapshot runs inside it.
+      const release = claimRestore();
       try {
         const target = await ctx.prisma.backupRecord.findUnique({ where: { id: input.id } });
         if (!target || target.status !== 'COMPLETED') {
@@ -609,48 +620,62 @@ export const backupRouter = router({
           // touching the DB — a restore is already a deliberate action, so activation is immediate,
           // not scheduled. Stays ACTIVE even after the restore completes: an admin must end it
           // explicitly after verifying that everything works.
-          await writeMaintenanceState(ctx.prisma, maintenanceState);
-          await forceLogoutNonAdmins(ctx.prisma);
-          await logAudit(ctx, {
-            action: 'MAINTENANCE_MODE_ACTIVATED',
-            targetType: 'MaintenanceMode',
-            result: 'SUCCESS',
-            metadata: { trigger: 'RESTORE', forceLogout: true },
-          });
-
+          //
+          // Held in memory too, from here until the state is written back (#308): `pg_restore`
+          // replaces the stored state mid-run, and the instance must stay closed whatever it reads.
+          holdRestoreLockdown(maintenanceState);
+          let writtenBack = true;
           try {
-            await applyStagedRestore({
-              prisma: ctx.prisma,
-              staged,
-              preserveAuditLog: input.preserveAuditLog,
-              restoreFiles: input.restoreFiles,
-              logger: ctx.logger,
+            await writeMaintenanceState(ctx.prisma, maintenanceState);
+            await forceLogoutNonAdmins(ctx.prisma);
+            await logAudit(ctx, {
+              action: 'MAINTENANCE_MODE_ACTIVATED',
+              targetType: 'MaintenanceMode',
+              result: 'SUCCESS',
+              metadata: { trigger: 'RESTORE', forceLogout: true },
             });
-          } catch (err) {
-            actorGone = await restoringActorGone();
-            await auditRestoreFailure(toErrorCode(err));
-            throw new TRPCError({ code: 'INTERNAL_SERVER_ERROR', message: `Restore fallito: ${DETAIL_IN_LOG}`, cause: err });
-          } finally {
-            // `pg_restore` overwrote both halves of the lockdown with the snapshot's copy: the
-            // maintenance state in `app_configs` (INACTIVE there) and `users.tokenVersion` (rolled
-            // back to before the force-logout, so every revoked non-admin JWT is valid again).
-            // Re-assert both — and on the failure path above all, which is exactly when the instance
-            // must not reopen onto a half-restored database.
-            //
-            // In a `finally` rather than after the block, and wrapped so a throw here cannot mask the
-            // restore's own error: the caller must still see why the restore failed.
+
             try {
-              await writeMaintenanceState(ctx.prisma, maintenanceState);
-              // Every user row was rewritten, administrators' included: no cached verdict holds.
+              await applyStagedRestore({
+                prisma: ctx.prisma,
+                staged,
+                preserveAuditLog: input.preserveAuditLog,
+                restoreFiles: input.restoreFiles,
+                logger: ctx.logger,
+              });
+            } catch (err) {
+              actorGone = await restoringActorGone();
+              // The restore's own error is what the admin needs: a failing audit row must not replace it.
+              await auditRestoreFailure(toErrorCode(err)).catch((auditErr: unknown) => {
+                ctx.logger.error({ err: auditErr }, 'Restore: could not audit the failed restore');
+              });
+              throw new TRPCError({ code: 'INTERNAL_SERVER_ERROR', message: `Restore fallito: ${DETAIL_IN_LOG}`, cause: err });
+            } finally {
+              // The users table and the RBAC settings were rewritten, whether the restore completed or
+              // stopped half-way: the token-version and RBAC caches no longer hold. First and
+              // unconditionally, so a failed write-back below cannot skip it.
               clearTokenVersionCache();
-              await forceLogoutNonAdmins(ctx.prisma);
-            } catch (lockdownErr) {
-              ctx.logger.error({ err: lockdownErr }, 'Restore: could not reassert the post-restore lockdown');
+              invalidateRbacCache();
+
+              // `pg_restore` overwrote both halves of the lockdown with the snapshot's copy: the
+              // maintenance state in `app_configs` (INACTIVE there) and `users.tokenVersion` (rolled
+              // back to before the force-logout, so every revoked non-admin JWT is valid again).
+              // Re-assert both — and on the failure path above all, which is exactly when the instance
+              // must not reopen onto a half-restored database. Never throws: on failure the lockdown
+              // holds and the write-back is retried until it succeeds.
+              writtenBack = await writeBackRestoreLockdown(ctx.prisma, ctx.logger);
             }
+          } finally {
+            releaseRestoreLockdown();
           }
 
           // Before the audit row, which can fail the call: the restore has happened either way.
           const authWarnings = await reportSignInProblems(ctx);
+          if (!writtenBack) {
+            authWarnings.unshift(
+              `Ripristino completato, ma l'istanza non è stata richiusa: nuovo tentativo ogni ${WRITE_BACK_RETRY_MS / 1000} secondi, controlla il log del server`
+            );
+          }
           actorGone = await restoringActorGone();
           await auditRestore({
             action: 'BACKUP_RESTORE',

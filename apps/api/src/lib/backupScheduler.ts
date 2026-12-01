@@ -31,6 +31,7 @@ import type { BackupScope, BackupStatus, PrismaClient } from '@luke/db';
 import { getStorageProvider } from '../storage';
 
 import { createPendingBackupRecord, deleteBackupBlob, runBackupJob } from './backup/dumpPipeline';
+import { tryClaimBackupWork } from './backup/exclusion';
 import { getBackupScheduleSettings, getConfigOrDefault } from './configManager';
 import { notifyAdmins, notifyDeduped, SYSTEM_FAILURE_DEDUP_MS } from './notifications';
 import { withSchedulerLock } from './schedulerLock';
@@ -195,15 +196,32 @@ export async function runTick(prisma: PrismaClient, log: FastifyInstance['log'])
 }
 
 /**
+ * The scheduled tick as backup work (#308): skipped whole while a restore runs or is still closing the
+ * instance, before its scheduler lock, whose row `pg_restore` rewrites. The next tick runs the latest
+ * slot's backup if it is still missing, and the pruning. Exported for tests.
+ */
+export async function runBackupSchedulerTick(prisma: PrismaClient, log: FastifyInstance['log']): Promise<void> {
+  const release = tryClaimBackupWork();
+  if (typeof release === 'string') {
+    log.info({ reason: release }, 'Backup scheduler: a restore keeps backup work out, tick skipped');
+    return;
+  }
+  try {
+    await withSchedulerLock(prisma, 'backup', () => runTick(prisma, log))();
+  } finally {
+    release();
+  }
+}
+
+/**
  * Registers the backup scheduler as a Fastify plugin (`onReady`/`onClose`), same pattern as
  * the other tick-based schedulers (`calendarDigestScheduler`, `milestoneDeadlineScheduler`, ...).
  */
 export function registerBackupScheduler(fastify: FastifyInstance, prisma: PrismaClient): void {
   let timer: ReturnType<typeof setInterval> | null = null;
 
-  const lockedTick = withSchedulerLock(prisma, 'backup', () => runTick(prisma, fastify.log));
   const run = () =>
-    lockedTick().catch(err =>
+    runBackupSchedulerTick(prisma, fastify.log).catch(err =>
       fastify.log.error({ err }, 'Backup scheduler: unhandled error')
     );
 

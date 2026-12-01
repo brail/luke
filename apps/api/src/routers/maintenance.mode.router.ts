@@ -20,6 +20,7 @@ import {
 
 import { APPROVED_USER_WHERE } from '../lib/approvedUsers';
 import { logAudit } from '../lib/auditLog';
+import { assertNoRestore } from '../lib/backup/exclusion';
 import { getConfigOrDefault } from '../lib/configManager';
 import { withIdempotency } from '../lib/idempotencyTrpc';
 import { sendBulkEmail, sendMaintenanceEndedEmail, sendMaintenanceScheduledEmail } from '../lib/mailer';
@@ -32,7 +33,7 @@ import {
 } from '../lib/maintenanceMode';
 import { bulkNotify } from '../lib/notifications';
 import { requirePermission } from '../lib/permissions';
-import { protectedProcedure, router, sessionProcedure } from '../lib/trpc';
+import { protectedProcedure, router, sessionProcedure, t } from '../lib/trpc';
 import { groupByTimeZone } from '../lib/userTimeZone';
 
 import type { Context } from '../lib/trpc';
@@ -54,6 +55,12 @@ function emailUsers<T>(ctx: Context, recipients: T[], send: (recipient: T) => Pr
     })
     .catch(err => ctx.logger.error({ err }, 'Maintenance mode: email send failed'));
 }
+
+/** While a restore runs or writes its state back, its own state decides (#308): every command is refused. */
+const outsideRestore = t.middleware(({ next }) => {
+  assertNoRestore();
+  return next();
+});
 
 export const maintenanceModeRouter = router({
   /**
@@ -82,6 +89,7 @@ export const maintenanceModeRouter = router({
    */
   schedule: protectedProcedure
     .use(requirePermission('maintenance:mode_manage'))
+    .use(outsideRestore)
     .input(MaintenanceModeScheduleInputSchema)
     .use(withIdempotency())
     .mutation(async ({ ctx, input }) => {
@@ -179,6 +187,7 @@ export const maintenanceModeRouter = router({
    */
   activateNow: protectedProcedure
     .use(requirePermission('maintenance:mode_manage'))
+    .use(outsideRestore)
     .input(MaintenanceModeActivateInputSchema)
     .mutation(async ({ ctx, input }) => {
       const state = await writeMaintenanceState(ctx.prisma, {
@@ -215,7 +224,7 @@ export const maintenanceModeRouter = router({
    * @output The updated `MaintenanceModeState` (status `INACTIVE`), or `BAD_REQUEST` if nothing
    * is scheduled.
    */
-  cancelScheduled: protectedProcedure.use(requirePermission('maintenance:mode_manage')).mutation(async ({ ctx }) => {
+  cancelScheduled: protectedProcedure.use(requirePermission('maintenance:mode_manage')).use(outsideRestore).mutation(async ({ ctx }) => {
     // Checked and written under one lock (#248): a cancel can no longer switch off a maintenance
     // that the scheduler activated after the check.
     const cancelled = await transitionMaintenanceState(ctx.prisma, current =>
@@ -245,7 +254,7 @@ export const maintenanceModeRouter = router({
    * @output The updated `MaintenanceModeState` (status `INACTIVE`), or `BAD_REQUEST` if
    * maintenance mode isn't active.
    */
-  end: protectedProcedure.use(requirePermission('maintenance:mode_manage')).mutation(async ({ ctx }) => {
+  end: protectedProcedure.use(requirePermission('maintenance:mode_manage')).use(outsideRestore).mutation(async ({ ctx }) => {
     // Checked and written under one lock (#248): of two concurrent requests one ends it, the other
     // is refused, so the "concluded" email goes out once.
     const ended = await transitionMaintenanceState(ctx.prisma, current => (current.status === 'ACTIVE' ? DEFAULT_STATE : null));

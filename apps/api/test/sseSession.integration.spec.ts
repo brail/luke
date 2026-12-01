@@ -129,7 +129,7 @@ function holdNextUserRead(userId: string, { after = false } = {}) {
 describe('isSseSessionLive', () => {
   it('accepts a live session and refuses a revoked one, an inactive user and one past 12 h', async () => {
     const [{ user }, { user: inactive }] = await Promise.all([createTestUser('editor'), createTestUser('viewer')]);
-    const live = { userId: user.id, tokenVersion: 0, authTime: nowSeconds() };
+    const live = { userId: user.id, role: 'editor', tokenVersion: 0, authTime: nowSeconds() };
 
     await expect(isSseSessionLive(live, prisma)).resolves.toBe(true);
     await expect(
@@ -273,7 +273,7 @@ describe('the SSE stream', () => {
       const { user } = await createTestUser('editor');
       // Three seconds of lifetime left: enough for the check at open, short enough to wait for.
       const authTime = nowSeconds() - SESSION_ABSOLUTE_LIFETIME_SECONDS + 3;
-      sseStore.createTicket('sse-lifetime-ticket', { userId: user.id, tokenVersion: 0, authTime });
+      sseStore.createTicket('sse-lifetime-ticket', { userId: user.id, role: 'editor', tokenVersion: 0, authTime });
 
       const stream = await openStream('sse-lifetime-ticket', slowUrl);
       expect(stream.status).toBe(200);

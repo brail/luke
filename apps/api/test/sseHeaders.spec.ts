@@ -29,6 +29,7 @@ it('marks the event stream no-transform, so no proxy compresses it', async () =>
   const url = await app.listen({ port: 0, host: '127.0.0.1' });
   sseStore.createTicket('sse-headers-ticket', {
     userId: 'user-1',
+    role: 'editor',
     tokenVersion: 0,
     authTime: Math.floor(Date.now() / 1000),
   });

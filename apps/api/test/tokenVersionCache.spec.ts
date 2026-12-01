@@ -106,3 +106,24 @@ describe('verifyTokenVersion — an invalidation during a fill is not undone', (
     expect(findUnique).toHaveBeenCalledTimes(2);
   });
 });
+
+describe('clearTokenVersionCache — a restore rewrites the settings too', () => {
+  it('reads the TTL setting again on the next check', async () => {
+    const { verifyTokenVersion, clearTokenVersionCache } = await load();
+    const ttlReads = vi.fn(async () => 60_000);
+    ttlAnswer = ttlReads;
+    const { prisma } = clientAnswering(
+      { tokenVersion: 1, isActive: true },
+      { tokenVersion: 1, isActive: true },
+      { tokenVersion: 1, isActive: true }
+    );
+
+    await verifyTokenVersion('u', 1, prisma);
+    await verifyTokenVersion('v', 1, prisma);
+    expect(ttlReads).toHaveBeenCalledTimes(1);
+
+    clearTokenVersionCache();
+    await verifyTokenVersion('u', 1, prisma);
+    expect(ttlReads).toHaveBeenCalledTimes(2);
+  });
+});

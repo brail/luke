@@ -89,8 +89,8 @@ export const UNCOVERED_NAMESPACES: Record<string, UncoveredDeclaration> = {
   },
   maintenance: {
     reason:
-      'backup/restore are destructive by construction; backup.updateScheduleConfig, which only writes AppConfig, is covered, backup.getScheduleConfig by the AppConfig-defaults spec, and mode.getStatus and the four mode mutations by maintenanceModeAccess.integration.spec.ts, which restores the inactive state after each test; backup.runMigrationBridge, with its job spied, by the restore-preflight spec (#248)',
-    uncovered: 6,
+      'backup.list, getById, prepareExport and checkRestoreCompatibility have no test yet; backup.create, delete, runMigrationBridge and restore run with their jobs and pg tools spied (the real restore would replace the worker database) in the restore-preflight and backup-restore-exclusion specs (#248, #308); backup.updateScheduleConfig, which only writes AppConfig, is covered, backup.getScheduleConfig by the AppConfig-defaults spec, and mode.getStatus and the four mode mutations by maintenanceModeAccess.integration.spec.ts, which restores the inactive state after each test',
+    uncovered: 4,
   },
   system: {
     reason:

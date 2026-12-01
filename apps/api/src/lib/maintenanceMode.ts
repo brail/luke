@@ -25,6 +25,7 @@ import { ServiceUnavailableError } from './error';
 import { revokingTransaction } from './sessionRevocation';
 import { sseStore } from './sseStore';
 
+import type { FastifyBaseLogger } from 'fastify';
 
 export type { MaintenanceModeState, MaintenanceModeStatus } from '@luke/core';
 
@@ -62,8 +63,75 @@ async function readStoredState(prisma: Prisma.TransactionClient): Promise<Mainte
   }
 }
 
-/** Reads the current maintenance-mode state, from cache when fresh enough. Missing or corrupt state fails safe to `DEFAULT_STATE` (INACTIVE). */
+/**
+ * A running restore's own lockdown (#308), in process memory: `pg_restore` replaces the stored state
+ * with the backup's mid-run, so while a restore runs its state answers, not `app_configs`. It ends once
+ * the restore has written its state back (`writeBackRestoreLockdown`); until then it holds, retried
+ * every `WRITE_BACK_RETRY_MS` if the write fails. A restart ends it with the process (ADR-011).
+ */
+let restoreLockdown: { state: MaintenanceModeState; writeBackPending: boolean } | null = null;
+let writeBackRetry: ReturnType<typeof setTimeout> | null = null;
+
+/** How long a failed write-back waits before the next attempt. */
+export const WRITE_BACK_RETRY_MS = 30_000;
+
+/** Closes the instance for the restore about to touch the database, whatever the stored state says. */
+export function holdRestoreLockdown(state: MaintenanceModeState): void {
+  // A write-back still pending keeps its own state: only its success ends it. `claimRestore` refuses a
+  // restore then; this keeps the invariant here too.
+  if (restoreLockdown?.writeBackPending) return;
+  restoreLockdown = { state, writeBackPending: false };
+}
+
+/** Ends a lockdown taken before anything was restored; a pending write-back keeps it. */
+export function releaseRestoreLockdown(): void {
+  if (!restoreLockdown?.writeBackPending) restoreLockdown = null;
+}
+
+/** Whether a restore has not yet written its state back: the lockdown holds until it does. */
+export function restoreWriteBackPending(): boolean {
+  return restoreLockdown?.writeBackPending ?? false;
+}
+
+/** Whether a restore's lockdown refuses `role`: while one is held, only roles that bypass maintenance are signed in. */
+export function refusedByRestoreLockdown(role: string): boolean {
+  return restoreLockdown !== null && !bypassesMaintenance(role);
+}
+
+/**
+ * Writes the lockdown's state back after `pg_restore` (maintenance ACTIVE, non-admins signed out) and
+ * ends the lockdown. On failure the lockdown holds and the write-back is retried every
+ * `WRITE_BACK_RETRY_MS` until it succeeds. Never throws.
+ *
+ * @returns Whether the state was written back.
+ */
+export async function writeBackRestoreLockdown(prisma: PrismaClient, log: Pick<FastifyBaseLogger, 'error' | 'info'>): Promise<boolean> {
+  const lockdown = restoreLockdown;
+  if (!lockdown) return true;
+  if (writeBackRetry) clearTimeout(writeBackRetry);
+  writeBackRetry = null;
+  try {
+    await writeMaintenanceState(prisma, lockdown.state);
+    await forceLogoutNonAdmins(prisma);
+  } catch (err) {
+    lockdown.writeBackPending = true;
+    log.error({ err }, 'Restore: could not write the maintenance state back; the instance stays closed, retrying');
+    writeBackRetry = setTimeout(() => void writeBackRestoreLockdown(prisma, log), WRITE_BACK_RETRY_MS);
+    // A process that is shutting down does not wait for the retry.
+    writeBackRetry.unref();
+    return false;
+  }
+  if (lockdown.writeBackPending) log.info('Restore: maintenance state written back; the lockdown ends');
+  if (restoreLockdown === lockdown) restoreLockdown = null;
+  return true;
+}
+
+/**
+ * Reads the current maintenance-mode state: a restore's lockdown while one is held, otherwise the
+ * stored state, from cache when fresh enough. Missing or corrupt state fails safe to `DEFAULT_STATE` (INACTIVE).
+ */
 export async function getMaintenanceState(prisma: PrismaClient): Promise<MaintenanceModeState> {
+  if (restoreLockdown) return restoreLockdown.state;
   const now = Date.now();
   if (cached && now - cached.timestamp < CACHE_TTL_MS) return cached.state;
   const state = await readStoredState(prisma);
