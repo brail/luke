@@ -60,3 +60,13 @@ overrides:
   # onto 7 on purpose. Every MSAL export identity uses is still in 7.1.0, and Luke authenticates
   # to SQL Server with a password, so MSAL never runs. Remove once @azure/identity declares ^7.
   '@azure/msal-node': '>=7.1.0 <8'
+  # GHSA-ghv9-86vm-4v8m: command injection through batch files run by cmd.exe (Windows only),
+  # fixed in 7.1.0. `pnpm update` moves cross-env's and eslint's copies but keeps
+  # foreground-child's (via prisma -> @prisma/dev) at 7.0.6, although its `^7.0.6` admits the fix.
+  # Capped below 8 so no consumer is lifted onto a new major. Remove once a fresh resolution keeps
+  # no copy below 7.1.0.
+  cross-spawn@<7.1.0: '>=7.1.0 <8'
+  # GHSA-37g9-w4hg-h9qr: memory exhaustion through unbounded automatic pong responses (DoS), fixed
+  # in 8.23.0. Dev only (vitest browser mode); `pnpm update` keeps 8.22.0 although
+  # @vitest/browser's `^8.22.0` admits the fix. Capped below 9. Remove once vitest moves past it.
+  ws@<8.23.0: '>=8.23.0 <9'
