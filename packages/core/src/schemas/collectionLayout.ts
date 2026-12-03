@@ -174,15 +174,16 @@ export type CollectionLayoutBulkAssignPlanningGroupInput = z.infer<
 
 /**
  * Input schema for concluding or reopening the development of a collection row: `note` is mandatory
- * in both directions, `force` acknowledges phases the row skipped. Shared with `RowCompletionDialog`
- * so the form and the endpoint reject the same text with the same message; the reasoning is on
- * `rows.setCompleted`.
+ * in both directions, `force` acknowledges phases the row skipped, `phaseId` is the active phase a
+ * row on a retired one is reopened onto (#251). Shared with `RowCompletionDialog` so the form and the
+ * endpoint reject the same text with the same message; the reasoning is on `rows.setCompleted`.
  */
 export const CollectionRowSetCompletedInputSchema = z.object({
   rowId: z.string(),
   completed: z.boolean(),
   note: MandatoryReasonSchema,
   force: z.boolean().optional(),
+  phaseId: z.uuid().optional(),
 });
 export type CollectionRowSetCompletedInput = z.infer<
   typeof CollectionRowSetCompletedInputSchema

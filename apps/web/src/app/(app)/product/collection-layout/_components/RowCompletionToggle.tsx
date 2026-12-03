@@ -7,12 +7,15 @@ import { toast } from 'sonner';
 import { PermissionButton } from '../../../../../components/PermissionButton';
 import { trpc } from '../../../../../lib/trpc';
 import { getTrpcErrorMessage } from '../../../../../lib/trpcErrorMessages';
+import { usePhaseCatalog } from '../_hooks/usePhaseCatalog';
 
 import { RowCompletionDialog } from './RowCompletionDialog';
 
 interface Props {
   rowId: string;
   isCompleted: boolean;
+  /** The row's saved phase: a completed row on a retired one is reopened onto an active one (#251). */
+  phaseId: string | null | undefined;
   canUpdate: boolean;
   /** Refetches the layout and the alert queries — the badge and the dashboards both read from them. */
   onChanged: () => void;
@@ -29,8 +32,11 @@ interface Props {
  * cancel an outcome. Before completing, `completionPreview` is queried to learn which phases the
  * row is skipping — the list feeds the warning and, if the user proceeds, `force`.
  */
-export function RowCompletionToggle({ rowId, isCompleted, canUpdate, onChanged }: Props) {
+export function RowCompletionToggle({ rowId, isCompleted, phaseId, canUpdate, onChanged }: Props) {
   const [dialogOpen, setDialogOpen] = useState(false);
+  const { phases, phaseById } = usePhaseCatalog();
+  const onRetiredPhase = isCompleted && phaseById.get(phaseId ?? '')?.isActive === false;
+  const utils = trpc.useUtils();
 
   // Only when completing, and only with the dialog open: reopening skips nothing, and a row open
   // in the drawer must not pay for a query that only serves whoever presses the button.
@@ -48,6 +54,8 @@ export function RowCompletionToggle({ rowId, isCompleted, canUpdate, onChanged }
     },
     onError: error => {
       toast.error('Operazione non riuscita', { description: getTrpcErrorMessage(error) });
+      // The catalog is cached: a phase retired since it loaded shows the reopen choice once refetched.
+      void utils.phase.list.invalidate();
     },
   });
 
@@ -70,13 +78,15 @@ export function RowCompletionToggle({ rowId, isCompleted, canUpdate, onChanged }
         open={dialogOpen}
         mode={isCompleted ? 'reopen' : 'complete'}
         missingPhases={missingPhases}
+        reopenOnto={onRetiredPhase ? phases : undefined}
         isPending={mutation.isPending}
         onClose={() => setDialogOpen(false)}
-        onConfirm={note =>
+        onConfirm={(note, targetPhaseId) =>
           mutation.mutate({
             rowId,
             completed: !isCompleted,
             note,
+            phaseId: targetPhaseId,
             // The real list is recalculated by the server: here `force` only declares the warning was
             // viewed and accepted.
             ...(missingPhases.length > 0 ? { force: true } : {}),

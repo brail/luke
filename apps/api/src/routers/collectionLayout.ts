@@ -69,6 +69,7 @@ import {
   updateLayoutSettings,
   bulkAssignRowsPlanningGroup,
   readHiddenColumns,
+  REOPEN_ON_RETIRED_PHASE,
 } from '../services/collectionLayout.service';
 import { createRevisionsForCompletedPhase } from '../services/collectionLayoutAutoRevision.service';
 import { syncRowQuotations } from '../services/collectionRow.quotation.service';
@@ -359,7 +360,9 @@ const rowsRouter = router({
    * frozen outcome (`completionOutcome`), and the scheduler stops flagging it as overdue.
    *
    * Reopening clears `completedAt`; a phase change never touches it (a deliberate choice: reopening
-   * is a declared action, not a side effect of a move made by mistake).
+   * is a declared action, not a side effect of a move made by mistake). The one move it makes: a
+   * completed row whose phase was retired is reopened onto the active `phaseId` it names, in the same
+   * write, with its phase history, the layout's edit lock checked as for any phase move (#251).
    *
    * A rationale is mandatory in both directions: conclusion is the only moment the outcome
    * gets fixed, and without a "why" the audit log would only say it happened.
@@ -370,8 +373,11 @@ const rowsRouter = router({
    * make it possible, in hindsight, to tell cleanly closed rows apart from forced ones.
    *
    * @auth collection_layout:update
-   * @input CollectionRowSetCompletedInputSchema — rowId, completed, mandatory note (trimmed, 1-500), optional force
+   * @input CollectionRowSetCompletedInputSchema — rowId, completed, mandatory note (trimmed, 1-500), optional force,
+   *   optional phaseId (reopening a completed row on a retired phase only)
    * @output The updated CollectionLayoutRow record, with completedAt set or cleared.
+   * @throws PRECONDITION_FAILED — reopening a row on a retired phase without `phaseId`, or naming a retired one.
+   * @throws BAD_REQUEST — a `phaseId` on any other call. NOT_FOUND — a `phaseId` that names no phase.
    */
   setCompleted: protectedProcedure
     .use(requirePermission('collection_layout:update'))
@@ -381,10 +387,31 @@ const rowsRouter = router({
       await resolveRowBrandAccess(ctx, input.rowId);
 
       const timeZone = await getConfigOrDefault(ctx.prisma, 'app.defaultTimezone');
-      const { row, missingPhases } = await ctx.prisma.$transaction(async tx => {
+      const { row, missingPhases, previousPhaseId } = await ctx.prisma.$transaction(async tx => {
         // The row's phase and planning group, which the missing phases come from, stay true until
         // the commit. The calendar's milestones are not held: an edit to them is a later change.
         await lockRow(tx, input.rowId);
+        // A completed row on a retired phase reopens only onto an active one (#251); any other row
+        // keeps its phase, since a completed row's outcome is measured against it.
+        const current = await tx.collectionLayoutRow.findUniqueOrThrow({
+          where: { id: input.rowId },
+          select: { completedAt: true, phaseId: true, collectionLayoutId: true, phase: { select: { isActive: true } } },
+        });
+        const onRetiredPhase = !input.completed && current.completedAt !== null && current.phase?.isActive === false;
+        if (input.phaseId && !onRetiredPhase) {
+          throw new TRPCError({ code: 'BAD_REQUEST', message: 'Una fase si sceglie solo riaprendo una riga conclusa su una fase ritirata' });
+        }
+        if (onRetiredPhase && !input.phaseId) {
+          throw new TRPCError({ code: 'PRECONDITION_FAILED', message: REOPEN_ON_RETIRED_PHASE });
+        }
+        if (input.phaseId) {
+          // A phase move like any other: the layout's edit lock holds it, and an unknown phase is not a 500.
+          await assertUnlocked('COLLECTION_LAYOUT', current.collectionLayoutId, ctx.session!.user.id, tx);
+          if (!await tx.phase.findUnique({ where: { id: input.phaseId }, select: { id: true } })) {
+            throw new TRPCError({ code: 'NOT_FOUND', message: 'Fase non trovata' });
+          }
+        }
+        const moveTo = input.phaseId ? { phaseId: input.phaseId, userId: ctx.session!.user.id } : undefined;
         // Only when concluding: reopening skips nothing, it just puts the row back in progress.
         const missingPhases = input.completed ? await missingPhasesForRowInZone(input.rowId, tx, timeZone) : [];
         if (missingPhases.length > 0 && input.force !== true) {
@@ -393,22 +420,31 @@ const rowsRouter = router({
             message: `A questa riga mancano queste fasi prima di poter considerare concluso lo sviluppo: ${missingPhases.map(p => p.label).join(', ')}. Conferma la forzatura per procedere.`,
           });
         }
-        return { row: await setRowCompleted(input.rowId, input.completed, tx), missingPhases };
+        const row = await setRowCompleted(input.rowId, input.completed, tx, moveTo);
+        return { row, missingPhases, previousPhaseId: current.phaseId };
       }, { timeout: LAYOUT_LOCK_TIMEOUT_MS }); // as long as the save it can wait on
 
-      await logAudit(ctx, {
-        action: input.completed ? 'COLLECTION_ROW_COMPLETE' : 'COLLECTION_ROW_REOPEN',
-        targetType: 'CollectionLayoutRow',
-        targetId: input.rowId,
-        result: 'SUCCESS',
-        metadata: {
-          completedAt: row.completedAt?.toISOString() ?? null,
-          completionNote: input.note,
-          completionForced: missingPhases.length > 0 ? true : undefined,
-          skippedPhases:
-            missingPhases.length > 0 ? missingPhases.map(p => p.value) : undefined,
-        },
-      });
+      await Promise.all([
+        // As for a phase change on save: the move may complete an event's phase for the group.
+        ...(input.phaseId
+          ? [createRevisionsForCompletedPhase(ctx.prisma, row.collectionLayoutId, row.planningGroupId, ctx.logger)]
+          : []),
+        logAudit(ctx, {
+          action: input.completed ? 'COLLECTION_ROW_COMPLETE' : 'COLLECTION_ROW_REOPEN',
+          targetType: 'CollectionLayoutRow',
+          targetId: input.rowId,
+          result: 'SUCCESS',
+          metadata: {
+            completedAt: row.completedAt?.toISOString() ?? null,
+            completionNote: input.note,
+            completionForced: missingPhases.length > 0 ? true : undefined,
+            skippedPhases:
+              missingPhases.length > 0 ? missingPhases.map(p => p.value) : undefined,
+            oldPhaseId: input.phaseId ? previousPhaseId : undefined,
+            newPhaseId: input.phaseId ? row.phaseId : undefined,
+          },
+        }),
+      ]);
       return row;
     }),
 

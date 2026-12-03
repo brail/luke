@@ -28,7 +28,7 @@ import {
   grantBrandAccess,
   setupTestDb,
 } from './helpers';
-import { createCalendarFixture } from './helpers/calendarFixture';
+import { asLegacy, createCalendarFixture } from './helpers/calendarFixture';
 import { whileHeld } from './helpers/heldTransaction';
 
 import type { UserSession } from '../src/lib/auth';
@@ -146,9 +146,10 @@ beforeAll(async () => {
     prisma.calendarEvent.create({
       data: { calendarId: calendar.id, planningGroupId: retired.id, phaseId: phase.id, title: 'Gate attivo', startAt: new Date('2020-06-30') },
     }),
-    prisma.calendarEvent.create({
+    // Saved before the phase was retired: the database refuses a new event on a retired phase (#251).
+    asLegacy(prisma, tx => tx.calendarEvent.create({
       data: { calendarId: calendar.id, planningGroupId: retired.id, phaseId: retiredPhase.id, title: 'Gate ritirato', startAt: new Date('2099-06-30') },
-    }),
+    })),
     // Two milestones on active phases: a row sitting at the first one skips one by completing.
     prisma.calendarEvent.create({
       data: { calendarId: calendar.id, planningGroupId: skip.id, phaseId: phase.id, title: 'Gate intermedio', startAt: new Date('2099-06-30') },
@@ -157,9 +158,9 @@ beforeAll(async () => {
       data: { calendarId: calendar.id, planningGroupId: skip.id, phaseId: finalPhase.id, title: 'Gate finale', startAt: new Date('2099-09-30') },
     }),
     // The group's only milestone, on a retired phase: it must no longer provide a deadline.
-    prisma.calendarEvent.create({
+    asLegacy(prisma, tx => tx.calendarEvent.create({
       data: { calendarId: calendar.id, planningGroupId: onlyRetired.id, phaseId: retiredPhase.id, title: 'Gate solo ritirato', startAt: new Date('2020-06-30') },
-    }),
+    })),
   ]);
 });
 

@@ -11,6 +11,7 @@ import { PhaseInputSchema, PhaseInputBaseSchema, partialWithoutDefaults } from '
 
 
 import { logAudit } from '../lib/auditLog';
+import { refuseOnRetiredPhase } from '../lib/error';
 import { requirePermission } from '../lib/permissions';
 import { withRateLimit } from '../lib/ratelimit';
 import { router, protectedProcedure } from '../lib/trpc';
@@ -20,10 +21,10 @@ type OpenRowsByScope = { scope: string; count: number }[];
 
 /**
  * Message for `remove`'s guard: says how many rows are still open and **where** (brand/season),
- * plus how many milestones still reference the phase. A "phase in use" without coordinates would
- * leave the admin searching for them by hand across every layout.
+ * plus how many milestones and template items still reference the phase. A "phase in use" without
+ * coordinates would leave the admin searching for them by hand across every layout.
  */
-function describePhaseInUse(openRows: OpenRowsByScope, plannedEvents: number): string {
+function describePhaseInUse(openRows: OpenRowsByScope, plannedEvents: number, templateItems: number): string {
   const parts: string[] = [];
 
   const openCount = openRows.reduce((sum, r) => sum + r.count, 0);
@@ -39,7 +40,11 @@ function describePhaseInUse(openRows: OpenRowsByScope, plannedEvents: number): s
     parts.push(`${plannedEvents} milestone di calendario`);
   }
 
-  return `Fase ancora in uso: ${parts.join(' e ')}. Concludi o sposta le righe, e cancella le milestone, prima di ritirarla.`;
+  if (templateItems > 0) {
+    parts.push(`${templateItems} voci di modello`);
+  }
+
+  return `Fase ancora in uso: ${parts.join(' e ')}. Concludi o sposta le righe, cancella le milestone e togli la fase dai modelli prima di ritirarla.`;
 }
 
 export const phaseRouter = router({
@@ -157,16 +162,20 @@ export const phaseRouter = router({
    * the alert engine: a retired phase stops being measured, so rows sitting on it would silently
    * drop out of badges, dashboards, and overdue notifications, and milestones left on that phase
    * would stay in the calendars, shifting which deadline is active. "In use"
-   * means two things, both blocking:
+   * means three things, all blocking:
    *   - collection layout rows still **open** (`completedAt` null) on that phase. Concluded rows
    *     don't count: they've already stopped being measured, which is what makes it possible to
    *     retire a phase that worked fine in past seasons without having to archive those seasons.
    *   - uncancelled calendar events that reference it.
+   *   - milestone template items that reference it: applying the template would bring it back (#251).
+   * The database holds the same rule, and refuses any new use of a retired phase (triggers of
+   * `20261203000000_phase_active_triggers`).
    *
    * @auth {phase_catalog:update}
    * @input {{ id: string }} — UUID of the phase to deactivate.
    * @output {{ success: true }}
-   * @throws CONFLICT — with counts and breakdown per brand/season, so the admin knows where to act.
+   * @throws CONFLICT — with counts and breakdown per brand/season, so the admin knows where to act;
+   *   or when a write named the phase after the counts.
    */
   remove: protectedProcedure
     .use(requirePermission('phase_catalog:update'))
@@ -182,16 +191,17 @@ export const phaseRouter = router({
       // Rows are counted aggregated per layout instead of loading them: a catalog phase is
       // referenced by every brand × season, so materializing all of them to build a
       // string would mean reading thousands of rows on every retirement attempt.
-      const [rowsPerLayout, plannedEvents] = await Promise.all([
+      const [rowsPerLayout, plannedEvents, templateItems] = await Promise.all([
         ctx.prisma.collectionLayoutRow.groupBy({
           by: ['collectionLayoutId'],
           where: { phaseId: input.id, completedAt: null },
           _count: { _all: true },
         }),
         ctx.prisma.calendarEvent.count({ where: { phaseId: input.id, cancelledAt: null } }),
+        ctx.prisma.milestoneTemplateItem.count({ where: { phaseId: input.id } }),
       ]);
 
-      if (rowsPerLayout.length > 0 || plannedEvents > 0) {
+      if (rowsPerLayout.length > 0 || plannedEvents > 0 || templateItems > 0) {
         // Only the involved layouts, not all of them: needed to translate the ids into brand/season codes.
         const layouts = await ctx.prisma.collectionLayout.findMany({
           where: { id: { in: rowsPerLayout.map(r => r.collectionLayoutId) } },
@@ -206,15 +216,19 @@ export const phaseRouter = router({
               scope: scopeById.get(r.collectionLayoutId) ?? r.collectionLayoutId,
               count: r._count._all,
             })),
-            plannedEvents
+            plannedEvents,
+            templateItems
           ),
         });
       }
 
-      await ctx.prisma.phase.update({
-        where: { id: input.id },
-        data: { isActive: false },
-      });
+      // The counts above hold nothing: a write that names the phase after them is refused by the
+      // database (triggers of `20261203000000_phase_active_triggers`), and the retirement with it.
+      await refuseOnRetiredPhase(
+        'La fase è appena stata assegnata. Ricarica e riprova.',
+        () => ctx.prisma.phase.update({ where: { id: input.id }, data: { isActive: false } }),
+        'CONFLICT'
+      );
 
       await logAudit(ctx, {
         action: 'PHASE_CATALOG_REMOVE',

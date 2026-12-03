@@ -123,26 +123,70 @@ export function isRecordNotFound(err: unknown): boolean {
 }
 
 /**
+ * Whether `err` is one of Luke's own trigger refusals, by its SQLSTATE. Prisma reports it as P2039 on
+ * a model write and P2010 on a raw one, both with the SQLSTATE under
+ * `meta.driverAdapterError.cause.originalCode`.
+ */
+function isTriggerRefusal(err: unknown, sqlState: 'LK001' | 'LK002'): boolean {
+  return err instanceof Prisma.PrismaClientKnownRequestError && adapterCause(err)?.originalCode === sqlState;
+}
+
+/** Runs `write`; a refusal `matches` recognises reads `code` with `message`, its cause kept. */
+async function refuseOn<T>(
+  matches: (err: unknown) => boolean,
+  message: string,
+  write: () => Promise<T>,
+  code: 'PRECONDITION_FAILED' | 'CONFLICT' = 'PRECONDITION_FAILED'
+): Promise<T> {
+  try {
+    return await write();
+  } catch (err) {
+    if (matches(err)) throw new TRPCError({ code, message, cause: err });
+    throw err;
+  }
+}
+
+/**
  * `true` when `err` is the database's refusal of an inactive company function on an active event or
  * a template item: SQLSTATE `LK001`, raised by the triggers of migration
- * `20261111120000_company_function_active_triggers` (#242). Prisma reports it as P2039 on a model
- * write and P2010 on a raw one, both with the SQLSTATE under `meta.driverAdapterError.cause.originalCode`.
+ * `20261111120000_company_function_active_triggers` (#242).
  */
 export function isInactiveFunctionRefusal(err: unknown): boolean {
-  return err instanceof Prisma.PrismaClientKnownRequestError && adapterCause(err)?.originalCode === 'LK001';
+  return isTriggerRefusal(err, 'LK001');
 }
 
 /**
  * Runs a write the inactive-function triggers guard: their refusal reads PRECONDITION_FAILED with
  * `message`, keeping the database error as its cause; anything else is rethrown as it is.
  */
-export async function refuseOnInactiveFunction<T>(message: string, write: () => Promise<T>): Promise<T> {
-  try {
-    return await write();
-  } catch (err) {
-    if (isInactiveFunctionRefusal(err)) throw new TRPCError({ code: 'PRECONDITION_FAILED', message, cause: err });
-    throw err;
-  }
+export function refuseOnInactiveFunction<T>(message: string, write: () => Promise<T>): Promise<T> {
+  return refuseOn(isInactiveFunctionRefusal, message, write);
+}
+
+/**
+ * `true` when `err` is the database's refusal of a retired phase (#251): a row, an active event or a
+ * template item newly put on it, a row reopened or an event uncancelled on it, or the retirement of a
+ * phase still in use. SQLSTATE `LK002`, raised by the triggers of migration
+ * `20261203000000_phase_active_triggers`.
+ */
+export function isRetiredPhaseRefusal(err: unknown): boolean {
+  return isTriggerRefusal(err, 'LK002');
+}
+
+/** What a row, an event or a template item saved with a retired phase answers. */
+export const RETIRED_PHASE_CHOSEN = 'La fase scelta è stata ritirata. Scegline una attiva.';
+
+/**
+ * Runs a write the retired-phase triggers guard: their refusal reads `code` (PRECONDITION_FAILED
+ * unless said otherwise) with `message`, keeping the database error as its cause; anything else is
+ * rethrown as it is.
+ */
+export function refuseOnRetiredPhase<T>(
+  message: string,
+  write: () => Promise<T>,
+  code?: 'PRECONDITION_FAILED' | 'CONFLICT'
+): Promise<T> {
+  return refuseOn(isRetiredPhaseRefusal, message, write, code);
 }
 
 /**

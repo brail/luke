@@ -88,6 +88,17 @@ async function blockedOn(observer: Client, holderPid: number): Promise<{ pid: nu
   return rows;
 }
 
+/** Runs `write` on a connection of its own, then closes it: the other side of a `whileHeld` race. */
+export async function onOwnConnection(write: (db: Client) => Promise<unknown>): Promise<void> {
+  const db = new Client({ connectionString: process.env.TEST_DATABASE_URL });
+  await db.connect();
+  try {
+    await write(db);
+  } finally {
+    await db.end();
+  }
+}
+
 /** Holds the last-admin advisory lock (`acquireLastAdminLock`), for `whileHeld`. */
 export const holdLastAdminLock = (holder: Client) =>
   holder.query('SELECT pg_advisory_xact_lock(hashtext($1))', [LAST_ADMIN_LOCK_KEY]);

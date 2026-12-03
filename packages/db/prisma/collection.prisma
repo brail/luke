@@ -96,6 +96,7 @@ model CollectionLayoutRow {
   /// Style status value from the styleStatus catalog (catalog-managed).
   styleStatus      String? // catalog-managed
   /// FK to Phase (optional). Restrict delete — never silently lose production state if a Phase is removed.
+  /// A retired phase is refused on insert, move or reopen (triggers of `20261203000000_phase_active_triggers`, SQLSTATE `LK002`).
   phaseId          String?
   /// Current production phase of this row.
   phase            Phase?  @relation(fields: [phaseId], references: [id], onDelete: Restrict)

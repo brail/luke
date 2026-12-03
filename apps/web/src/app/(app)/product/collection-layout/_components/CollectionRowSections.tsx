@@ -2,6 +2,7 @@
 
 import { ImageIcon, Plus, Trash2, X } from 'lucide-react';
 import React, { useEffect, useState } from 'react';
+import { useWatch } from 'react-hook-form';
 
 import type { RouterOutputs } from '@luke/api';
 import {
@@ -406,6 +407,7 @@ export function PlanningSection({
   onCompletionChanged,
 }: PlanningSectionProps) {
   const isCompleted = completedAt != null;
+  const phaseId = useWatch({ control, name: 'phaseId' });
 
   return (
     <div className="space-y-4">
@@ -415,6 +417,7 @@ export function PlanningSection({
           <RowCompletionToggle
             rowId={rowId}
             isCompleted={isCompleted}
+            phaseId={phaseId}
             canUpdate={canUpdate}
             onChanged={onCompletionChanged}
           />

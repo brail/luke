@@ -220,11 +220,12 @@ export function createTestEvent(
     title = `Ev ${shortId()}`,
     allDay,
     sharedWith = [],
-  }: { startAt: Date; cancelled?: boolean; title?: string; allDay?: boolean; sharedWith?: string[] }
+    phaseId,
+  }: { startAt: Date; cancelled?: boolean; title?: string; allDay?: boolean; sharedWith?: string[]; phaseId?: string | null }
 ) {
   return db.calendarEvent.create({
     data: {
-      calendarId: place.calendarId, planningGroupId: place.planningGroupId, title, startAt, allDay,
+      calendarId: place.calendarId, planningGroupId: place.planningGroupId, title, startAt, allDay, phaseId,
       cancelledAt: cancelled ? new Date() : null, cancelReason: cancelled ? 'test' : null,
       visibilities: { create: functionIds.map(functionId => ({ functionId })) },
       userVisibilities: { create: sharedWith.map(userId => ({ userId })) },
@@ -232,14 +233,14 @@ export function createTestEvent(
   });
 }
 
-/** A milestone template whose items are each visible to their `functionIds`; returned with its items. */
-export function createTestTemplate(db: Prisma.TransactionClient, items: { title: string; functionIds: string[] }[]) {
+/** A milestone template whose items are each visible to their `functionIds`, on their `phaseId` if any; returned with its items. */
+export function createTestTemplate(db: Prisma.TransactionClient, items: { title: string; functionIds: string[]; phaseId?: string | null }[]) {
   return db.milestoneTemplate.create({
     data: {
       name: `Tpl ${shortId()}`,
       items: {
-        create: items.map(({ title, functionIds }) => ({
-          title, offsetDays: 0, visibilities: { create: functionIds.map(functionId => ({ functionId })) },
+        create: items.map(({ title, functionIds, phaseId }) => ({
+          title, offsetDays: 0, phaseId, visibilities: { create: functionIds.map(functionId => ({ functionId })) },
         })),
       },
     },

@@ -19,7 +19,7 @@ import { Prisma, type CalendarDaysRelevance, type PrismaClient } from '@luke/db'
 
 import { logAuditMany, type AuditContext } from '../lib/auditLog';
 import { getConfigOrDefault } from '../lib/configManager';
-import { isRecordNotFound } from '../lib/error';
+import { isRecordNotFound, refuseOnRetiredPhase, RETIRED_PHASE_CHOSEN } from '../lib/error';
 import { rootLogger } from '../lib/logger';
 
 import { callerEventVisibility, type BrandScopeCtx } from './brandScope.service';
@@ -35,6 +35,9 @@ import {
 } from './functionVisibility.service';
 
 import type { FunctionBrands } from './context.service';
+
+/** What applying a template answers when one of its items is on a retired phase (#251). */
+const TEMPLATE_ON_RETIRED_PHASE = 'Il modello usa una fase ritirata: aggiornalo prima di applicarlo.';
 
 const MS_PER_DAY = 86_400_000;
 const logger = rootLogger.child({ module: 'season-calendar' });
@@ -600,7 +603,7 @@ export async function createMilestone(
 ) {
   assertEventDates({ startAt: new Date(input.startAt), endAt: input.endAt ? new Date(input.endAt) : null, allDay: input.allDay });
   return ctx.prisma.$transaction(async tx => {
-    const event = await tx.calendarEvent.create({
+    const event = await refuseOnRetiredPhase(RETIRED_PHASE_CHOSEN, () => tx.calendarEvent.create({
       data: {
         calendarId,
         planningGroupId: input.planningGroupId,
@@ -614,7 +617,7 @@ export async function createMilestone(
         publishExternally: input.publishExternally,
         templateItemId: input.templateItemId,
       },
-    });
+    }));
 
     await insertEventVisibilities(tx, [{ id: event.id, functionIds: input.visibilityFunctionIds }]);
     await recordVisibilityChanges(ctx, tx, [{ eventId: event.id, after: input.visibilityFunctionIds }]);
@@ -649,7 +652,7 @@ export async function updateMilestone(
   // row stored before a rule existed must stay editable until its dates are moved.
   if (!sameEventDates(next, read)) assertEventDates(next);
   return ctx.prisma.$transaction(async tx => {
-    const updated = await tx.calendarEvent.update({
+    const updated = await refuseOnRetiredPhase(RETIRED_PHASE_CHOSEN, () => tx.calendarEvent.update({
       where: readDates(eventId, read),
       data: {
         ...(input.title !== undefined ? { title: input.title } : {}),
@@ -660,7 +663,7 @@ export async function updateMilestone(
         ...next,
         ...(input.publishExternally !== undefined ? { publishExternally: input.publishExternally } : {}),
       },
-    });
+    }));
 
     if (input.visibilityFunctionIds) {
       // After the update: every writer of an existing event's set holds its row (this update, a
@@ -806,7 +809,7 @@ export async function applyTemplate(
 
     const itemsWithDates = template.items.map(item => ({ item, ...templateItemDates(anchorDay, item, businessZone) }));
 
-    const created = await tx.calendarEvent.createManyAndReturn({
+    const created = await refuseOnRetiredPhase(TEMPLATE_ON_RETIRED_PHASE, () => tx.calendarEvent.createManyAndReturn({
       data: itemsWithDates.map(({ item, startAt, endAt }) => ({
         calendarId: group.calendarId,
         planningGroupId,
@@ -820,7 +823,7 @@ export async function applyTemplate(
         publishExternally: item.publishExternally,
         templateItemId: item.id,
       })),
-    });
+    }));
 
     const itemById = new Map(template.items.map(item => [item.id, item]));
     const events = created.map(event => ({
@@ -993,7 +996,7 @@ export async function createTemplateItem(
 ) {
   const { visibilityFunctionIds, ...itemData } = data;
   return prisma.$transaction(async tx => {
-    const item = await tx.milestoneTemplateItem.create({ data: { templateId, ...itemData } });
+    const item = await refuseOnRetiredPhase(RETIRED_PHASE_CHOSEN, () => tx.milestoneTemplateItem.create({ data: { templateId, ...itemData } }));
     return { ...item, visibilities: await insertTemplateItemVisibilities(tx, item.id, visibilityFunctionIds) };
   });
 }
@@ -1027,7 +1030,7 @@ export async function updateTemplateItem(
     // Raw SQL exception: a row lock inside an interactive transaction.
     await tx.$executeRaw`SELECT 1 FROM milestone_template_items WHERE id = ${id} FOR NO KEY UPDATE`;
     if (!visibilityFunctionIds) await assertTemplateItemFunctionsActive(tx, id);
-    const item = await tx.milestoneTemplateItem.update({ where: { id }, data: itemData });
+    const item = await refuseOnRetiredPhase(RETIRED_PHASE_CHOSEN, () => tx.milestoneTemplateItem.update({ where: { id }, data: itemData }));
     if (visibilityFunctionIds) {
       await replaceTemplateItemVisibilities(tx, id, visibilityFunctionIds);
     }

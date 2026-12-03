@@ -71,7 +71,9 @@ migration with SQL added by hand:
   `///` comments on the fields they guard name them. Name each refusal with a dedicated SQLSTATE the
   API recognises (the PostgreSQL adapter drops a `check_violation`'s constraint name). They are the
   inactive-function triggers (`20261111120000_company_function_active_triggers`, #242, SQLSTATE
-  `LK001`, `isInactiveFunctionRefusal`); they do not scan existing rows.
+  `LK001`, `isInactiveFunctionRefusal`) and the retired-phase triggers
+  (`20261203000000_phase_active_triggers`, #251, SQLSTATE `LK002`, `isRetiredPhaseRefusal`); they do
+  not scan existing rows.
 - **A one-time rewrite of stored data** that must reach every database, restored backups included:
   only a versioned migration is replayed by the backup migration bridge, which a `db:*` script is
   not. Freeze in the file whatever application rule it applies (enum values, tables, permissions),

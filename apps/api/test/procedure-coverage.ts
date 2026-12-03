@@ -118,11 +118,6 @@ export const UNCOVERED_NAMESPACES: Record<string, UncoveredDeclaration> = {
       'hardDelete by hardDeleteAdminOnly; create, update, remove, restore and unlink by masterDataEditorReadOnly; list has no test yet',
     uncovered: 1,
   },
-  phase: {
-    reason:
-      'list, create, update and remove covered by phase.integration.spec.ts (the alphabetical catalog, the catalog fields, admin-only RBAC, the guard on phases still in use); restore remains, unchanged from the soft-delete pattern already used elsewhere',
-    uncovered: 1,
-  },
   phaseAlert: {
     reason:
       'criticalityForRow and bottleneckByEvent are invoked by collectionRowCompletion.integration.spec.ts (the outcome of a completed row, and excluding completed rows from the bottleneck index), saturationHeatmap by the brand-scope spec, seasonPhaseOrder by its own spec (order and brand scope), criticalityForLayout by the visibility spec; the thresholds get/update pair remains uncovered',

@@ -24,10 +24,17 @@ import {
   FormLabel,
   FormMessage,
 } from '../../../../../components/ui/form';
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '../../../../../components/ui/select';
 import { Textarea } from '../../../../../components/ui/textarea';
 
-/** Picked from the endpoint's own input so the message under the textarea is the server's. */
-const CompletionNoteSchema = CollectionRowSetCompletedInputSchema.pick({ note: true });
+/** Picked from the endpoint's own input so the message under each field is the server's. */
+const CompletionNoteSchema = CollectionRowSetCompletedInputSchema.pick({ note: true, phaseId: true });
 
 type CompletionNoteForm = z.infer<typeof CompletionNoteSchema>;
 
@@ -36,8 +43,13 @@ interface Props {
   mode: 'complete' | 'reopen';
   /** Phases the row did not go through — empty when it is already at its last planned milestone. */
   missingPhases: { value: string; label: string }[];
+  /**
+   * Set when reopening a row whose phase was retired: the active phases it must be reopened onto
+   * (#251). The choice is then mandatory, since the row cannot stand open on a retired phase.
+   */
+  reopenOnto?: { id: string; label: string }[];
   onClose: () => void;
-  onConfirm: (note: string) => void;
+  onConfirm: (note: string, phaseId?: string) => void;
   isPending?: boolean;
 }
 
@@ -53,7 +65,7 @@ interface Props {
  * forbidden (it could be bypassed by jumping to the last phase), but the user sees which phases
  * they are skipping and the server records them in the audit log.
  */
-export function RowCompletionDialog({ open, mode, missingPhases, onClose, onConfirm, isPending }: Props) {
+export function RowCompletionDialog({ open, mode, missingPhases, reopenOnto, onClose, onConfirm, isPending }: Props) {
   const form = useForm<CompletionNoteForm>({
     resolver: zodResolver(CompletionNoteSchema),
     defaultValues: { note: '' },
@@ -82,7 +94,16 @@ export function RowCompletionDialog({ open, mode, missingPhases, onClose, onConf
         </DialogHeader>
 
         <Form {...form}>
-          <form onSubmit={form.handleSubmit(data => onConfirm(data.note))} className="grid gap-4">
+          <form
+            onSubmit={form.handleSubmit(data => {
+              if (reopenOnto && !data.phaseId) {
+                form.setError('phaseId', { message: 'Scegli una fase attiva' });
+                return;
+              }
+              onConfirm(data.note, data.phaseId);
+            })}
+            className="grid gap-4"
+          >
         <div className="space-y-3 py-2">
           {isForcing ? (
             <div className="flex gap-2 rounded-md border border-amber-200 bg-amber-50 p-3 text-sm text-amber-800 dark:border-amber-900 dark:bg-amber-950/30 dark:text-amber-300">
@@ -97,8 +118,31 @@ export function RowCompletionDialog({ open, mode, missingPhases, onClose, onConf
             <p className="text-sm text-muted-foreground">
               {mode === 'complete'
                 ? 'La riga esce dal countdown di fase e mostra l’esito rispetto all’ultima milestone pianificata. La motivazione è obbligatoria.'
-                : 'La riga torna in lavorazione e ricomincia a essere misurata contro le scadenze di fase. La motivazione è obbligatoria.'}
+                : reopenOnto
+                  ? 'La fase della riga è stata ritirata: scegli la fase attiva su cui riaprirla. La motivazione è obbligatoria.'
+                  : 'La riga torna in lavorazione e ricomincia a essere misurata contro le scadenze di fase. La motivazione è obbligatoria.'}
             </p>
+          )}
+
+          {reopenOnto && (
+            <FormField
+              control={form.control}
+              name="phaseId"
+              render={({ field }) => (
+                <FormItem className="space-y-1.5">
+                  <FormLabel>Fase *</FormLabel>
+                  <Select value={field.value ?? ''} onValueChange={field.onChange} disabled={isPending}>
+                    <FormControl>
+                      <SelectTrigger><SelectValue placeholder="Scegli una fase attiva" /></SelectTrigger>
+                    </FormControl>
+                    <SelectContent>
+                      {reopenOnto.map(p => <SelectItem key={p.id} value={p.id}>{p.label}</SelectItem>)}
+                    </SelectContent>
+                  </Select>
+                  <FormMessage />
+                </FormItem>
+              )}
+            />
           )}
 
           <FormField

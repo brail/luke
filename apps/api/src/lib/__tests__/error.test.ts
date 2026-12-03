@@ -1,7 +1,16 @@
 import { describe, expect, it } from 'vitest';
 
+import { Prisma } from '@luke/db';
+
 import { prismaKnownError as prismaError, prismaValidationError } from '../../../test/helpers/prismaError';
-import { FOREIGN_KEYS, isForeignKeyViolation, isUniqueViolation, toErrorMessage } from '../error';
+import {
+  FOREIGN_KEYS,
+  isForeignKeyViolation,
+  isInactiveFunctionRefusal,
+  isRetiredPhaseRefusal,
+  isUniqueViolation,
+  toErrorMessage,
+} from '../error';
 
 /**
  * A duplicate on a named key is Prisma's P2002 naming that index, as the driver adapter reports it
@@ -35,6 +44,27 @@ describe('isForeignKeyViolation', () => {
     expect(isForeignKeyViolation(prismaError('P2003', key), FOREIGN_KEYS.layoutSeason, key)).toBe(true);
     expect(isForeignKeyViolation(prismaError('P2003', FOREIGN_KEYS.layoutSeason), key)).toBe(false);
     expect(isForeignKeyViolation(prismaError('P2002', key), key)).toBe(false);
+  });
+});
+
+/** A trigger refusal as the adapter reports it: the SQLSTATE under `cause.originalCode`. */
+const triggerRefusal = (code: string, sqlState: string) => new Prisma.PrismaClientKnownRequestError('refused', {
+  code,
+  clientVersion: 'test',
+  meta: { driverAdapterError: { cause: { originalCode: sqlState } } },
+});
+
+describe('trigger refusals are told apart by their SQLSTATE', () => {
+  it.each(['P2039', 'P2010'])('%s: LK001 is an inactive function, LK002 a retired phase, and neither is the other', code => {
+    expect(isInactiveFunctionRefusal(triggerRefusal(code, 'LK001'))).toBe(true);
+    expect(isRetiredPhaseRefusal(triggerRefusal(code, 'LK001'))).toBe(false);
+    expect(isRetiredPhaseRefusal(triggerRefusal(code, 'LK002'))).toBe(true);
+    expect(isInactiveFunctionRefusal(triggerRefusal(code, 'LK002'))).toBe(false);
+  });
+
+  it('another SQLSTATE, or a plain object carrying it, is neither', () => {
+    expect(isRetiredPhaseRefusal(triggerRefusal('P2010', '23514'))).toBe(false);
+    expect(isRetiredPhaseRefusal({ meta: { driverAdapterError: { cause: { originalCode: 'LK002' } } } })).toBe(false);
   });
 });
 

@@ -37,7 +37,7 @@ import {
   setupTestDb,
   type CalendarFixture,
 } from './helpers';
-import { whileHeld } from './helpers/heldTransaction';
+import { onOwnConnection, whileHeld } from './helpers/heldTransaction';
 
 import type { UserSession } from '../src/lib/auth';
 
@@ -335,16 +335,6 @@ describe('races: the second write waits for the first, then the trigger refuses 
 
   /** `first` holds its write uncommitted; `second` runs on a connection of its own. */
   type Race = (fnId: string) => Promise<{ first: (db: Client) => Promise<unknown>; second: (db: Client) => Promise<unknown> }>;
-
-  async function onOwnConnection(write: (db: Client) => Promise<unknown>) {
-    const db = new Client({ connectionString: process.env.TEST_DATABASE_URL });
-    await db.connect();
-    try {
-      await write(db);
-    } finally {
-      await db.end();
-    }
-  }
 
   /** A cancelled event with no functions yet, and `fnId` deactivated. */
   async function cancelledEventWithFunctionOff(fnId: string) {

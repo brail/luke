@@ -458,8 +458,11 @@ export type ActivePhaseResult =
  * Same rule as `getNextPhaseFromEvents` and `getCompletionDeadlineEvent`, which already filtered it.
  * Consequence, deliberate: when no event on an active phase remains at or past the row's own phase,
  * the status is `completed`, `criticalityFromActivePhase` returns `null`, and the row leaves badge,
- * banner, heatmap, bottleneck and overdue notifications. Safe because `phase.remove` refuses to
- * retire a phase while open rows or live milestones still reference it.
+ * banner, heatmap, bottleneck and overdue notifications. Safe because a retired phase receives no
+ * work (#251): the database refuses to retire a phase while open rows, live milestones or template
+ * items reference it, and refuses any new use of a retired one (triggers of
+ * `20261203000000_phase_active_triggers`). Limit: data saved before those triggers, or brought back
+ * by a full backup restore, is not rewritten, so such a row can still be skipped here.
  */
 export function getActivePhaseFromEvents(rowEvents: RankedEvent[], currentRank: number): ActivePhaseResult {
   if (rowEvents.length === 0) return { status: 'no-calendar' };

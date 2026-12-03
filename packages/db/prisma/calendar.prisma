@@ -188,7 +188,8 @@ model CalendarEvent {
   calendarId            String
   /// FK to PlanningGroup. Restrict delete — a group can't be deleted while it still owns events.
   planningGroupId       String
-  /// FK to Phase (optional). Null for non-productive events (e.g. review meetings).
+  /// FK to Phase (optional). Null for non-productive events (e.g. review meetings). A retired phase is
+  /// refused on an active event's insert, move or uncancel (triggers of `20261203000000_phase_active_triggers`, SQLSTATE `LK002`).
   phaseId               String?
   /// Which holiday calendar(s) count toward this event's working-days deadline, if any. Null =
   /// plain calendar days (default, unchanged behavior). Propagated from templateItem on generation.
@@ -310,7 +311,8 @@ model MilestoneTemplateItem {
   id                    String                 @id @default(uuid())
   /// FK to MilestoneTemplate. Cascade delete.
   templateId            String
-  /// FK to Phase (optional). Propagated to CalendarEvent.phaseId on generation.
+  /// FK to Phase (optional). Propagated to CalendarEvent.phaseId on generation. A retired phase is
+  /// refused on insert or move (triggers of `20261203000000_phase_active_triggers`, SQLSTATE `LK002`).
   phaseId               String?
   /// Propagated to CalendarEvent.calendarDaysRelevance on generation. See CalendarEvent field doc.
   calendarDaysRelevance CalendarDaysRelevance?
@@ -411,7 +413,8 @@ model Phase {
   /// Badge colour: a key of `PHASE_COLORS` (`@luke/core`). Null, or a value outside the list, shows
   /// the neutral badge.
   color        String?
-  /// Soft-delete flag. Inactive phases are hidden from pickers.
+  /// Soft-delete flag. Inactive phases are hidden from pickers. Retiring one is refused while an open
+  /// row, an active event or a template item uses it (triggers of `20261203000000_phase_active_triggers`, SQLSTATE `LK002`).
   isActive     Boolean  @default(true)
   createdAt    DateTime @default(now())
   updatedAt    DateTime @updatedAt

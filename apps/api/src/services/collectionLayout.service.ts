@@ -29,7 +29,14 @@ import type {
   PricingParameterSet,
 } from '@luke/db';
 
-import { FOREIGN_KEYS, isForeignKeyViolation, isUniqueViolation, refuseOnForeignKey } from '../lib/error.js';
+import {
+  FOREIGN_KEYS,
+  isForeignKeyViolation,
+  isUniqueViolation,
+  refuseOnForeignKey,
+  refuseOnRetiredPhase,
+  RETIRED_PHASE_CHOSEN,
+} from '../lib/error.js';
 
 import { assertUnlocked } from './editLock.service.js';
 import { resolveDefaultPlanningGroupId } from './seasonCalendar.service.js';
@@ -575,11 +582,12 @@ export async function createRow(
     prisma
   );
 
-  return prisma.collectionLayoutRow.create({
+  const order = await nextRowOrder(prisma, input.groupId);
+  return refuseOnRetiredPhase(RETIRED_PHASE_CHOSEN, () => prisma.collectionLayoutRow.create({
     data: {
       collectionLayoutId: group.collectionLayoutId,
       planningGroupId: resolvedPlanningGroupId,
-      order: await nextRowOrder(prisma, input.groupId),
+      order,
       gender: rowData.gender,
       vendorId: rowData.vendorId ?? null,
       line: rowData.line,
@@ -601,7 +609,7 @@ export async function createRow(
       groupId: input.groupId,
     },
     include: ROW_VENDOR_INCLUDE,
-  }).catch(rethrowPlanningGroupGone) as Promise<RowWithVendor>;
+  })).catch(rethrowPlanningGroupGone) as Promise<RowWithVendor>;
 }
 
 /**
@@ -692,6 +700,19 @@ const NEW_ROW_STATE = { phaseId: null, completedAt: null, lastRevisedAt: null, p
 const rowNotFound = () => new TRPCError({ code: 'NOT_FOUND', message: 'Riga non trovata' });
 
 /**
+ * Phase history hook: every phase a row moves to is recorded with the move, never by a separate job,
+ * so the row's live `phaseId` and its history cannot drift.
+ */
+function recordPhaseReached(db: Prisma.TransactionClient, rowId: string, phaseId: string, userId: string | undefined) {
+  return db.collectionRowPhaseHistory.create({
+    data: { rowId, phaseId, reachedAt: new Date(), recordedByUserId: userId ?? null },
+  });
+}
+
+/** What reopening a row on a retired phase without choosing an active one answers (#251). */
+export const REOPEN_ON_RETIRED_PHASE = 'La riga è su una fase ritirata: scegli una fase attiva per riaprirla.';
+
+/**
  * The error that freezes a completed row. A completed row shows an outcome measured against its
  * phase and its planning group's milestones: moving either without reopening it would change
  * that outcome after the fact. The other fields stay editable — completion concerns progress,
@@ -775,29 +796,21 @@ export async function updateRow(
 
   // A row moved to another group goes last in it (#249); the caller holds `lockLayout` for a move.
   const targetGroupId = input.groupId !== existingRow.groupId ? input.groupId : undefined;
-  const updated = await prisma.collectionLayoutRow.update({
+  const order = targetGroupId ? await nextRowOrder(prisma, targetGroupId) : undefined;
+  const updated = await refuseOnRetiredPhase(RETIRED_PHASE_CHOSEN, () => prisma.collectionLayoutRow.update({
     where: { id: rowId },
     // Unchecked: the domain treats FKs (groupId, vendorId, etc.) as direct
     // scalars, not relation-connect — Prisma requires the explicit type to
     // pick that branch of the union instead of the other.
     data: {
       ...input,
-      order: targetGroupId ? await nextRowOrder(prisma, targetGroupId) : undefined,
+      order,
     } as Prisma.CollectionLayoutRowUncheckedUpdateInput,
     include: ROW_VENDOR_INCLUDE,
-  }).catch(rethrowPlanningGroupGone) as RowWithVendor;
+  })).catch(rethrowPlanningGroupGone) as RowWithVendor;
 
-  // Phase history hook: record every transition, never a separate job — avoids drift between
-  // the row's live phaseId and its history.
   if (input.phaseId != null && input.phaseId !== existingRow.phaseId) {
-    await prisma.collectionRowPhaseHistory.create({
-      data: {
-        rowId,
-        phaseId: input.phaseId,
-        reachedAt: new Date(),
-        recordedByUserId: userId ?? null,
-      },
-    });
+    await recordPhaseReached(prisma, rowId, input.phaseId, userId);
   }
 
   return updated;
@@ -856,21 +869,28 @@ export async function bulkAssignRowsPlanningGroup(
  * call doesn't overwrite the date of the first completion, which is the value the outcome is
  * measured against. Reopening always resets it.
  *
+ * A row on a retired phase is reopened only onto an active one (`moveTo`, #251): the move and the
+ * reopening are one write, with its phase-history row, so the row never stands open on the retired
+ * phase. The database refuses a reopening that would (triggers of `20261203000000_phase_active_triggers`).
+ *
  * @param tx - A transaction holding `lockRow` on the row, when the caller checked its state first.
+ * @param moveTo - When reopening, the phase the row moves to, and who moves it.
  * @returns The resulting row state — `completedAt` is what the caller records in the audit log.
  */
 export async function setRowCompleted(
   rowId: string,
   completed: boolean,
-  tx: Prisma.TransactionClient
-): Promise<{ id: string; completedAt: Date | null }> {
-  await tx.collectionLayoutRow.updateMany({
+  tx: Prisma.TransactionClient,
+  moveTo?: { phaseId: string; userId: string }
+): Promise<{ id: string; completedAt: Date | null; phaseId: string | null; planningGroupId: string; collectionLayoutId: string }> {
+  await refuseOnRetiredPhase(moveTo ? RETIRED_PHASE_CHOSEN : REOPEN_ON_RETIRED_PHASE, () => tx.collectionLayoutRow.updateMany({
     where: { id: rowId, ...(completed ? { completedAt: null } : {}) },
-    data: { completedAt: completed ? new Date() : null },
-  });
+    data: { completedAt: completed ? new Date() : null, phaseId: moveTo?.phaseId },
+  }));
+  if (moveTo) await recordPhaseReached(tx, rowId, moveTo.phaseId, moveTo.userId);
   return tx.collectionLayoutRow.findUniqueOrThrow({
     where: { id: rowId },
-    select: { id: true, completedAt: true },
+    select: { id: true, completedAt: true, phaseId: true, planningGroupId: true, collectionLayoutId: true },
   });
 }
 

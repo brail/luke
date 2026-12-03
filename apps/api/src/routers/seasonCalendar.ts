@@ -43,7 +43,7 @@ import {
 
 import { logAudit } from '../lib/auditLog.js';
 import { getConfigOrDefault } from '../lib/configManager.js';
-import { FOREIGN_KEYS, isRecordNotFound, isUniqueViolation, refuseOnForeignKey, refuseOnInactiveFunction } from '../lib/error.js';
+import { FOREIGN_KEYS, isRecordNotFound, isUniqueViolation, refuseOnForeignKey, refuseOnInactiveFunction, refuseOnRetiredPhase } from '../lib/error.js';
 import { withIdempotency } from '../lib/idempotencyTrpc';
 import { brandSeasonLabel, createNotification, notifyCalendarChange } from '../lib/notifications.js';
 import { requirePermission } from '../lib/permissions.js';
@@ -704,10 +704,10 @@ export const seasonCalendarRouter = router({
 
         const restored = await refuseOnInactiveFunction(
           'Impossibile ripristinare: l\'evento è visibile a una funzione disattivata.',
-          () => tx.calendarEvent.update({
+          () => refuseOnRetiredPhase('Impossibile ripristinare: la fase dell\'evento è stata ritirata.', () => tx.calendarEvent.update({
             where: { id: input.id },
             data: { cancelledAt: null, cancelReason: null, cancelledByUserId: null },
-          })
+          }))
         ).catch((err: unknown) => {
           // A concurrent uncancel or save took the slot after the check: the index refuses this one.
           if (isUniqueViolation(err, 'calendar_events_group_phase_active_uq')) throw phaseTaken();
