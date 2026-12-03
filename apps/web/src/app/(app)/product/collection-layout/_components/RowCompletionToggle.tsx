@@ -34,7 +34,7 @@ interface Props {
  */
 export function RowCompletionToggle({ rowId, isCompleted, phaseId, canUpdate, onChanged }: Props) {
   const [dialogOpen, setDialogOpen] = useState(false);
-  const { phases, phaseById } = usePhaseCatalog();
+  const { phaseById, phasePickerOptions } = usePhaseCatalog();
   const onRetiredPhase = isCompleted && phaseById.get(phaseId ?? '')?.isActive === false;
   const utils = trpc.useUtils();
 
@@ -78,7 +78,7 @@ export function RowCompletionToggle({ rowId, isCompleted, phaseId, canUpdate, on
         open={dialogOpen}
         mode={isCompleted ? 'reopen' : 'complete'}
         missingPhases={missingPhases}
-        reopenOnto={onRetiredPhase ? phases : undefined}
+        reopenOnto={onRetiredPhase ? phasePickerOptions() : undefined}
         isPending={mutation.isPending}
         onClose={() => setDialogOpen(false)}
         onConfirm={(note, targetPhaseId) =>

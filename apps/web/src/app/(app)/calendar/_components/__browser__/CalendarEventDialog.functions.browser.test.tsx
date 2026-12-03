@@ -150,7 +150,7 @@ test('confirming sends the same save again, marked as confirmed', async () => {
 test('an inactive function on the event is shown by name and can be removed', async () => {
   const screen = await renderDialog(eventVisibleTo([VECCHIA, PRODOTTO]));
 
-  const inactive = screen.getByRole('checkbox', { name: 'Vecchia (inattiva)' });
+  const inactive = screen.getByRole('checkbox', { name: 'Vecchia (non attiva)' });
   await expect.element(inactive).toBeChecked();
   await inactive.click();
   await screen.getByRole('button', { name: 'Salva' }).click();
@@ -162,7 +162,7 @@ test('an inactive function on the event is shown by name and can be removed', as
 test('an inactive function that is the only one needs another in its place', async () => {
   const screen = await renderDialog(eventVisibleTo([VECCHIA]));
 
-  await screen.getByRole('checkbox', { name: 'Vecchia (inattiva)' }).click();
+  await screen.getByRole('checkbox', { name: 'Vecchia (non attiva)' }).click();
   await screen.getByRole('button', { name: 'Salva' }).click();
 
   await expect.element(screen.getByText('Seleziona almeno una funzione')).toBeVisible();
@@ -172,5 +172,5 @@ test('an inactive function that is the only one needs another in its place', asy
 test('the read-only view names an inactive function', async () => {
   const screen = await renderDialog(eventVisibleTo([VECCHIA]), true);
 
-  await expect.element(screen.getByText('Vecchia (inattiva)')).toBeVisible();
+  await expect.element(screen.getByText('Vecchia (non attiva)')).toBeVisible();
 });

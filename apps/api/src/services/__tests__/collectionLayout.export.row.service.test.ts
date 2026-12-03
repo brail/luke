@@ -28,8 +28,8 @@ vi.mock('../asset.service', () => ({
 
 // Catalog labels (#245): a category and a line status renamed; the strategy `CORE` has no item.
 const CATALOG = [
-  { type: 'productCategory', value: 'BOOT', label: 'Stivale' },
-  { type: 'lineStatus', value: 'NEW', label: 'Nuovo' },
+  { type: 'productCategory', value: 'BOOT', label: 'Stivale', isActive: true },
+  { type: 'lineStatus', value: 'NEW', label: 'Nuovo', isActive: true },
 ];
 
 const mockPrisma = {

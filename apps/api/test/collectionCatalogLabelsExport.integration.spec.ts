@@ -1,6 +1,6 @@
 /**
  * Exports print a catalog value as its item's label (#245), read live from the catalog: a label
- * renamed after the data was written prints renamed, a deactivated item still prints its label, and
+ * renamed after the data was written prints renamed, a deactivated item still prints its label, marked (#251), and
  * nothing in the rows changes. A revision prints today's labels for the values it captured (D3); a
  * value no item has, such as an automatic revision type, prints as itself.
  *
@@ -83,7 +83,7 @@ describe('catalog labels in a revision export', () => {
 
     const printed = await sheetValues(await buildRevisionXlsx(revision.id, layoutId, meta, prisma));
 
-    expect(printed).toEqual(expect.arrayContaining(['Nuovo rinominato', 'Stivale', 'Revisione di prova']));
+    expect(printed).toEqual(expect.arrayContaining(['Nuovo rinominato', 'Stivale (non attiva)', 'Revisione di prova']));
     for (const value of Object.values(values)) expect(printed).not.toContain(value);
   });
 

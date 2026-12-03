@@ -28,6 +28,7 @@ import {
   SelectValue,
 } from '../../../../../components/ui/select';
 import { Textarea } from '../../../../../components/ui/textarea';
+import { pickablePhases } from '../../../../../lib/catalogOptions';
 import { functionLabel, offeredFunctions } from '../../../../../lib/companyFunction';
 import { useIdempotentAction } from '../../../../../lib/idempotencyKey';
 import { suggestedTemplateOffset } from '../../../../../lib/templateOffset';
@@ -86,7 +87,9 @@ export function TemplateItemDialog({ open, onClose, onSaved, templateId, item, a
   const [relItemId, setRelItemId] = useState('');
   const [relDelta, setRelDelta] = useState('0');
 
-  const { data: phases = [] } = trpc.phase.list.useQuery(undefined, { staleTime: 5 * 60 * 1000 });
+  // Retired phases too: an item saved on one keeps it listed, marked, instead of a blank picker (#251).
+  const { data: phases = [] } = trpc.phase.list.useQuery({ includeInactive: true }, { staleTime: 5 * 60 * 1000 });
+  const phaseOptions = pickablePhases(phases, item?.phaseId);
 
   /**
    * Whether the offset was set by hand — typed, or applied from the relative calculator — since the
@@ -181,7 +184,7 @@ export function TemplateItemDialog({ open, onClose, onSaved, templateId, item, a
               name="phaseId"
               control={control}
               render={({ field }) => (
-                <PhaseSelect value={field.value} onValueChange={value => { field.onChange(value); proposeOffset(value); }} phases={phases} />
+                <PhaseSelect value={field.value} onValueChange={value => { field.onChange(value); proposeOffset(value); }} phases={phaseOptions} />
               )}
             />
             <p className="text-xs text-muted-foreground">

@@ -105,3 +105,13 @@ test('a pick overrides the proposal, and cancelling drops it', async () => {
   await screen.getByRole('button', { name: 'Annulla' }).click();
   await expect.element(select).toHaveTextContent('Prototipo');
 });
+
+test('a row on a retired phase keeps it listed and selected, marked, instead of a blank picker (#251)', async () => {
+  h.criticality = { state: 'completed' };
+  const screen = await render(dialog('retired'));
+  const select = screen.getByRole('combobox', { name: 'Nuova fase' });
+
+  await expect.element(select).toHaveTextContent('Ritirata (non attiva)');
+  await select.click();
+  await expect.element(screen.getByRole('option', { name: 'Ritirata (non attiva)' })).toBeVisible();
+});

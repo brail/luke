@@ -6,7 +6,10 @@
 
 import { describe, expect, it } from 'vitest';
 
-import { catalogLabeler, ordered, withHeldOption, type CatalogItem } from '../catalogOptions';
+import { markedLabel } from '@luke/core';
+
+import { catalogLabeler, offeredPhases, ordered, withHeldOption, type CatalogItem } from '../catalogOptions';
+import { functionLabel, offeredFunctions } from '../companyFunction';
 
 const item = (type: string, value: string, label: string, isActive = true): CatalogItem => ({ type, value, label, isActive });
 
@@ -64,5 +67,52 @@ describe('withHeldOption', () => {
 
   it('adds nothing for a new row', () => {
     for (const held of ['', null, undefined]) expect(withHeldOption(catalog, 'productCategory', held)).toBe(active);
+  });
+});
+
+/** Phases (#251): pickers add the record's retired phase, filters every retired phase the records hold. */
+describe('offeredPhases', () => {
+  const phase = (id: string, label: string, isActive = true) => ({ id, label, isActive });
+  const all = [phase('a', 'Design'), phase('b', 'Prototipo'), phase('r1', 'Campionatura', false), phase('r2', 'Archivio', false)];
+  const byId = new Map(all.map(p => [p.id, p]));
+  const active = all.filter(p => p.isActive);
+
+  it('offers the active phases in their order, then the held retired ones marked, by rank then label', () => {
+    const rank = (id: string) => (id === 'r1' ? 0 : 1);
+    expect(offeredPhases(active, byId, ['r2', 'r1', 'a'], rank)).toEqual([
+      { id: 'a', label: 'Design' },
+      { id: 'b', label: 'Prototipo' },
+      { id: 'r1', label: 'Campionatura (non attiva)' },
+      { id: 'r2', label: 'Archivio (non attiva)' },
+    ]);
+  });
+
+  it('adds nothing for nothing held, and names an unknown held phase without showing its id', () => {
+    expect(offeredPhases(active, byId, [])).toEqual([{ id: 'a', label: 'Design' }, { id: 'b', label: 'Prototipo' }]);
+    expect(offeredPhases(active, byId, ['gone']).at(-1)).toEqual({ id: 'gone', label: 'Fase sconosciuta' });
+  });
+
+  it('adds nothing while the catalog is still loading, rather than calling a valid phase unknown', () => {
+    expect(offeredPhases([], new Map(), ['a'])).toEqual([]);
+  });
+
+  it('marks a label only when the phase is retired', () => {
+    expect(markedLabel({ label: 'Design', isActive: true })).toBe('Design');
+    expect(markedLabel({ label: 'Archivio', isActive: false })).toBe('Archivio (non attiva)');
+  });
+});
+
+/** Company functions keep their own contract (#237): several held ids, original objects, one marking point. */
+describe('functions', () => {
+  const fn = (id: string, name: string, isActive = true) => ({ id, name, isActive });
+  const all = [fn('s', 'Sales'), fn('o1', 'Vecchia', false), fn('o2', 'Antica', false), fn('o3', 'Altra', false)];
+
+  it('offers every active function and each inactive one a record holds, as the same objects', () => {
+    expect(offeredFunctions(all, ['o1', 'o2'])).toEqual([all[0], all[1], all[2]]);
+  });
+
+  it('marks an inactive function once, with the same marker as phases and catalog items', () => {
+    expect(functionLabel(all[1]!)).toBe('Vecchia (non attiva)');
+    expect(functionLabel(all[0]!)).toBe('Sales');
   });
 });

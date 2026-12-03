@@ -10,6 +10,7 @@ import {
   type AlertBandEmphasis,
   type AlertOutcomeBand,
   type CollectionAlertThresholds,
+  markedLabel,
 } from '@luke/core';
 
 import { SectionCard } from '../../../../components/SectionCard';
@@ -407,7 +408,8 @@ export default function CollectionControlPage() {
 
   const utils = trpc.useUtils();
   const { data: existing, isPending, error, refetch } = trpc.phaseAlert.thresholds.useQuery();
-  const { data: phases } = trpc.phase.list.useQuery();
+  // Retired phases too: an override saved on one keeps its label, marked, instead of the raw code (#251).
+  const { data: phases } = trpc.phase.list.useQuery({ includeInactive: true });
 
   useEffect(() => {
     if (existing) setThresholds(existing);
@@ -469,7 +471,7 @@ export default function CollectionControlPage() {
   };
 
   const availablePhasesForOverride = (phases ?? []).filter(
-    p => !(p.value in (thresholds?.perPhaseOverride ?? {}))
+    p => p.isActive && !(p.value in (thresholds?.perPhaseOverride ?? {}))
   );
 
   return (
@@ -516,7 +518,7 @@ export default function CollectionControlPage() {
                 return (
                   <div key={phaseValue} className="space-y-2 rounded-md border border-border p-4">
                     <div className="flex items-center justify-between">
-                      <h4 className="font-medium">{phase?.label ?? phaseValue}</h4>
+                      <h4 className="font-medium">{phase ? markedLabel(phase) : phaseValue}</h4>
                       <Button
                         type="button"
                         variant="ghost"

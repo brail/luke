@@ -52,7 +52,9 @@ function proposedPhaseId(criticality: RowCriticality | undefined, savedPhaseId: 
  * saved row's criticality, so it applies only while the form's phase and group are the saved ones.
  */
 export function ChangePhaseDialog({ open, onClose, onChanged, currentPhaseId, currentPlanningGroupId, saved }: Props) {
-  const { phases } = usePhaseCatalog();
+  const { phaseById, phasePickerOptions } = usePhaseCatalog();
+  // The row's current phase stays listed, marked, when retired: the picker would otherwise go blank on it.
+  const phases = phasePickerOptions(currentPhaseId);
   const pristine = currentPhaseId === saved.phaseId && currentPlanningGroupId === saved.planningGroupId;
   // The drawer's `CriticalitySituation` holds the same query: this reads its cache. While it
   // refetches (after a save invalidated it), the cached data may describe the row before that save.
@@ -64,8 +66,8 @@ export function ChangePhaseDialog({ open, onClose, onChanged, currentPhaseId, cu
   const [picked, setPicked] = useState<string | null>(null);
   const [note, setNote] = useState('');
 
-  // A retired phase is not among the options.
-  const phaseId = picked ?? (phases.some(p => p.id === proposed) ? proposed : currentPhaseId) ?? NO_PHASE_VALUE;
+  // A retired phase is never proposed.
+  const phaseId = picked ?? (proposed && phaseById.get(proposed)?.isActive ? proposed : currentPhaseId) ?? NO_PHASE_VALUE;
   const resolvedPhaseId = phaseId === NO_PHASE_VALUE ? null : phaseId;
   const unchanged = resolvedPhaseId === currentPhaseId;
 

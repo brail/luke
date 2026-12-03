@@ -276,8 +276,11 @@ packages/
 ### Soft delete pattern
 
 - `remove()`: `isActive=false` — never hard delete; `restore()`: `isActive=true`
-- `list()`: filters `isActive=true` by default; `includeInactive=true` for admin (the phase catalog
-  returns its retired phases on `read`: they label history, ADR-049)
+- `list()`: filters `isActive=true` by default; `includeInactive=true` for administration views
+  (the phase catalog also returns retired phases on `phase_catalog:read` to label history, ADR-049).
+- In record-based lists (filters, summaries, exports), include retired values present in the records
+  and mark them inactive. Offer active values plus the record's held value in pickers
+  (see `apps/web/src/lib/catalogOptions.ts`).
 - Inactive row in a table: `className={!item.isActive ? 'opacity-50' : undefined}`
 
 ## Dates & Time Zones

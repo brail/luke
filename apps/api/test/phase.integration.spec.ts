@@ -14,6 +14,7 @@
 import { describe, it, expect, beforeEach } from 'vitest';
 
 import { appRouter } from '../src/routers/index';
+import { buildProgressLabelMap } from '../src/services/collectionLayout.service';
 
 import { createCalendarFixture, expectUnauthorized } from './helpers';
 import { createContextForRole } from './helpers/testContext';
@@ -325,5 +326,16 @@ describe('Phase Router', () => {
         ])
       );
     });
+  });
+
+  it('exports name a retired phase marked, an active one as it is (#251)', async () => {
+    const active = await caller(adminContext).create({ value: 'EXPORT_ATTIVA', label: 'Attiva' });
+    const retired = await caller(adminContext).create({ value: 'EXPORT_RITIRATA', label: 'Ritirata' });
+    await caller(adminContext).remove({ id: retired.id });
+
+    const labels = await buildProgressLabelMap(adminContext.prisma);
+
+    expect(labels.get(active.id)).toBe('Attiva');
+    expect(labels.get(retired.id)).toBe('Ritirata (non attiva)');
   });
 });

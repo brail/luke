@@ -5,6 +5,8 @@
 
 import { z } from 'zod';
 
+import { markedLabel } from '@luke/core';
+
 import { requirePermission } from '../lib/permissions';
 import { router, protectedProcedure } from '../lib/trpc';
 import {
@@ -84,7 +86,7 @@ export const phaseHistoryRouter = router({
           rowId: true,
           reachedAt: true,
           phaseId: true,
-          phase: { select: { label: true } },
+          phase: { select: { label: true, isActive: true } },
         },
         orderBy: [{ rowId: 'asc' }, { reachedAt: 'asc' }],
       });
@@ -98,7 +100,8 @@ export const phaseHistoryRouter = router({
         const next = entries[k + 1];
         if (next && next.rowId === current.rowId) {
           const days = (next.reachedAt.getTime() - current.reachedAt.getTime()) / MS_PER_DAY;
-          const bucket = durationsByPhase.get(current.phaseId) ?? { label: current.phase.label, days: [] };
+          // A retired phase is labelled marked, as every summary shows it (#251).
+          const bucket = durationsByPhase.get(current.phaseId) ?? { label: markedLabel(current.phase), days: [] };
           bucket.days.push(days);
           durationsByPhase.set(current.phaseId, bucket);
         }

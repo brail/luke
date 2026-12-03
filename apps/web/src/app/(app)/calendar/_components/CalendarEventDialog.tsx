@@ -15,6 +15,7 @@ import {
   MilestoneRescheduleInputSchema,
   type CalendarDate,
   type CalendarDaysRelevance,
+  markedLabel,
 } from '@luke/core';
 
 import { CalendarDaysRelevanceSelect, NO_RELEVANCE_VALUE } from '../../../../components/CalendarDaysRelevanceSelect';
@@ -47,6 +48,7 @@ import { Input } from '../../../../components/ui/input';
 import { Textarea } from '../../../../components/ui/textarea';
 import { useFormatDate, useFormZone } from '../../../../hooks/useFormatDate';
 import { usePermission } from '../../../../hooks/usePermission';
+import { pickablePhases } from '../../../../lib/catalogOptions';
 import { functionLabel, offeredFunctions } from '../../../../lib/companyFunction';
 import { useIdempotentAction } from '../../../../lib/idempotencyKey';
 import {
@@ -219,7 +221,8 @@ export function CalendarEventDialog({
   // then fail with a toast. "Annulla evento" is the correct action instead.
   const isDeleteLocked = !!event && eventDeleteBlock(event) === 'frozen';
 
-  const { data: phases = [] } = trpc.phase.list.useQuery(undefined, { staleTime: 5 * 60 * 1000 });
+  // Retired phases too: an event saved on one still shows it (#251).
+  const { data: phases = [] } = trpc.phase.list.useQuery({ includeInactive: true }, { staleTime: 5 * 60 * 1000 });
   // Every company function, not only those on the loaded events: an event can be made visible to a
   // function no event uses yet (#196). Inactive ones too, for the event that still has one (#199).
   const { data: allFunctions = [] } = trpc.company.function.list.useQuery({ includeInactive: true });
@@ -295,7 +298,8 @@ export function CalendarEventDialog({
         .filter(m => m.planningGroupId === filterGroupId && !m.cancelledAt && m.phaseId && m.id !== event?.id)
         .map(m => m.phaseId)
     );
-    return phases.filter(p => !usedPhaseIds.has(p.id));
+    // The event's own phase stays listed, marked, when retired: the picker would otherwise go blank on it.
+    return pickablePhases(phases.filter(p => !usedPhaseIds.has(p.id)), event?.phaseId);
   }, [isEdit, existingMilestones, event, effectivePlanningGroupId, phases]);
 
   useEffect(() => {
@@ -550,7 +554,7 @@ export function CalendarEventDialog({
           </DialogHeader>
           <div className="space-y-4 py-2">
             <div className="flex flex-wrap gap-1.5">
-              {phase && <PhaseBadge label={phase.label} color={phase.color} />}
+              {phase && <PhaseBadge label={markedLabel(phase)} color={phase.color} />}
               {relevanceLabel && <Badge variant="outline" className="text-muted-foreground">{relevanceLabel}</Badge>}
               {event.cancelledAt && <Badge variant="destructive">Annullato</Badge>}
               {event.planningGroupName && (

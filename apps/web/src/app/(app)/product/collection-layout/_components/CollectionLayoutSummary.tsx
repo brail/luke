@@ -9,7 +9,6 @@ import {
   CardTitle,
 } from '../../../../../components/ui/card';
 import { Progress } from '../../../../../components/ui/progress';
-import { inactiveLabel } from '../../../../../lib/catalogOptions';
 import { groupRowsByVendor } from '../../_shared/pricingCalc';
 import { useSeasonPhaseOrder } from '../_hooks/useSeasonPhaseOrder';
 
@@ -41,7 +40,7 @@ function StatLine({ label, detail, pct }: { label: string; detail: string; pct: 
  * Returns null when the layout has no rows.
  */
 export function CollectionLayoutSummary({ layout }: CollectionLayoutSummaryProps) {
-  const { phases, phaseById, rank } = useSeasonPhaseOrder(layout.id);
+  const { phaseFilterOptions } = useSeasonPhaseOrder(layout.id);
   const allRows = layout.groups.flatMap(g => g.rows);
   if (allRows.length === 0) return null;
 
@@ -67,15 +66,7 @@ export function CollectionLayoutSummary({ layout }: CollectionLayoutSummaryProps
     const pct = totalSku > 0 ? Math.round((sku / totalSku) * 100) : 0;
     return { key, label, count: rows.length, sku, qty, pct };
   };
-  const activeIds = new Set(phases.map(p => p.id));
-  const otherPhases = [...rowsByPhase.keys()]
-    .filter(id => !activeIds.has(id))
-    .map(id => {
-      const phase = phaseById.get(id);
-      return { id, label: phase ? inactiveLabel(phase.label) : 'Fase sconosciuta' };
-    })
-    .sort((a, b) => rank(a.id) - rank(b.id) || a.label.localeCompare(b.label));
-  const progressStats = [...phases, ...otherPhases]
+  const progressStats = phaseFilterOptions(rowsByPhase.keys())
     .filter(phase => rowsByPhase.has(phase.id))
     .map(phase => phaseStat(phase.id, phase.label, rowsByPhase.get(phase.id) ?? []));
   if (noPhase.length > 0) progressStats.push(phaseStat('none', '—', noPhase));

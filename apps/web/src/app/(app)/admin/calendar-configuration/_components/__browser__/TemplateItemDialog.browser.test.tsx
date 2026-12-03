@@ -19,9 +19,10 @@ vi.mock('../../../../../../lib/trpc', () => ({
       list: {
         useQuery: () => ({
           data: [
-            { id: DESIGN, label: 'Design', durationDays: 30 },
-            { id: PROTO, label: 'Prototipo', durationDays: 20 },
-            { id: 'phase-meeting', label: 'Riunione', durationDays: null },
+            { id: DESIGN, label: 'Design', durationDays: 30, isActive: true },
+            { id: PROTO, label: 'Prototipo', durationDays: 20, isActive: true },
+            { id: 'phase-meeting', label: 'Riunione', durationDays: null, isActive: true },
+            { id: 'phase-old', label: 'Vecchia', durationDays: null, isActive: false },
           ],
         }),
       },
@@ -110,12 +111,34 @@ test('offers an inactive function only where the item has it, so it can be remov
     <TemplateItemDialog open onClose={() => undefined} onSaved={() => undefined} templateId="t1" item={item} availableFunctions={functions} />
   );
 
-  await expect.element(screen.getByText('Sales (inattiva)')).toBeVisible();
+  await expect.element(screen.getByText('Sales (non attiva)')).toBeVisible();
   await expect.element(screen.getByText('Retail', { exact: false })).not.toBeInTheDocument();
 
-  await screen.getByRole('checkbox', { name: 'Sales (inattiva)' }).click();
+  await screen.getByRole('checkbox', { name: 'Sales (non attiva)' }).click();
   await screen.getByRole('checkbox', { name: 'Prodotto' }).click();
   await screen.getByRole('button', { name: 'Salva' }).click();
 
   expect(updateItem).toHaveBeenCalledWith(expect.objectContaining({ id: 'item-1', visibilityFunctionIds: ['fn-product'] }));
 });
+
+// An item saved on a phase later retired keeps it shown, marked, instead of a blank picker (#251);
+// a retired phase the item does not hold is not offered.
+test.each([
+  ['an item on a retired phase shows it, marked', 'phase-old', 'Vecchia (non attiva)'],
+  ['an item on an active phase is not offered the retired one', DESIGN, 'Design'],
+])('%s', async (_case, phaseId, shown) => {
+  const item = {
+    id: 'item-2', title: 'Sketch', phaseId, calendarDaysRelevance: null, offsetDays: 0, durationDays: 1,
+    allDay: true, publishExternally: true, description: null, visibilities: [],
+  } as unknown as ComponentProps<typeof TemplateItemDialog>['item']; // only the fields the dialog reads
+  const screen = await render(
+    <TemplateItemDialog open onClose={() => undefined} onSaved={() => undefined} templateId="t1" item={item} availableFunctions={[]} />
+  );
+  const picker = screen.getByRole('combobox').nth(0);
+
+  await expect.element(picker).toHaveTextContent(shown);
+  await picker.click();
+  const offered = screen.getByRole('option').elements().map(o => o.textContent);
+  expect(offered.includes('Vecchia (non attiva)')).toBe(phaseId === 'phase-old');
+});
+

@@ -19,6 +19,7 @@ import {
   COLLECTION_GENDER,
   formatMarginPct,
   type CollectionColumnKey,
+  markedLabel,
 } from '@luke/core';
 
 import { ConfirmDialog } from '../../../../../components/ConfirmDialog';
@@ -414,7 +415,7 @@ export function CollectionGroupSection({
 
   const { phaseById } = usePhaseCatalog();
   const { all: catalogItems, label: catalogLabel } = useCatalog();
-  const { rank: seasonRank, phaseOptions } = useSeasonPhaseOrder(group.collectionLayoutId);
+  const { rank: seasonRank, phaseFilterOptions } = useSeasonPhaseOrder(group.collectionLayoutId);
 
   // Single batched fetch for the whole group's layout, instead of one query per row.
   const { data: criticalityList } = trpc.phaseAlert.criticalityForLayout.useQuery(
@@ -430,6 +431,13 @@ export function CollectionGroupSection({
   const [sortCol, setSortCol] = useState<string | null>(null);
   const [sortDir, setSortDir] = useState<'asc' | 'desc'>('asc');
   const [columnFilters, setColumnFilters] = useState<Record<string, string>>({});
+  // The active phases, then the retired ones these rows hold, and the one the filter is set to: their
+  // rows stay findable, and an applied filter keeps its option once no row holds it (#251).
+  const phaseOptions = useMemo(() => {
+    const held = group.rows.flatMap(r => (r.phaseId ? [r.phaseId] : []));
+    const applied = columnFilters.progress && columnFilters.progress !== '_none' ? [columnFilters.progress] : [];
+    return phaseFilterOptions([...held, ...applied]).map(p => ({ value: p.id, label: p.label }));
+  }, [phaseFilterOptions, group.rows, columnFilters.progress]);
   const [columnFilterOperators, setColumnFilterOperators] = useState<Record<string, 'gte' | 'lte'>>({});
 
   // Drag-and-drop state
@@ -881,7 +889,7 @@ export function CollectionGroupSection({
                       {show('progress') && (
                         <TableCell>
                           <div className="flex flex-col items-start gap-0.5">
-                            {rowPhase && <PhaseBadge label={rowPhase.label} color={rowPhase.color} />}
+                            {rowPhase && <PhaseBadge label={markedLabel(rowPhase)} color={rowPhase.color} />}
                             {(() => {
                               const criticality = criticalityByRowId.get(row.id);
                               if (!criticality) return null;

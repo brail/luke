@@ -489,3 +489,22 @@ describe('races: the second write waits for the first, then the trigger refuses 
     expect((await prisma.phase.findUniqueOrThrow({ where: { id: phase.id } })).isActive).toBe(false);
   });
 });
+
+describe('summaries', () => {
+  it('the time spent per phase names a retired phase marked (#251)', async () => {
+    const [left, next] = await Promise.all([newPhase(), newPhase()]);
+    const row = await newRow(next.id);
+    await prisma.collectionRowPhaseHistory.createMany({
+      data: [
+        { rowId: row.id, phaseId: left.id, reachedAt: new Date('2099-01-01') },
+        { rowId: row.id, phaseId: next.id, reachedAt: new Date('2099-01-11') },
+      ],
+    });
+    await retire(left.id);
+
+    const stats = await asAdmin().phaseHistory.layoutStats({ collectionLayoutId: layoutId });
+
+    expect(stats.find(s => s.phaseId === left.id)).toMatchObject({ phaseLabel: `${left.label} (non attiva)`, avgDays: 10 });
+  });
+});
+

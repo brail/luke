@@ -1,0 +1,82 @@
+import { expect, test, vi } from 'vitest';
+import { render } from 'vitest-browser-react';
+
+import { TooltipProvider } from '../../../../../components/ui/tooltip';
+import { CalendarEventDialog } from '../CalendarEventDialog';
+
+/**
+ * An event saved on a phase later retired (#251): the edit form keeps the phase shown, marked,
+ * instead of a blank picker, and the read-only view of a cancelled one still names it, marked.
+ */
+
+const h = vi.hoisted(() => ({
+  idleMutation: () => ({ mutate: () => undefined, isPending: false }),
+  emptyList: { data: [], isLoading: false, isError: false },
+  noData: { data: undefined, isLoading: false, isError: false },
+  me: { data: { timezone: 'Europe/Rome' }, error: null },
+  phases: {
+    data: [
+      { id: 'design', label: 'Design', color: 'teal', isActive: true },
+      { id: 'archive', label: 'Archivio', color: 'gray', isActive: false },
+      { id: 'unused', label: 'Mai usata', color: 'gray', isActive: false },
+    ],
+    isLoading: false,
+    isError: false,
+  },
+}));
+
+vi.mock('../../../../../lib/trpc', () => ({
+  trpc: {
+    phase: { list: { useQuery: () => h.phases } },
+    planningGroup: { list: { useQuery: () => h.emptyList } },
+    auditLog: { getLastChange: { useQuery: () => h.noData } },
+    me: { get: { useQuery: () => h.me } },
+    company: { profile: { get: { useQuery: () => h.noData } }, function: { list: { useQuery: () => h.emptyList } } },
+    seasonCalendar: {
+      createMilestone: { useMutation: h.idleMutation },
+      updateMilestone: { useMutation: h.idleMutation },
+      deleteMilestone: { useMutation: h.idleMutation },
+      cancelMilestone: { useMutation: h.idleMutation },
+      uncancelMilestone: { useMutation: h.idleMutation },
+      rescheduleMilestone: { useMutation: h.idleMutation },
+      listGrantCandidates: { useQuery: () => h.emptyList },
+      grantUserVisibility: { useMutation: h.idleMutation },
+      revokeUserVisibility: { useMutation: h.idleMutation },
+    },
+    useUtils: () => ({}),
+  },
+}));
+vi.mock('../../../../../hooks/usePermission', () => ({ usePermission: () => ({ can: () => true }) }));
+vi.mock('next-auth/react', () => ({ useSession: () => ({ data: { accessToken: 'token' }, status: 'authenticated' }) }));
+vi.mock('sonner', () => ({ toast: { error: vi.fn(), success: vi.fn(), warning: vi.fn() } }));
+
+type DialogEvent = NonNullable<Parameters<typeof CalendarEventDialog>[0]['event']>;
+
+function eventOn(phaseId: string, cancelled = false): DialogEvent {
+  return {
+    id: 'e1', title: 'Evento', startAt: '2026-03-10T09:00:00.000Z', allDay: false, publishExternally: true,
+    visibilities: [], phaseId, cancelledAt: cancelled ? '2026-03-01T09:00:00.000Z' : null,
+  } as DialogEvent; // only the fields the dialog reads
+}
+
+const renderDialog = (event: DialogEvent, readOnly = false) => render(
+  <TooltipProvider delayDuration={0}>
+    <CalendarEventDialog open onClose={() => undefined} onSaved={() => undefined} brandId="b1" seasonId="s1" event={event} readOnly={readOnly} />
+  </TooltipProvider>,
+);
+
+test('editing an event on a retired phase shows it, marked, and offers no other retired phase', async () => {
+  const screen = await renderDialog(eventOn('archive'));
+  const picker = screen.getByRole('combobox', { name: 'Fase' });
+
+  await expect.element(picker).toHaveTextContent('Archivio (non attiva)');
+  await picker.click();
+  await expect.element(screen.getByRole('option', { name: 'Design' })).toBeVisible();
+  expect(screen.getByRole('option').elements().map(o => o.textContent)).not.toContain('Mai usata (non attiva)');
+});
+
+test('the read-only view of a cancelled event on a retired phase still names it, marked', async () => {
+  const screen = await renderDialog(eventOn('archive', true), true);
+
+  await expect.element(screen.getByText('Archivio (non attiva)', { exact: true })).toBeVisible();
+});

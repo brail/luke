@@ -1,4 +1,4 @@
-import type { CollectionCatalogType } from '@luke/core';
+import { inactiveLabel, markedLabel, type CollectionCatalogType } from '@luke/core';
 
 /** A catalog item as a picker shows it. */
 export interface CatalogOption {
@@ -71,9 +71,6 @@ export function catalogLabeler(items: readonly CatalogItem[] | undefined): Catal
   };
 }
 
-/** The label of an item no longer active that data still holds, as every view marks it. */
-export const inactiveLabel = (label: string) => `${label} (non attiva)`;
-
 /**
  * The options of a catalog picker for a field holding `held`: the active items, plus `held` itself,
  * under its own label and marked, when no active item has it — a deactivated item stays on the rows
@@ -87,3 +84,41 @@ export function withHeldOption(catalog: Catalog, type: CollectionCatalogType, he
   const label = catalog.label(type, held);
   return [...active, { value: held, label: options ? inactiveLabel(label) : label }];
 }
+
+/** A phase as a picker or a filter offers it: its label already marked when it is retired. */
+export interface PhaseOption {
+  id: string;
+  label: string;
+}
+
+/**
+ * The phases to offer: `active` in its order, then each other phase `held` names — a retired one a
+ * record still holds — marked and last, in `rank` then label order. A held id a loaded catalog does
+ * not know shows as an unknown phase rather than as its id; while the catalog is still loading
+ * (`phaseById` empty) nothing is added, so a valid phase never reads as unknown.
+ */
+export function offeredPhases(
+  active: readonly PhaseOption[],
+  phaseById: ReadonlyMap<string, { label: string; isActive: boolean }>,
+  held: Iterable<string>,
+  rank: (phaseId: string) => number = () => 0
+): PhaseOption[] {
+  const activeIds = new Set(active.map(p => p.id));
+  const others = (phaseById.size === 0 ? [] : [...new Set(held)])
+    .filter(id => !activeIds.has(id))
+    .map(id => {
+      const phase = phaseById.get(id);
+      return { id, label: phase ? markedLabel(phase) : 'Fase sconosciuta' };
+    })
+    .sort((a, b) => rank(a.id) - rank(b.id) || a.label.localeCompare(b.label));
+  return [...active.map(p => ({ id: p.id, label: p.label })), ...others];
+}
+
+/**
+ * What a phase picker offers from the whole catalog (`all`, retired phases included): the active
+ * phases, plus the record's own `heldId` when retired, marked — so the picker never goes blank on it.
+ */
+export function pickablePhases(all: readonly (PhaseOption & { isActive: boolean })[], heldId?: string | null): PhaseOption[] {
+  return offeredPhases(all.filter(p => p.isActive), new Map(all.map(p => [p.id, p])), heldId ? [heldId] : []);
+}
+

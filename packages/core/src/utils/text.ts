@@ -16,3 +16,13 @@ export function initials(name: string, maxWords = 3): string {
 export function versionLabel(version: string): string {
   return /^\d/.test(version) ? `v${version}` : version;
 }
+
+/**
+ * The label of a value no longer active (a retired phase, a deactivated catalog item or company
+ * function) that records still hold: every view, picker and export marks it the same way (#251).
+ */
+export const inactiveLabel = (label: string) => `${label} (non attiva)`;
+
+/** A label as every view and export shows it: marked with `inactiveLabel` when no longer active (#251). */
+export const markedLabel = (value: { label: string; isActive: boolean }) =>
+  value.isActive ? value.label : inactiveLabel(value.label);

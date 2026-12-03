@@ -14,6 +14,7 @@ import {
   type CollectionGender,
   type CollectionLayoutRowInput,
   type MarginStatus,
+  markedLabel,
 } from '@luke/core';
 
 import { PermissionButton } from '../../../../../components/PermissionButton';
@@ -501,7 +502,7 @@ interface PhaseSelectFieldProps {
 }
 
 function PhaseSelectField({ control, canUpdate, mode, onRequestChange, rowId, isCompleted = false }: PhaseSelectFieldProps) {
-  const { phases, phaseById } = usePhaseCatalog();
+  const { phaseById, phasePickerOptions } = usePhaseCatalog();
 
   return (
     <FormField
@@ -522,7 +523,7 @@ function PhaseSelectField({ control, canUpdate, mode, onRequestChange, rowId, is
               <div className="flex h-7 items-center justify-between gap-2 rounded-md border pl-3 pr-1">
                 <span className="flex min-w-0 items-center gap-1 text-xs">
                   <span className="shrink-0 text-muted-foreground">Fase corrente:</span>
-                  {current ? <PhaseBadge label={current.label} color={current.color} /> : '—'}
+                  {current ? <PhaseBadge label={markedLabel(current)} color={current.color} /> : '—'}
                 </span>
                 <LockableChangeButton
                   label="Cambia fase"
@@ -545,7 +546,7 @@ function PhaseSelectField({ control, canUpdate, mode, onRequestChange, rowId, is
                 size="xs"
                 value={field.value ?? '_none'}
                 onValueChange={v => field.onChange(v === '_none' ? null : v)}
-                phases={phases}
+                phases={phasePickerOptions(field.value)}
                 disabled={!canUpdate}
                 noneLabel="—"
               />

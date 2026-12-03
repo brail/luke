@@ -11,15 +11,19 @@ import type { ComponentProps } from 'react';
  * still holds rows gets its own line after the active ones (#188).
  */
 
-vi.mock('../../_hooks/useSeasonPhaseOrder', () => {
-  const active = [{ id: 'design', label: 'Design' }, { id: 'proto', label: 'Prototipo' }];
+vi.mock('../../_hooks/useSeasonPhaseOrder', async () => {
+  // The real list rule: only the catalog and the season order are faked.
+  const { offeredPhases } = await vi.importActual<typeof import('../../../../../../lib/catalogOptions')>('../../../../../../lib/catalogOptions');
+  const active = [{ id: 'design', label: 'Design', isActive: true }, { id: 'proto', label: 'Prototipo', isActive: true }];
   // Retired phases: the catalog still resolves them, the season order ranks them last.
-  const retired = [{ id: 'sample', label: 'Campionatura' }, { id: 'archive', label: 'Archivio' }];
+  const retired = [{ id: 'sample', label: 'Campionatura', isActive: false }, { id: 'archive', label: 'Archivio', isActive: false }];
+  const phaseById = new Map([...active, ...retired].map(p => [p.id, p]));
+  const rank = (id: string) => { const i = active.findIndex(p => p.id === id); return i < 0 ? Number.MAX_SAFE_INTEGER : i; };
   return {
     useSeasonPhaseOrder: () => ({
-      phases: active,
-      phaseById: new Map([...active, ...retired].map(p => [p.id, p])),
-      rank: (id: string) => { const i = active.findIndex(p => p.id === id); return i < 0 ? Number.MAX_SAFE_INTEGER : i; },
+      rank,
+      phaseById,
+      phaseFilterOptions: (presentIds: Iterable<string>) => offeredPhases(active, phaseById, presentIds, rank),
     }),
   };
 });
