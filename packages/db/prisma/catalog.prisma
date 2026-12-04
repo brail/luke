@@ -140,7 +140,7 @@ model NavSyncFilter {
   @@map("nav_sync_filters")
 }
 
-/// Read-only replica of [COMPANY$Vendor] from Microsoft NAV. NAV timestamp used only in differential sync queries — not mapped here.
+/// Read-only replica of [COMPANY$Vendor] from Microsoft NAV, re-read in full on every sync. NAV timestamp not mapped here.
 model NavVendor {
   /// Natural key: NAV's own "No_" field, used directly as the primary key (no separate id column).
   navNo      String  @id // No_

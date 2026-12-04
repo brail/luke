@@ -20,8 +20,8 @@ import type { PrismaClient } from '@luke/db';
 
 import { sanitizeCompany } from '../config.js';
 
-import { bulkUpsert, SS_CHUNK, syncIncremental, updateSyncState, type TableSyncStats } from './pgUpsert.js';
-import { bindInClause, createSyncRequest } from './utils.js';
+import { bulkUpsert, syncIncremental, updateSyncState, type TableSyncStats } from './pgUpsert.js';
+import { bindInClause, createSyncRequest, NAV_LONG_QUERY_TIMEOUT_MS } from './utils.js';
 
 import type { Logger } from 'pino';
 
@@ -51,10 +51,8 @@ function syncSalesHeader(
   return syncIncremental(pool, prisma, logger, {
     table: 'nav_pf_sales_header',
     pk: ['no_'],
-    buildQuery: req => {
-      const inClause = bindInClause(req, 's', seasons, mssql.NVarChar(10));
-      return `
-      SELECT TOP (${SS_CHUNK})
+    rowversionColumn: 'sh.[timestamp]',
+    select: `
         sh.[No_]                              AS "no_",
         sh.[Document Type]                    AS "documentType",
         sh.[Order Date]                       AS "orderDate",
@@ -101,14 +99,13 @@ function syncSalesHeader(
         sh.[Geographical Zone]                AS "geographicalZone",
         sh.[Selling Season Code]              AS "sellingSeasonCode",
         sh.[Shortcut Dimension 2 Code]        AS "shortcutDimension2Code",
-        sh.[Customer Posting Group]           AS "customerPostingGroup",
-        CONVERT(BIGINT, sh.[timestamp])       AS "navRowversion"
-      FROM [${co}$Sales Header] sh
-      WHERE sh.[Document Type] IN (1, 5)
-        AND sh.[Selling Season Code] IN (${inClause})
-        AND CONVERT(BIGINT, sh.[timestamp]) > @rv
-      ORDER BY sh.[timestamp]
-    `;
+        sh.[Customer Posting Group]           AS "customerPostingGroup"
+    `,
+    from: `[${co}$Sales Header] sh`,
+    where: req => {
+      const inClause = bindInClause(req, 's', seasons, mssql.NVarChar(10));
+      return `sh.[Document Type] IN (1, 5)
+        AND sh.[Selling Season Code] IN (${inClause})`;
     },
   });
 }
@@ -123,10 +120,8 @@ function syncSalesLines(
   return syncIncremental(pool, prisma, logger, {
     table: 'nav_pf_sales_line',
     pk: ['documentType', 'documentNo', 'lineNo'],
-    buildQuery: req => {
-      const inClause = bindInClause(req, 's', seasons, mssql.NVarChar(10));
-      return `
-      SELECT TOP (${SS_CHUNK})
+    rowversionColumn: 'sl.[timestamp]',
+    select: `
         sl.[Document Type]                    AS "documentType",
         sl.[Document No_]                     AS "documentNo",
         sl.[Line No_]                         AS "lineNo",
@@ -166,17 +161,16 @@ function syncSalesLines(
         ISNULL(TRY_CAST(sl.[Discount 3 _]     AS FLOAT), 0) AS "discount3Pct",
         sl.[Location Code]                    AS "locationCode",
         sl.[Model Cross Reference]            AS "modelCrossReference",
-        sl.[Constant Assortment Var_Grp_]     AS "constantAssortmentVarGrp",
-        CONVERT(BIGINT, sl.[timestamp])       AS "navRowversion"
-      FROM [${co}$Sales Line] sl
+        sl.[Constant Assortment Var_Grp_]     AS "constantAssortmentVarGrp"
+    `,
+    from: `[${co}$Sales Line] sl
       INNER JOIN [${co}$Sales Header] sh
         ON sl.[Document Type] = sh.[Document Type]
-        AND sl.[Document No_] = sh.[No_]
-      WHERE sl.[Type] IN (19, 20)
-        AND sh.[Selling Season Code] IN (${inClause})
-        AND CONVERT(BIGINT, sl.[timestamp]) > @rv
-      ORDER BY sl.[timestamp]
-    `;
+        AND sl.[Document No_] = sh.[No_]`,
+    where: req => {
+      const inClause = bindInClause(req, 's', seasons, mssql.NVarChar(10));
+      return `sl.[Type] IN (19, 20)
+        AND sh.[Selling Season Code] IN (${inClause})`;
     },
   });
 }
@@ -191,26 +185,23 @@ function syncSalesHeaderExt(
   return syncIncremental(pool, prisma, logger, {
     table: 'nav_pf_sales_header_ext',
     pk: ['documentType', 'documentNo'],
-    buildQuery: req => {
-      const inClause = bindInClause(req, 's', seasons, mssql.NVarChar(10));
-      return `
-      SELECT TOP (${SS_CHUNK})
+    rowversionColumn: 'she.[timestamp]',
+    select: `
         she.[Document Type]             AS "documentType",
         she.[Document No_]              AS "documentNo",
         she.[Warehouse Speciality Code] AS "warehouseSpecialityCode",
         she.[Subject 3]                 AS "subject3",
         she.[Subject 4]                 AS "subject4",
         she.[Old Order No_]             AS "oldOrderNo",
-        she.[Special Requests]          AS "specialRequests",
-        CONVERT(BIGINT, she.[timestamp]) AS "navRowversion"
-      FROM [${co}$Sales Header Extension] she
+        she.[Special Requests]          AS "specialRequests"
+    `,
+    from: `[${co}$Sales Header Extension] she
       INNER JOIN [${co}$Sales Header] sh
         ON she.[Document Type] = sh.[Document Type]
-        AND she.[Document No_] = sh.[No_]
-      WHERE sh.[Selling Season Code] IN (${inClause})
-        AND CONVERT(BIGINT, she.[timestamp]) > @rv
-      ORDER BY she.[timestamp]
-    `;
+        AND she.[Document No_] = sh.[No_]`,
+    where: req => {
+      const inClause = bindInClause(req, 's', seasons, mssql.NVarChar(10));
+      return `sh.[Selling Season Code] IN (${inClause})`;
     },
   });
 }
@@ -224,8 +215,8 @@ function syncItems(
   return syncIncremental(pool, prisma, logger, {
     table: 'nav_pf_item',
     pk: ['no_'],
-    buildQuery: () => `
-      SELECT TOP (${SS_CHUNK})
+    rowversionColumn: 'i.[timestamp]',
+    select: `
         i.[No_]                              AS "no_",
         i.[Description]                      AS "description",
         i.[Description 2]                    AS "description2",
@@ -262,20 +253,17 @@ function syncItems(
         i.[Country_Region of Origin Code]    AS "countryRegionOfOriginCode",
         i.[Constant Assortment Var_Grp_]     AS "constantAssortmentVarGrp",
         i.[Season Code]                      AS "seasonCode",
-        i.[Trademark Code]                   AS "trademarkCode",
-        CONVERT(BIGINT, i.[timestamp])       AS "navRowversion"
-      FROM [${co}$Item] i
-      WHERE (
+        i.[Trademark Code]                   AS "trademarkCode"
+    `,
+    from: `[${co}$Item] i`,
+    where: () => `(
         i.[Configurator Relation] IN (2, 3)
         OR EXISTS (
           SELECT 1 FROM [${co}$Sales Line] sl
           WHERE sl.[No_] = i.[No_]
             AND sl.[Type] IN (19, 20)
         )
-      )
-        AND CONVERT(BIGINT, i.[timestamp]) > @rv
-      ORDER BY i.[timestamp]
-    `,
+      )`,
   });
 }
 
@@ -288,8 +276,8 @@ function syncCustomers(
   return syncIncremental(pool, prisma, logger, {
     table: 'nav_pf_customer',
     pk: ['no_'],
-    buildQuery: () => `
-      SELECT TOP (${SS_CHUNK})
+    rowversionColumn: 'c.[timestamp]',
+    select: `
         c.[No_]                          AS "no_",
         c.[Name]                         AS "name",
         c.[Name 2]                       AS "name2",
@@ -341,12 +329,9 @@ function syncCustomers(
         c.[Commission Group Code]        AS "commissionGroupCode",
         c.[VAT Bus_ Posting Group]       AS "vatBusPostingGroup",
         c.[Gen_ Bus_ Posting Group]      AS "genBusPostingGroup",
-        c.[Customer Posting Group]       AS "customerPostingGroup",
-        CONVERT(BIGINT, c.[timestamp])   AS "navRowversion"
-      FROM [${co}$Customer] c
-      WHERE CONVERT(BIGINT, c.[timestamp]) > @rv
-      ORDER BY c.[timestamp]
+        c.[Customer Posting Group]       AS "customerPostingGroup"
     `,
+    from: `[${co}$Customer] c`,
   });
 }
 
@@ -359,17 +344,14 @@ function syncShipToAddress(
   return syncIncremental(pool, prisma, logger, {
     table: 'nav_pf_ship_to_address',
     pk: ['customerNo', 'code'],
-    buildQuery: () => `
-      SELECT TOP (${SS_CHUNK})
+    rowversionColumn: 'sta.[timestamp]',
+    select: `
         sta.[Customer No_]              AS "customerNo",
         sta.[Code]                      AS "code",
         sta.[Geographical Zone 2]       AS "geographicalZone2",
-        sta.[Country_Region Code]       AS "countryRegionCode",
-        CONVERT(BIGINT, sta.[timestamp]) AS "navRowversion"
-      FROM [${co}$Ship-to Address] sta
-      WHERE CONVERT(BIGINT, sta.[timestamp]) > @rv
-      ORDER BY sta.[timestamp]
+        sta.[Country_Region Code]       AS "countryRegionCode"
     `,
+    from: `[${co}$Ship-to Address] sta`,
   });
 }
 
@@ -386,7 +368,7 @@ async function syncLookup<T extends Record<string, unknown>>(
   logger: Logger,
 ): Promise<TableSyncStats> {
   const t0 = Date.now();
-  const req = createSyncRequest(pool);
+  const req = createSyncRequest(pool, NAV_LONG_QUERY_TIMEOUT_MS);
   const result = await req.query<T>(`SELECT ${selectSql} FROM [${co}$${navTable}]`);
   const rows = result.recordset as Record<string, unknown>[];
   await bulkUpsert(prisma, pgTable, pk, rows);
@@ -415,7 +397,7 @@ async function syncDatePrenotazione(
 
   for (let i = 0; i < docNos.length; i += DOC_BATCH) {
     const batch = docNos.slice(i, i + DOC_BATCH);
-    const req = createSyncRequest(pool);
+    const req = createSyncRequest(pool, NAV_LONG_QUERY_TIMEOUT_MS);
     const inClause = bindInClause(req, 'd', batch, mssql.NVarChar(20));
 
     const result = await req.query<Record<string, unknown>>(`
@@ -458,7 +440,7 @@ async function syncDdtPicking(
 
   for (let i = 0; i < docNos.length; i += DOC_BATCH) {
     const batch = docNos.slice(i, i + DOC_BATCH);
-    const req = createSyncRequest(pool);
+    const req = createSyncRequest(pool, NAV_LONG_QUERY_TIMEOUT_MS);
     const inClause = bindInClause(req, 'd', batch, mssql.NVarChar(20));
 
     const result = await req.query<Record<string, unknown>>(`

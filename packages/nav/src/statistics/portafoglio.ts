@@ -8,7 +8,7 @@
  */
 
 import { sanitizeCompany } from '../config.js';
-import { createSyncRequest } from '../sync/utils.js';
+import { createSyncRequest, NAV_LONG_QUERY_TIMEOUT_MS } from '../sync/utils.js';
 
 import type * as mssql from 'mssql';
 import type { Logger } from 'pino';
@@ -772,7 +772,7 @@ OPTION (RECOMPILE);
  * The company name is sanitized internally before being embedded in table identifiers.
  *
  * @param pool - mssql connection pool (from `getPool()`)
- * @param company - Raw NAV company name (e.g. `'NewEra'`); bracket-escaped before use
+ * @param company - Raw NAV company name (e.g. `'NewEra'`); checked against `sanitizeCompany`'s allowlist before use
  * @param params - Filter parameters; `seasonCode` and `trademarkCode` are required
  * @param logger - The caller's logger (the API passes `navLogger`, a child of its root logger)
  * @returns Array of rows ready for the xlsx builder; column names match NAV field aliases
@@ -802,9 +802,8 @@ export async function queryPortafoglioOrdini(
     'NAV portafoglio query start',
   );
 
-  // Heaviest multi-join in the package — deserves the same timeout as
-  // sync modules, not the driver default.
-  const request = createSyncRequest(pool);
+  // Heaviest multi-join in the package: it takes 3–4 minutes (#107).
+  const request = createSyncRequest(pool, NAV_LONG_QUERY_TIMEOUT_MS);
 
   // Parameters — brand and season are always required (from context)
   request.input('SeasonCode', params.seasonCode);

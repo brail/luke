@@ -2,7 +2,7 @@ import type { PrismaClient, Prisma } from '@luke/db';
 
 import { sanitizeCompany } from '../config.js';
 
-import { buildNavSyncFilter, buildWhereClause, createSyncRequest, processInBatches } from './utils.js';
+import { buildNavSyncFilter, buildWhereClause, createSyncRequest, navDateOrNull, processInBatches } from './utils.js';
 
 import type { NavDbConfig } from '../config.js';
 import type mssql from 'mssql';
@@ -25,16 +25,8 @@ const UPSERT_BATCH_SIZE = 100;
  * Syncs `[COMPANY$Vendor]` from NAV into the `nav_vendors` Postgres table,
  * and creates or updates the corresponding local `Vendor` record.
  *
- * Uses differential sync based on `[Last Date Modified]`:
- * - First run (empty `nav_vendors`): full sync, no temporal clause.
- * - Subsequent runs: only records where `[Last Date Modified] > MAX(navLastModified)`
- *   **or** `[Last Date Modified] IS NULL` are fetched. The `IS NULL` predicate is
- *   required because SQL Server excludes NULLs from `>` comparisons, so vendors
- *   without a modification date would otherwise never be re-synced.
- *
- * Whitelist mode always performs a full sync of the selected vendors, ignoring
- * the watermark — the list is small and a previously-synced vendor would
- * otherwise be excluded when added to a new whitelist.
+ * Always performs a full sync of the filtered selection, as brand and season do: the table is small,
+ * and `[Last Date Modified]` cannot drive a correct differential read (#107, `docs/nav-integration.md`).
  *
  * Soft-deleted vendors are never reactivated by the sync.
  *
@@ -56,33 +48,10 @@ export async function syncVendors(
   }
 
   const { filterMode, filterPredicates, bindParams } = filterResult;
-
-  // Watermark for differential sync — used only in mode=all/exclude.
-  // In whitelist mode always full sync of selected vendors:
-  // the list is small and a previously-synced vendor (watermark > 0)
-  // would otherwise be excluded even if it's part of the new selection.
-  const useWatermark = filter?.mode !== 'whitelist';
-  let lastModified: Date | null = null;
-  if (useWatermark) {
-    const agg = await prisma.navVendor.aggregate({ _max: { navLastModified: true } });
-    lastModified = agg._max.navLastModified;
-  }
-
-  // Combine watermark + entity filter predicates
-  const whereParts: string[] = [];
-  if (lastModified) {
-    // SQL Server excludes NULLs from > comparisons, so OR IS NULL is necessary
-    // to not lose vendors without modification date after first sync.
-    whereParts.push('([Last Date Modified] > @lastModified OR [Last Date Modified] IS NULL)');
-  }
-  whereParts.push(...filterPredicates);
-
-  const whereClause = buildWhereClause(whereParts);
+  const whereClause = buildWhereClause(filterPredicates);
 
   const tableName = `[${sanitizeCompany(config.company)}$Vendor]`;
   const request = createSyncRequest(pool);
-
-  if (lastModified) request.input('lastModified', lastModified);
   bindParams(request);
 
   const result = await request.query<{
@@ -149,7 +118,7 @@ export async function syncVendors(
         homePage: row['Home Page'] ?? null,
         contact: row['Contact'] ?? null,
         vendorType: row['Vendor Type'] ?? null,
-        navLastModified: row['Last Date Modified'] ?? null,
+        navLastModified: navDateOrNull(row['Last Date Modified']),
         syncedAt,
       };
 

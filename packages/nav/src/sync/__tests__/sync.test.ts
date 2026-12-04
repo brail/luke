@@ -34,16 +34,11 @@ function fakePool(rows: Record<string, unknown>[]) {
   return { pool, queries, inputs };
 }
 
-/** A Prisma client whose transactions run on `tx`; `extra` adds what one sync reads outside them. */
-function fakePrisma(
-  filter: object | null,
-  tx: Record<string, Record<string, ReturnType<typeof vi.fn>>>,
-  extra: Record<string, unknown> = {}
-) {
+/** A Prisma client whose transactions run on `tx`. */
+function fakePrisma(filter: object | null, tx: Record<string, Record<string, ReturnType<typeof vi.fn>>>) {
   return {
     navSyncFilter: { findUnique: vi.fn(async () => filter) },
     $transaction: vi.fn(async (fn: (client: unknown) => Promise<unknown>) => fn(tx)),
-    ...extra,
   } as unknown as PrismaClient; // Only the delegates the sync under test reaches.
 }
 
@@ -136,14 +131,13 @@ describe('syncSeasons', () => {
 describe('syncVendors', () => {
   const row = { No_: 'V1', Name: 'Vendor One', 'Country_Region Code': 'IT' };
 
-  function vendorPrisma(filter: object, lastModified: Date | null) {
+  function vendorPrisma(filter: object) {
     const tx = { navVendor: { upsert: vi.fn(async () => ({})) }, vendor: { upsert: vi.fn(async () => ({})) } };
-    const aggregate = vi.fn(async () => ({ _max: { navLastModified: lastModified } }));
-    return { tx, aggregate, prisma: fakePrisma(filter, tx, { navVendor: { aggregate } }) };
+    return { tx, prisma: fakePrisma(filter, tx) };
   }
 
   it('updates only name and country of a local vendor, never isActive or enriched fields', async () => {
-    const { tx, prisma } = vendorPrisma(ALL, null);
+    const { tx, prisma } = vendorPrisma(ALL);
     await syncVendors(fakePool([row]).pool, prisma, config, logger);
     expect(tx.vendor.upsert).toHaveBeenCalledWith({
       where: { navVendorId: 'V1' },
@@ -152,25 +146,21 @@ describe('syncVendors', () => {
     });
   });
 
-  it('reads only rows changed since the last sync, or with no modification date', async () => {
-    const last = new Date(Date.UTC(2026, 10, 1));
-    const { prisma } = vendorPrisma(ALL, last);
-    const { pool, queries, inputs } = fakePool([]);
-
-    await syncVendors(pool, prisma, config, logger);
-
-    expect(queries[0]).toContain('([Last Date Modified] > @lastModified OR [Last Date Modified] IS NULL)');
-    expect(inputs).toContainEqual(['lastModified', last]);
-  });
-
-  it('reads the whole selection in whitelist mode, ignoring the watermark', async () => {
-    const { prisma, aggregate } = vendorPrisma({ mode: 'whitelist', navNos: ['V1'], active: true }, new Date());
+  it('reads the whole filtered selection every time, with no modification-date watermark', async () => {
+    const { prisma } = vendorPrisma({ mode: 'exclude', navNos: ['V9'], active: true });
     const { pool, queries } = fakePool([]);
 
     await syncVendors(pool, prisma, config, logger);
 
-    expect(aggregate).not.toHaveBeenCalled();
-    expect(queries[0]).not.toContain('@lastModified');
-    expect(queries[0]).toContain('[No_] IN (@wl0)');
+    expect(queries[0]).toContain('WHERE [No_] NOT IN (@ex0)');
+    expect(queries[0]).not.toMatch(/WHERE[\s\S]*Last Date Modified/);
+  });
+
+  it("stores NAV's blank modification date as null", async () => {
+    const { tx, prisma } = vendorPrisma(ALL);
+    await syncVendors(fakePool([{ ...row, 'Last Date Modified': new Date(Date.UTC(1753, 0, 1)) }]).pool, prisma, config, logger);
+    expect(tx.navVendor.upsert).toHaveBeenCalledWith(
+      expect.objectContaining({ update: expect.objectContaining({ navLastModified: null }) })
+    );
   });
 });

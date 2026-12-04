@@ -2,6 +2,8 @@ import mssql from 'mssql';
 
 import { toErrorMessage } from '@luke/core';
 
+import { NAV_LONG_QUERY_TIMEOUT_MS } from './sync/utils.js';
+
 import type { NavDbConfig } from './config.js';
 
 /**
@@ -183,7 +185,7 @@ export async function getPool(
       trustServerCertificate: true,
       readOnlyIntent: config.readOnly,
     },
-    requestTimeout: 300_000, // 5 min — portfolio order query can take 3–4 minutes
+    requestTimeout: NAV_LONG_QUERY_TIMEOUT_MS, // a request that sets no bound of its own
     pool: {
       max: 5,
       min: 0,

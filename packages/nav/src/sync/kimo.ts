@@ -15,7 +15,7 @@ import type { PrismaClient } from '@luke/db';
 
 import { sanitizeCompany } from '../config.js';
 
-import { SS_CHUNK, syncIncremental, type TableSyncStats } from './pgUpsert.js';
+import { syncIncremental, type TableSyncStats } from './pgUpsert.js';
 
 import type mssql from 'mssql';
 import type { Logger } from 'pino';
@@ -44,9 +44,9 @@ function syncKimoSalesHeader(
   return syncIncremental(pool, prisma, logger, {
     table: 'nav_kimo_sales_header',
     pk: ['entryNo'],
+    rowversionColumn: 'kh.[timestamp]',
     bigintCols: KIMO_BIGINT_COLS,
-    buildQuery: () => `
-      SELECT TOP (${SS_CHUNK})
+    select: `
         kh.[Entry No_]                       AS "entryNo",
         kh.[Trademark Code]                  AS "trademarkCode",
         kh.[Selling Season Code]             AS "sellingSeasonCode",
@@ -55,12 +55,9 @@ function syncKimoSalesHeader(
         kh.[Sell-to Customer No_]            AS "sellToCustomerNo",
         kh.[Create SO Date Time]             AS "createSoDateTime",
         kh.[Release SO Date Time]            AS "releaseSoDateTime",
-        kh.[KIMO Document Type]              AS "kimoDocumentType",
-        CONVERT(BIGINT, kh.[timestamp])      AS "navRowversion"
-      FROM [${co}$KIMO-FASHION Sales Order Hdr] kh
-      WHERE CONVERT(BIGINT, kh.[timestamp]) > @rv
-      ORDER BY kh.[timestamp]
+        kh.[KIMO Document Type]              AS "kimoDocumentType"
     `,
+    from: `[${co}$KIMO-FASHION Sales Order Hdr] kh`,
   });
 }
 
@@ -73,9 +70,9 @@ function syncKimoSalesLines(
   return syncIncremental(pool, prisma, logger, {
     table: 'nav_kimo_sales_line',
     pk: ['entryNo'],
+    rowversionColumn: 'kl.[timestamp]',
     bigintCols: KIMO_BIGINT_COLS,
-    buildQuery: () => `
-      SELECT TOP (${SS_CHUNK})
+    select: `
         kl.[Entry No_]                       AS "entryNo",
         kl.[Header Entry No_]                AS "headerEntryNo",
         kl.[No_]                             AS "no_",
@@ -85,12 +82,9 @@ function syncKimoSalesLines(
         ISNULL(TRY_CAST(kl.[Quantity]        AS FLOAT), 0) AS "quantity",
         ISNULL(TRY_CAST(kl.[Line Amount]     AS FLOAT), 0) AS "lineAmount",
         kl.[KIMO_FASHION SO Reference]       AS "kimoFashionSoReference",
-        kl.[Type]                            AS "type",
-        CONVERT(BIGINT, kl.[timestamp])      AS "navRowversion"
-      FROM [${co}$KIMO-FASHION Sales Order Line] kl
-      WHERE CONVERT(BIGINT, kl.[timestamp]) > @rv
-      ORDER BY kl.[timestamp]
+        kl.[Type]                            AS "type"
     `,
+    from: `[${co}$KIMO-FASHION Sales Order Line] kl`,
   });
 }
 

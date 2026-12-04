@@ -25,8 +25,9 @@ export interface NavDbConfig {
 export type GetConfigFn = (prisma: PrismaClient, key: string) => Promise<string | null>;
 
 /**
- * Sanitizes the NAV company name for safe use in SQL Server table identifiers.
- * Table names cannot be parameterized in MSSQL, so bracket-escaping is applied manually.
+ * Checks the NAV company name for safe use in SQL Server table identifiers, which cannot be
+ * parameterized: the allowlist is the one defence, and it admits no `]` that could close the
+ * bracketed identifier, so the name is returned unchanged.
  *
  * @throws {Error} When the company name contains characters outside `[A-Za-z0-9 _\-.]`.
  */
@@ -36,8 +37,7 @@ export function sanitizeCompany(company: string): string {
       `Invalid NAV company name: "${company}". Only letters, digits, spaces and the characters _ - . are allowed.`,
     );
   }
-  // Bracket-escaping: ] → ]] to prevent injection through SQL Server quoted identifiers
-  return company.replace(/\]/g, ']]');
+  return company;
 }
 
 /**

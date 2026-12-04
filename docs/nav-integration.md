@@ -3,8 +3,8 @@
 ## Overview
 
 Luke synchronizes data from **Microsoft Dynamics NAV** (SQL Server) into the
-local PostgreSQL database. Synchronization is one-way (NAV → Luke). Vendors are
-synchronized differentially; brands and seasons are read in full on every run.
+local PostgreSQL database. Synchronization is one-way (NAV → Luke). Vendors, brands
+and seasons are read in full on every run.
 Each entity runs on a schedule only once automatic sync has been enabled for it
 (see Scheduler).
 
@@ -30,7 +30,7 @@ see [Order-portfolio and KIMO replicas](#order-portfolio-and-kimo-replicas).
 │  packages/nav                                                          │
 │  ┌─────────────────┐  ┌──────────────────────────────────────────────┐ │
 │  │  client.ts      │  │  sync/                                       │ │
-│  │  ConnectionPool │  │  vendors.ts  — differential upsert           │ │
+│  │  ConnectionPool │  │  vendors.ts  — full upsert                   │ │
 │  │  singleton      │  │                NavVendor + Vendor            │ │
 │  └─────────────────┘  │  brands.ts   — full upsert NavBrand + Brand  │ │
 │                       │  seasons.ts  — full upsert NavSeason +       │ │
@@ -93,15 +93,14 @@ Singleton for the `mssql` `ConnectionPool`. It handles:
 
 ### `sync/vendors.ts`
 
-Differential sync of the `nav_vendors` table:
+Full sync of the `nav_vendors` table, as for brands and seasons:
 
-1. Reads the watermark `MAX(navLastModified)` from the local table. There is no
-   watermark on the first run (empty table), nor in `whitelist` mode, which
-   always re-reads every selected vendor
-2. Queries NAV: `[Company$Vendor]` with
-   `WHERE [Last Date Modified] > @lastModified OR [Last Date Modified] IS NULL`
-3. Applies the entity's `NavSyncFilter` inside that same query, as an `IN` /
+1. Queries NAV: `[Company$Vendor]`, every run, with no modification-date
+   watermark. `[Last Date Modified]` holds a date only and NAV writes a blank one
+   as 1753-01-01, so a differential read missed vendors (#107); the table is small
+2. Applies the entity's `NavSyncFilter` inside that query, as an `IN` /
    `NOT IN` predicate on `[No_]`
+3. Stores `[Last Date Modified]` as `navLastModified`, NAV's blank date as null
 4. Upserts in batches of 100 records (`UPSERT_BATCH_SIZE`); each record upserts
    `nav_vendors` and the linked local `Vendor` (name and country code only,
    never `isActive`) in a single `prisma.$transaction`
@@ -112,8 +111,9 @@ Sync orchestrator (`runNavSync`):
 - Does not read `syncEnabled`: that switch is checked only by the scheduler, so
   a manual run is not subject to it
 - Runs the registered entities in sequence — `vendor`, `brand`, `season` — or
-  only the one requested. Brands and seasons are always read in full, because
-  their NAV tables expose no modification date
+  only the one requested. All three are read in full: the brand and season
+  tables expose no modification date, and the vendor's cannot drive a
+  differential read (see `sync/vendors.ts`)
 - Returns a `NavSyncReport` with execution times, counters and the filter mode
 
 ### Brand and season link guard
@@ -216,7 +216,7 @@ model NavVendor {
 
   vendorType String? // Vendor Type
 
-  navLastModified DateTime? // Last Date Modified (differential sync watermark)
+  navLastModified DateTime? // Last Date Modified (NAV blank date stored as null)
   syncedAt        DateTime  // timestamp of the last sync
 
   vendor Vendor? // linked local vendor record
@@ -353,9 +353,21 @@ analytics replicas, described below.
   only, and skips the run when no season is active. KIMO has no season filter.
 - **Position.** Each table's last SQL Server rowversion is kept in
   `nav_pf_sync_state`, keyed by the PostgreSQL table name (`nav_pf_*` or
-  `nav_kimo_*`); the portfolio's small lookup tables are re-read in full. Deleting a table's
+  `nav_kimo_*`); the portfolio's small lookup tables are re-read in full. A run
+  reads the rows above that rowversion and below `MIN_ACTIVE_ROWVERSION()` taken
+  when the run starts, so a transaction still open in NAV cannot commit a row
+  below the new position. Two consequences: a transaction left open in NAV holds
+  every replica at its rowversion until it ends (the debug log of each table
+  shows `heldBack`); and the bound is exact only on the primary — with
+  `readOnly` routing reads to an Always On readable secondary, that replica's
+  `MIN_ACTIVE_ROWVERSION()` does not see transactions still open on the primary.
+  Luke reads the primary (owner decision, #107). Deleting a table's
   row there makes the next run read that table from the start; the rows already
   replicated stay, since every write is an upsert.
+- **Timeouts.** Each NAV request carries its own `requestTimeout`: 300 s for the
+  replica reads and the portfolio statistics query (it takes 3–4 minutes), 60 s
+  for the master-data sync and the settings previews, 15 s for the salesperson
+  fallback.
 - **Reads.** Statistics and the KIMO report read only the replicas. The
   portfolio Excel export and the salesperson filter fall back to NAV when the
   replica holds no row for the season and brand (`apps/api/src/routers/sales.ts`).

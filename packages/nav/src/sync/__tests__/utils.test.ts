@@ -1,6 +1,14 @@
 import { describe, expect, it, vi } from 'vitest';
 
-import { bindInClause, buildNavSyncFilter, buildWhereClause, navDateOrNull, processInBatches } from '../utils.js';
+import {
+  bindInClause,
+  buildNavSyncFilter,
+  buildWhereClause,
+  createSyncRequest,
+  NAV_LONG_QUERY_TIMEOUT_MS,
+  navDateOrNull,
+  processInBatches,
+} from '../utils.js';
 
 import type mssql from 'mssql';
 import type { Logger } from 'pino';
@@ -132,5 +140,27 @@ describe('processInBatches', () => {
     const fn = vi.fn();
     await processInBatches([], 100, fn);
     expect(fn).not.toHaveBeenCalled();
+  });
+});
+
+describe('createSyncRequest', () => {
+  /** A pool that records what each `request()` call is given: mssql reads the timeout only there. */
+  function recordingPool() {
+    const overrides: unknown[] = [];
+    const pool = {
+      request: (conf?: unknown) => {
+        overrides.push(conf);
+        return {};
+      },
+    } as unknown as mssql.ConnectionPool; // Only `request()`.
+    return { pool, overrides };
+  }
+
+  it('hands the timeout to mssql as requestTimeout, 60 s unless the caller says otherwise', () => {
+    const { pool, overrides } = recordingPool();
+    createSyncRequest(pool);
+    createSyncRequest(pool, 15_000);
+    createSyncRequest(pool, NAV_LONG_QUERY_TIMEOUT_MS);
+    expect(overrides).toEqual([{ requestTimeout: 60_000 }, { requestTimeout: 15_000 }, { requestTimeout: 300_000 }]);
   });
 });

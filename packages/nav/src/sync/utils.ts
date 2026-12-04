@@ -95,14 +95,25 @@ export function navDateOrNull(value: Date | null | undefined): Date | null {
   return value == null || value.getTime() === NAV_BLANK_DATE_MS ? null : value;
 }
 
+declare module 'mssql' {
+  interface ConnectionPool {
+    /** mssql 12 takes per-request overrides here (`lib/base/connection-pool.js`); `@types/mssql` omits them. */
+    request(overrides?: { requestTimeout?: number }): Request;
+  }
+}
+
 /**
- * Creates an mssql request with an explicit timeout instead of the driver default,
- * since NAV sync queries scan large tables in chunked loops.
+ * The bound for the replica reads and the portfolio statistics query, which takes 3–4 minutes (#107);
+ * also the pool's default.
+ */
+export const NAV_LONG_QUERY_TIMEOUT_MS = 300_000;
+
+/**
+ * Creates an mssql request bounded by `timeoutMs` instead of the pool's 300 s: mssql reads only the
+ * `requestTimeout` passed to `pool.request()`, so this is the one place a NAV query gets its own bound.
  */
 export function createSyncRequest(pool: mssql.ConnectionPool, timeoutMs = 60_000): mssql.Request {
-  const request = pool.request();
-  (request as any).timeout = timeoutMs; // mssql type definitions don't expose `timeout`, but it's a valid runtime property
-  return request;
+  return pool.request({ requestTimeout: timeoutMs });
 }
 
 /**
