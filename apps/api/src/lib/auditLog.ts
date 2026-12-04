@@ -289,6 +289,10 @@ const SAFE_KEY_LIST = [
   'navNosCount',
   'durationMs',
   'results',
+  // Per-entity counts inside a NAV sync's `results` (#107): numbers and a boolean, never NAV data.
+  'upserted',
+  'unlinked',
+  'skipped',
   'imported',
   'synced',
   'overriddenPhases',

@@ -61,4 +61,20 @@ describe('integrations.nav.sync.run', () => {
     expect(runNavSync).toHaveBeenCalledOnce();
     expect(await prisma.schedulerLock.count()).toBe(0);
   });
+
+  it('audits every per-entity count, none redacted', async () => {
+    const now = new Date();
+    vi.spyOn(nav, 'getNavDbConfig').mockResolvedValue({} as nav.NavDbConfig);
+    vi.spyOn(nav, 'runNavSync').mockResolvedValue({
+      startedAt: now,
+      completedAt: now,
+      results: [{ entity: 'brand', upserted: 3, unlinked: 2, skipped: 1, filterMode: 'ALL' }],
+    } as never); // Only the fields the procedure reads.
+    const caller = await createCallerAs('admin');
+
+    await caller.integrations.nav.sync.run({ entity: 'brand' });
+
+    const [row] = await prisma.auditLog.findMany({ where: { action: 'NAV_SYNC_RUN' } });
+    expect(row?.metadata).toMatchObject({ results: [{ entity: 'brand', upserted: 3, unlinked: 2, skipped: 1 }] });
+  });
 });

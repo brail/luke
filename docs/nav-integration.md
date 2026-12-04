@@ -80,14 +80,16 @@ interface NavDbConfig {
 > **Note**: `readOnly` tunes the connection for a SQL Server Always On
 > availability group (read replica). It has nothing to do with enabling sync —
 > that is `integrations.nav.syncEnabled`, which is not part of `NavDbConfig`
-> and is read by the scheduler directly.
+> and is read by the scheduler directly. The production NAV listener has no
+> read-only routing, so NAV reads land on the primary whatever its value
+> (owner check, 2026-12-04).
 
 ### `client.ts`
 
 Singleton for the `mssql` `ConnectionPool`. It handles:
 - Lazy initialization on first use
-- Detection of a changed config (host, port, database, user, password) → the
-  pool is invalidated and recreated
+- Detection of a changed config (host, port, database, user, password,
+  `readOnly`) → the pool is invalidated and recreated
 - `connectingPromise`, to avoid race conditions between concurrent calls
 - `closePool()`, for cleanup on shutdown
 
@@ -124,8 +126,9 @@ look for a local row with the same `code` and no NAV link (`navBrandId` /
 `navSeasonId` null). If one exists, the sync logs a warning
 (`skip auto-create`) and creates nothing: an administrator links the existing
 row to its NAV code by hand. On linked rows only `name` is updated — never
-`isActive`, the logo or any other enriched field. Only that warning reveals a
-skipped row: the run report still counts it as synchronized.
+`isActive`, the logo or any other enriched field. The run report counts such a
+row as `unlinked`, not as synchronized, and the NAV sync page names how many
+were left unlinked.
 
 ---
 
@@ -141,16 +144,15 @@ All keys live under the `integrations.nav.*` namespace:
 | `integrations.nav.user` | string | — | SQL Server user |
 | `integrations.nav.password` | string (encrypted) | — | SQL Server password (encrypted in the DB) |
 | `integrations.nav.company` | string | — | NAV company name (table prefix) |
-| `integrations.nav.readOnly` | boolean | true | `ApplicationIntent=ReadOnly` |
-| `integrations.nav.syncEnabled` | boolean | false | Global switch for the scheduled vendor/brand/season sync; does not gate the manual sync |
+| `integrations.nav.readOnly` | boolean | true | `ApplicationIntent=ReadOnly`; a stored invalid value refuses the connection, as the port's does |
+| `integrations.nav.syncEnabled` | boolean | true | Global switch for the scheduled vendor/brand/season sync; a stored invalid value stops it, with an error log on each tick; does not gate the manual sync |
 
-The two defaults are the values `apps/api/prisma/seed.ts` writes; none of these
-keys has an entry in `APP_CONFIG_DEFAULTS`. The development seed also writes
-placeholder connection values (host `192.168.1.32`, database `NAV_DATABASE`,
-and so on). `entrypoint.sh` never runs the seed; on a database seeded by hand,
-replace them or keep `syncEnabled` off. With its row absent, `readOnly`
-reads as `true`, and the scheduler treats `syncEnabled` as enabled: it stops
-only on an explicit `false`. There is no interval key: the sync interval is
+The defaults of `port`, `readOnly` and `syncEnabled` live in
+`APP_CONFIG_DEFAULTS` and apply when the row is absent. The development seed
+(`apps/api/prisma/seed.ts`) writes `syncEnabled` `false`, with placeholder
+connection values (host `192.168.1.32`, database `NAV_DATABASE`, and so on).
+`entrypoint.sh` never runs the seed; on a database seeded by hand, replace them
+or keep `syncEnabled` off. There is no interval key: the sync interval is
 stored per entity in `NavSyncFilter` (see Scheduler).
 
 ---
@@ -176,7 +178,8 @@ running.
 
 If `integrations.nav.host` is not configured, the scheduler skips the tick
 silently, without logging errors (expected behavior on a fresh install). It
-also skips the tick when `integrations.nav.syncEnabled` is `false`. A seeded
+also skips the tick when `integrations.nav.syncEnabled` is `false` or holds a
+value the registry refuses. A seeded
 database carries the placeholder host, so there only `syncEnabled` stops the
 scheduler.
 

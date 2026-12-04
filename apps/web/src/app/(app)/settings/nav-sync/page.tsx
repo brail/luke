@@ -4,6 +4,7 @@ import { ChevronLeft, ChevronRight, LoaderCircle, RefreshCw } from 'lucide-react
 import React, { useEffect, useId, useState } from 'react';
 import { toast } from 'sonner';
 
+import type { RouterOutputs } from '@luke/api';
 import { NAV_SYNC_DEFAULT_INTERVAL_MINUTES, NavSyncScheduleInputSchema, formatCalendarDate, NUMERIC_DATE, type CalendarDate, type NavMasterDataEntity, type NavSyncEntity } from '@luke/core';
 
 import { PermissionButton } from '../../../../components/PermissionButton';
@@ -60,20 +61,13 @@ interface PreviewRecord {
   endingDate: CalendarDate | null;
 }
 
-interface SyncResultItem {
-  entity: string;
-  upserted: number;
-  skipped: boolean;
-  filterMode: string;
-  durationMs: number;
-}
-
-interface SyncRunResult {
-  results: SyncResultItem[];
-}
+type SyncRunResult = RouterOutputs['integrations']['nav']['sync']['run'];
 
 const PAGE_SIZE_OPTIONS = [25, 50, 100, 200] as const;
 type PageSize = (typeof PAGE_SIZE_OPTIONS)[number];
+
+/** The local record an unlinked NAV code collides with, per synced entity. */
+const UNLINKED_HOLDER: Record<string, string> = { brand: 'un brand', season: 'una stagione' };
 
 const SYNC_PERMISSION_TOOLTIP = 'Non hai i permessi per avviare la sincronizzazione';
 
@@ -935,9 +929,17 @@ function NavSyncTab({
             if (!r) return null;
             if (!r.skipped) {
               return (
-                <p className="text-sm text-green-600 dark:text-green-400">
-                  ✓ {r.upserted} record sincronizzati in {(r.durationMs / 1000).toFixed(1)}s
-                </p>
+                <>
+                  <p className="text-sm text-green-600 dark:text-green-400">
+                    ✓ {r.upserted} record sincronizzati in {(r.durationMs / 1000).toFixed(1)}s
+                  </p>
+                  {r.unlinked > 0 && (
+                    <p className="text-sm text-amber-600 dark:text-amber-400">
+                      ⚠️ {r.unlinked} non collegati: esiste già {UNLINKED_HOLDER[r.entity] ?? 'un record'} con lo
+                      stesso codice senza collegamento NAV
+                    </p>
+                  )}
+                </>
               );
             }
             const skipMsg =

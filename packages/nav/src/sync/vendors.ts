@@ -14,6 +14,11 @@ import type { Logger } from 'pino';
 export interface SyncResult {
   entity: string;
   upserted: number;
+  /**
+   * Rows replicated but not linked: a local entity already holds the code with no NAV link, so the
+   * user must link it (brand and season; always 0 for vendors).
+   */
+  unlinked: number;
   skipped: boolean;
   filterMode: string;
 }
@@ -44,7 +49,7 @@ export async function syncVendors(
   const filterResult = buildNavSyncFilter(filter, logger, entity, 'No_');
 
   if (filterResult.shouldSkip) {
-    return { entity, upserted: 0, skipped: true, filterMode: filterResult.filterMode };
+    return { entity, upserted: 0, unlinked: 0, skipped: true, filterMode: filterResult.filterMode };
   }
 
   const { filterMode, filterPredicates, bindParams } = filterResult;
@@ -89,7 +94,7 @@ export async function syncVendors(
 
   if (rows.length === 0) {
     logger.info({ entity, filterMode, upserted: 0 }, 'NAV sync: no records to update');
-    return { entity, upserted: 0, skipped: false, filterMode };
+    return { entity, upserted: 0, unlinked: 0, skipped: false, filterMode };
   }
 
   const syncedAt = new Date();
@@ -148,5 +153,5 @@ export async function syncVendors(
   });
 
   logger.info({ entity, filterMode, upserted: rows.length, errors }, 'NAV sync: completed');
-  return { entity, upserted: rows.length - errors, skipped: false, filterMode };
+  return { entity, upserted: rows.length - errors, unlinked: 0, skipped: false, filterMode };
 }

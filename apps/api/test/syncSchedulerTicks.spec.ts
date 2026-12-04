@@ -18,7 +18,9 @@ import { registerKimoSyncScheduler, triggerKimoSyncNow } from '../src/lib/kimoSy
 import { registerNavSyncScheduler } from '../src/lib/navSyncScheduler';
 import { registerPortafoglioSyncScheduler, triggerPortafoglioSyncNow } from '../src/lib/portafoglioSyncScheduler';
 
-const { maintenanceCheck, lockCheck, notifyAdmins } = vi.hoisted(() => ({
+const { maintenanceCheck, lockCheck, notifyAdmins, syncEnabled, InvalidStoredConfigError } = vi.hoisted(() => ({
+  syncEnabled: vi.fn(async (): Promise<boolean> => true),
+  InvalidStoredConfigError: class InvalidStoredConfigError extends Error {},
   maintenanceCheck: vi.fn(async () => false),
   lockCheck: vi.fn(async () => {}),
   notifyAdmins: vi.fn(async () => {}),
@@ -42,7 +44,12 @@ vi.mock('../src/lib/schedulerLock', () => ({
     return run();
   },
 }));
-vi.mock('../src/lib/configManager', () => ({ getConfig: vi.fn(async () => 'nav.example') }));
+vi.mock('../src/lib/configManager', () => ({
+  getConfig: vi.fn(async () => 'nav.example'),
+  // Only `integrations.nav.syncEnabled` is read through it.
+  getStoredConfigOrDefault: syncEnabled,
+  InvalidStoredConfigError,
+}));
 vi.mock('@luke/nav', () => ({
   closePool: vi.fn(),
   getNavDbConfig: vi.fn(async () => ({ company: 'C' })),
@@ -95,6 +102,37 @@ describe.each(SCHEDULERS)('$name sync scheduler', ({ register, sync }) => {
     lockCheck.mockResolvedValue(undefined); // the database is back
     await vi.advanceTimersByTimeAsync(TICK_MS);
     await vi.waitFor(() => expect(sync).toHaveBeenCalled());
+  });
+});
+
+describe('NAV sync scheduler with the global switch off', () => {
+  afterEach(() => {
+    syncEnabled.mockResolvedValue(true);
+    vi.useRealTimers();
+  });
+
+  it.each([
+    ['reads false', () => syncEnabled.mockResolvedValue(false)],
+    ['holds an invalid stored value', () => syncEnabled.mockRejectedValue(new InvalidStoredConfigError())],
+  ])('syncs nothing while integrations.nav.syncEnabled %s', async (_case, arrange) => {
+    vi.useFakeTimers();
+    vi.clearAllMocks();
+    arrange();
+    const fastify = Fastify();
+    const prisma = {
+      navSyncFilter: { findUnique: async () => ({ autoSyncEnabled: true, intervalMinutes: 0 }), update: async () => ({}) },
+    } as unknown as PrismaClient; // Only the calls the scheduler makes.
+    const logDebug = vi.spyOn(fastify.log, 'debug');
+    registerNavSyncScheduler(fastify, prisma);
+
+    await fastify.ready(); // first tick
+    await vi.waitFor(() =>
+      expect(logDebug).toHaveBeenCalledWith('NAV sync scheduler: sync disabled globally, tick skipped')
+    );
+
+    expect(syncEnabled).toHaveBeenCalledWith(prisma, 'integrations.nav.syncEnabled');
+    expect(runNavSync).not.toHaveBeenCalled();
+    await fastify.close();
   });
 });
 

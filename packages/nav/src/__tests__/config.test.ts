@@ -48,7 +48,7 @@ describe('getNavDbConfig', () => {
       (e: unknown) => e
     );
     expect(error).toBeInstanceOf(NavConfigIncompleteError);
-    expect(error).toMatchObject({ invalidPort: false });
+    expect(error).toMatchObject({ invalidKey: undefined });
   });
 
   it('refuses a stored port that fails its schema, never replacing it', async () => {
@@ -56,7 +56,7 @@ describe('getNavDbConfig', () => {
       (e: unknown) => e
     );
     expect(error).toBeInstanceOf(NavConfigIncompleteError);
-    expect(error).toMatchObject({ invalidPort: true });
+    expect(error).toMatchObject({ invalidKey: 'integrations.nav.port' });
   });
 
   it('reads the declared default port when none is stored', async () => {
@@ -71,5 +71,13 @@ describe('getNavDbConfig', () => {
   ])('readOnly %j reads as %j', async (stored, expected) => {
     const config = await getNavDbConfig(prisma, from({ ...complete, 'integrations.nav.readOnly': stored }));
     expect(config.readOnly).toBe(expected);
+  });
+
+  it.each(['FALSE', '0', 'no'])('refuses a stored readOnly %j that fails its schema, never reading it as true', async stored => {
+    const error = await getNavDbConfig(prisma, from({ ...complete, 'integrations.nav.readOnly': stored })).catch(
+      (e: unknown) => e
+    );
+    expect(error).toBeInstanceOf(NavConfigIncompleteError);
+    expect(error).toMatchObject({ invalidKey: 'integrations.nav.readOnly' });
   });
 });

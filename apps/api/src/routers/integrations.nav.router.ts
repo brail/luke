@@ -285,7 +285,7 @@ const navSyncRouter = router({
    *
    * @auth {config:update}
    * @input {{ entity: "vendor" | "brand" | "season" }}
-   * @output {{ results: Array<{ entity, upserted, skipped, filterMode, durationMs }> }}
+   * @output {{ results: Array<{ entity, upserted, unlinked, skipped, filterMode, durationMs }> }}
    */
   run: protectedProcedure
     .use(requirePermission('config:update'))
@@ -323,6 +323,7 @@ const navSyncRouter = router({
           results: report.results.map(r => ({
             entity: r.entity,
             upserted: r.upserted,
+            unlinked: r.unlinked,
             skipped: r.skipped,
           })),
         },
@@ -332,6 +333,7 @@ const navSyncRouter = router({
         results: report.results.map(r => ({
           entity: r.entity,
           upserted: r.upserted,
+          unlinked: r.unlinked,
           skipped: r.skipped,
           filterMode: r.filterMode,
           durationMs,
@@ -447,7 +449,8 @@ export const navRouter = router({
     }),
 
   /**
-   * Saves the NAV SQL Server connection config to AppConfig; resets the mssql pool if credentials changed.
+   * Saves the NAV SQL Server connection config to AppConfig; resets the mssql pool if the connection
+   * (credentials, server, database, company or readOnly) changed.
    *
    * @auth {config:update}
    * @input {navConfigSchema} — host, port, database, user, password (optional), company, readOnly, syncEnabled.
@@ -465,12 +468,13 @@ export const navRouter = router({
 
         // Reads the current values to detect connection changes. One that does not decrypt counts as
         // changed: the save replaces it with the submitted value.
-        const [prevHost, prevPort, prevDatabase, prevUser, prevCompany] = (await Promise.all([
+        const [prevHost, prevPort, prevDatabase, prevUser, prevCompany, prevReadOnly] = (await Promise.all([
           getConfigForForm(ctx.prisma, 'integrations.nav.host'),
           getConfigForForm(ctx.prisma, 'integrations.nav.port'),
           getConfigForForm(ctx.prisma, 'integrations.nav.database'),
           getConfigForForm(ctx.prisma, 'integrations.nav.user'),
           getConfigForForm(ctx.prisma, 'integrations.nav.company'),
+          getConfigForForm(ctx.prisma, 'integrations.nav.readOnly'),
         ])).map(stored => stored.value);
 
         const connectionChanged =
@@ -480,6 +484,8 @@ export const navRouter = router({
           prevDatabase !== input.database ||
           prevUser !== input.user ||
           prevCompany !== input.company ||
+          // ApplicationIntent is fixed when the pool connects (#107); unset reads as its default.
+          (prevReadOnly ?? APP_CONFIG_DEFAULTS['integrations.nav.readOnly']) !== input.readOnly.toString() ||
           passwordUpdated;
 
         // A changed connection pauses the scheduler before the write and closes the pool only once

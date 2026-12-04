@@ -310,7 +310,9 @@ export const APP_CONFIG_DEFAULTS = {
 
   'collectionControl.alertThresholds': JSON.stringify(DEFAULT_ALERT_THRESHOLDS),
 
-  'integrations.nav.port': '1433',
+  'integrations.nav.port':        '1433',
+  'integrations.nav.readOnly':    'true',
+  'integrations.nav.syncEnabled': 'true',
 
   'integrations.google.calendarSync.enabled': 'false',
 

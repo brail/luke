@@ -24,7 +24,7 @@ const UPSERT_BATCH_SIZE = 100;
  * Only `name` is updated on existing local seasons — `isActive` and other
  * enriched fields are never touched.
  *
- * @returns `SyncResult` with the count of successfully upserted records
+ * @returns `SyncResult` with the records linked, and those replicated but left unlinked
  */
 export async function syncSeasons(
   pool: mssql.ConnectionPool,
@@ -38,7 +38,7 @@ export async function syncSeasons(
   const filterResult = buildNavSyncFilter(filter, logger, entity, 'Code');
 
   if (filterResult.shouldSkip) {
-    return { entity, upserted: 0, skipped: true, filterMode: filterResult.filterMode };
+    return { entity, upserted: 0, unlinked: 0, skipped: true, filterMode: filterResult.filterMode };
   }
 
   const { filterMode, filterPredicates, bindParams } = filterResult;
@@ -59,12 +59,13 @@ export async function syncSeasons(
 
   if (rows.length === 0) {
     logger.info({ entity, filterMode, upserted: 0 }, 'NAV sync: no records to update');
-    return { entity, upserted: 0, skipped: false, filterMode };
+    return { entity, upserted: 0, unlinked: 0, skipped: false, filterMode };
   }
 
   const syncedAt = new Date();
 
   let errors = 0;
+  let unlinked = 0;
   await processInBatches(rows, UPSERT_BATCH_SIZE, async row => {
     const navCode = row['Code'];
     const description = row['Description'] ?? '';
@@ -73,7 +74,8 @@ export async function syncSeasons(
 
     try {
       // Atomic: NAV replica + local master data in a single transaction.
-      await prisma.$transaction(async (tx: Prisma.TransactionClient) => {
+      // Counted once the transaction commits, so a failed row is never also counted as unlinked.
+      const linked = await prisma.$transaction(async (tx: Prisma.TransactionClient) => {
         await tx.navSeason.upsert({
           where: { navCode },
           create: { navCode, description, startingDate, endingDate, syncedAt },
@@ -88,7 +90,7 @@ export async function syncSeasons(
         });
         if (localConflict) {
           logger.warn({ entity, navCode }, 'NAV sync: local season with same code without NAV link — skip auto-create');
-          return;
+          return false;
         }
 
         // Upsert local season: create if not exist, update only name.
@@ -98,13 +100,16 @@ export async function syncSeasons(
           create: { code: navCode, name: description, navSeasonId: navCode, isActive: true },
           update: { name: description },
         });
+        return true;
       });
+      if (!linked) unlinked++;
     } catch (err) {
       errors++;
       logger.error({ entity, navCode, err }, 'NAV sync: season upsert error');
     }
   });
 
-  logger.info({ entity, filterMode, upserted: rows.length, errors }, 'NAV sync: completed');
-  return { entity, upserted: rows.length - errors, skipped: false, filterMode };
+  const upserted = rows.length - errors - unlinked;
+  logger.info({ entity, filterMode, upserted, unlinked, errors }, 'NAV sync: completed');
+  return { entity, upserted, unlinked, skipped: false, filterMode };
 }

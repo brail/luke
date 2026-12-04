@@ -64,7 +64,7 @@ describe('syncBrands', () => {
 
     const result = await syncBrands(pool, fakePrisma(ALL, tx), config, logger);
 
-    expect(result).toEqual({ entity: 'brand', upserted: 1, skipped: false, filterMode: 'all' });
+    expect(result).toEqual({ entity: 'brand', upserted: 1, unlinked: 0, skipped: false, filterMode: 'all' });
     expect(queries[0]).toContain('FROM [ACME$Brand]');
     expect(tx.brand.upsert).toHaveBeenCalledWith({
       where: { navBrandId: 'B1' },
@@ -73,14 +73,32 @@ describe('syncBrands', () => {
     });
   });
 
-  it('never auto-creates a brand whose code exists locally without a NAV link', async () => {
+  it('never auto-creates a brand whose code exists locally without a NAV link, and reports it unlinked', async () => {
     const tx = brandTx(['B1']);
-    const { pool } = fakePool([{ Code: 'B1', Description: 'Brand One' }]);
+    const { pool } = fakePool([
+      { Code: 'B1', Description: 'Brand One' },
+      { Code: 'B2', Description: 'Brand Two' },
+    ]);
 
-    await syncBrands(pool, fakePrisma(ALL, tx), config, logger);
+    const result = await syncBrands(pool, fakePrisma(ALL, tx), config, logger);
 
-    expect(tx.navBrand.upsert).toHaveBeenCalled();
-    expect(tx.brand.upsert).not.toHaveBeenCalled();
+    expect(tx.navBrand.upsert).toHaveBeenCalledTimes(2);
+    expect(tx.brand.upsert).toHaveBeenCalledTimes(1);
+    expect(result).toMatchObject({ upserted: 1, unlinked: 1 });
+  });
+
+  it('counts an unlinked row whose transaction then fails as an error only, never as unlinked', async () => {
+    const tx = brandTx(['B1']);
+    const prisma = fakePrisma(ALL, tx);
+    // The callback runs to its end, then the commit fails.
+    prisma.$transaction = vi.fn(async (fn: (client: unknown) => Promise<unknown>) => {
+      await fn(tx);
+      throw new Error('could not serialize access');
+    }) as unknown as PrismaClient['$transaction']; // The interactive form only.
+
+    const result = await syncBrands(fakePool([{ Code: 'B1', Description: 'Brand One' }]).pool, prisma, config, logger);
+
+    expect(result).toMatchObject({ upserted: 0, unlinked: 0 });
   });
 
   it('counts a failing row and still writes the others', async () => {
@@ -99,7 +117,7 @@ describe('syncBrands', () => {
   it('queries nothing when the entity is disabled', async () => {
     const { pool, queries } = fakePool([]);
     const result = await syncBrands(pool, fakePrisma({ ...ALL, active: false }, brandTx()), config, logger);
-    expect(result).toEqual({ entity: 'brand', upserted: 0, skipped: true, filterMode: 'disabled' });
+    expect(result).toEqual({ entity: 'brand', upserted: 0, unlinked: 0, skipped: true, filterMode: 'disabled' });
     expect(queries).toEqual([]);
   });
 });

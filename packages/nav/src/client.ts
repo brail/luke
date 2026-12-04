@@ -143,7 +143,8 @@ function configChanged(a: NavDbConfig, b: NavDbConfig): boolean {
     a.port !== b.port ||
     a.database !== b.database ||
     a.user !== b.user ||
-    a.password !== b.password
+    a.password !== b.password ||
+    a.readOnly !== b.readOnly
   );
 }
 
@@ -160,7 +161,7 @@ function configChanged(a: NavDbConfig, b: NavDbConfig): boolean {
 export async function getPool(
   config: NavDbConfig
 ): Promise<mssql.ConnectionPool> {
-  // If config has changed (including password), close existing pool
+  // If the connection config has changed (password and ApplicationIntent included), close the pool
   if (pool && currentConfig && configChanged(config, currentConfig)) {
     connectingPromise = null;
     await pool.close();

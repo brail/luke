@@ -80,8 +80,8 @@ export default function NavSettingsPage() {
         user: user?.valuePreview || '',
         password: '',
         company: company?.valuePreview || '',
-        readOnly: readOnly?.valuePreview !== 'false',
-        syncEnabled: syncEnabled?.valuePreview === 'true',
+        readOnly: (readOnly?.valuePreview ?? APP_CONFIG_DEFAULTS['integrations.nav.readOnly']) === 'true',
+        syncEnabled: (syncEnabled?.valuePreview ?? APP_CONFIG_DEFAULTS['integrations.nav.syncEnabled']) === 'true',
       });
     }
   }, [existingConfigs, form]);

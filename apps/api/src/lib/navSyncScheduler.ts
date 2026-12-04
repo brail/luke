@@ -20,7 +20,7 @@ import { NAV_MASTER_DATA_ENTITIES, NAV_SYNC_DEFAULT_INTERVAL_MINUTES, type NavMa
 import type { PrismaClient } from '@luke/db';
 import { closePool, runNavSync } from '@luke/nav';
 
-import { getConfig } from './configManager';
+import { getConfig, getStoredConfigOrDefault, InvalidStoredConfigError } from './configManager';
 import { toErrorMessage } from './error';
 import { navLogger } from './logger';
 import { guardMaintenance } from './maintenanceMode';
@@ -114,7 +114,7 @@ export function registerNavSyncScheduler(
         if (r.skipped) {
           fastify.log.info({ entity: r.entity }, 'NAV sync scheduler: entity skipped (filter disabled)');
         } else {
-          fastify.log.info({ entity: r.entity, upserted: r.upserted, durationMs }, 'NAV sync scheduler: entity completed');
+          fastify.log.info({ entity: r.entity, upserted: r.upserted, unlinked: r.unlinked, durationMs }, 'NAV sync scheduler: entity completed');
         }
       }
 
@@ -158,8 +158,13 @@ export function registerNavSyncScheduler(
       return;
     }
 
-    const syncEnabled = await getConfig(prisma, 'integrations.nav.syncEnabled');
-    if (syncEnabled === 'false') {
+    // A stored value the registry refuses stops the scheduled sync rather than reading as on.
+    const syncEnabled = await getStoredConfigOrDefault(prisma, 'integrations.nav.syncEnabled').catch((error: unknown) => {
+      if (!(error instanceof InvalidStoredConfigError)) throw error;
+      fastify.log.error({ err: error }, 'NAV sync scheduler: stored integrations.nav.syncEnabled is invalid, tick skipped');
+      return false;
+    });
+    if (!syncEnabled) {
       fastify.log.debug('NAV sync scheduler: sync disabled globally, tick skipped');
       return;
     }

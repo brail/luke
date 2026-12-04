@@ -55,7 +55,7 @@ export async function runNavSync(
       return await fn();
     } catch (err) {
       logger.error({ entity: name, err }, 'NAV sync: critical entity sync error');
-      return { entity: name, upserted: 0, skipped: false, filterMode: 'error' };
+      return { entity: name, upserted: 0, unlinked: 0, skipped: false, filterMode: 'error' };
     }
   };
 

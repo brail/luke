@@ -1,4 +1,4 @@
-import { APP_CONFIG_DEFAULTS, AppConfigRegistry } from '@luke/core';
+import { APP_CONFIG_DEFAULTS, AppConfigRegistry, type AppConfigValue } from '@luke/core';
 import type { PrismaClient } from '@luke/db';
 
 /**
@@ -40,27 +40,38 @@ export function sanitizeCompany(company: string): string {
   return company;
 }
 
+/** The NAV keys read through their registry schema, whose stored value can be refused. */
+export type NavValidatedKey = 'integrations.nav.port' | 'integrations.nav.readOnly';
+
 /**
- * A required `integrations.nav.*` key is missing, or the stored port is invalid (`invalidPort`):
+ * A required `integrations.nav.*` key is missing, or a stored value fails its schema (`invalidKey`):
  * what an admin can fix by saving the settings.
  */
 export class NavConfigIncompleteError extends Error {
-  constructor(readonly invalidPort = false) {
+  constructor(readonly invalidKey?: NavValidatedKey) {
     super(
-      invalidPort
-        ? 'Invalid NAV configuration: the stored integrations.nav.port fails its schema.'
+      invalidKey
+        ? `Invalid NAV configuration: the stored ${invalidKey} fails its schema.`
         : 'Incomplete NAV configuration: check the integrations.nav.* keys in AppConfig.',
     );
     this.name = 'NavConfigIncompleteError';
   }
 }
 
+/** A stored value through its registry schema, over its declared default; refused, never replaced. */
+function readValidated<K extends NavValidatedKey>(key: K, stored: string | null): AppConfigValue<K> {
+  const parsed = AppConfigRegistry[key].safeParse(stored ?? APP_CONFIG_DEFAULTS[key]);
+  if (!parsed.success) throw new NavConfigIncompleteError(key);
+  // safeParse on a key union widens `data` to every member's output; the schema is the one for `key`.
+  return parsed.data as AppConfigValue<K>;
+}
+
 /**
  * Reads all NAV connection parameters from AppConfig via the injected `getConfig` function, which
- * decrypts whatever is stored encrypted. An unset `port` reads its declared default.
+ * decrypts whatever is stored encrypted. An unset `port` or `readOnly` reads its declared default.
  *
  * @throws {NavConfigIncompleteError} When any required key (`host`, `database`, `user`, `password`,
- *   `company`) is missing, or the stored `port` fails its schema (refused, never replaced).
+ *   `company`) is missing, or the stored `port` or `readOnly` fails its schema (refused, never replaced).
  */
 export async function getNavDbConfig(
   prisma: PrismaClient,
@@ -80,20 +91,13 @@ export async function getNavDbConfig(
   if (!host || !database || !user || !password || !company) {
     throw new NavConfigIncompleteError();
   }
-  const parsedPort = AppConfigRegistry['integrations.nav.port'].safeParse(
-    port ?? APP_CONFIG_DEFAULTS['integrations.nav.port'],
-  );
-  if (!parsedPort.success) {
-    throw new NavConfigIncompleteError(true);
-  }
-
   return {
     host,
-    port: parsedPort.data,
+    port: readValidated('integrations.nav.port', port),
     database,
     user,
     password,
     company,
-    readOnly: readOnly !== 'false',
+    readOnly: readValidated('integrations.nav.readOnly', readOnly),
   };
 }

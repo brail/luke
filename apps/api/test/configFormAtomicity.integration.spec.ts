@@ -159,6 +159,26 @@ describe('NAV closes the old pool only once the new configuration is committed',
     expect(hostAtClose).toBe('new-host');
   });
 
+  it.each([
+    ['a readOnly change alone closes it', 'true', true],
+    ['the same values keep it', 'false', false],
+  ])('%s', async (_case, storedReadOnly, changed) => {
+    const conn = { host: 'h', port: 1433, database: 'D', user: 'u', company: 'C' };
+    await saveConfig(prisma, 'integrations.nav.host', conn.host);
+    await saveConfig(prisma, 'integrations.nav.port', String(conn.port));
+    await saveConfig(prisma, 'integrations.nav.database', conn.database);
+    await saveConfig(prisma, 'integrations.nav.user', conn.user);
+    await saveConfig(prisma, 'integrations.nav.company', conn.company);
+    await saveConfig(prisma, 'integrations.nav.readOnly', storedReadOnly);
+    const closePool = vi.spyOn(nav, 'closePool').mockResolvedValue(undefined);
+
+    const caller = await createCallerAs('admin');
+    const result = await caller.integrations.nav.saveConfig({ ...conn, readOnly: false, syncEnabled: true });
+
+    expect(result.connectionChanged).toBe(changed);
+    expect(closePool).toHaveBeenCalledTimes(changed ? 1 : 0);
+  });
+
   it('runs the whole save through the NAV configuration queue', async () => {
     vi.spyOn(nav, 'closePool').mockResolvedValue(undefined);
     const readSpy = vi.spyOn(configManager, 'getConfigForForm');

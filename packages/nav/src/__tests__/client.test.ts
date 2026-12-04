@@ -1,0 +1,55 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+import { closePool, getPool } from '../client.js';
+
+import type { NavDbConfig } from '../config.js';
+
+// A pool per `new ConnectionPool(…)`, recording the options it was built with and whether it closed.
+const pools = vi.hoisted(() => [] as { options: Record<string, unknown>; close: ReturnType<typeof vi.fn> }[]);
+
+vi.mock('mssql', () => ({
+  default: {
+    ConnectionPool: class {
+      connected = true;
+      close = vi.fn(async () => {});
+      constructor(readonly options: Record<string, unknown>) {
+        pools.push(this);
+      }
+      async connect() {
+        return this;
+      }
+    },
+  },
+}));
+
+const config: NavDbConfig = {
+  host: 'nav.local',
+  port: 1433,
+  database: 'NAVDB',
+  user: 'reader',
+  password: 'secret',
+  company: 'ACME',
+  readOnly: true,
+};
+
+describe('getPool', () => {
+  beforeEach(async () => {
+    await closePool();
+    pools.length = 0;
+  });
+
+  it('keeps the pool while the connection settings stay the same', async () => {
+    const first = await getPool(config);
+    expect(await getPool({ ...config, company: 'OTHER' })).toBe(first);
+    expect(pools).toHaveLength(1);
+  });
+
+  it('reconnects with the new ApplicationIntent when readOnly changes', async () => {
+    await getPool(config);
+    await getPool({ ...config, readOnly: false });
+
+    expect(pools).toHaveLength(2);
+    expect(pools[0]!.close).toHaveBeenCalled();
+    expect(pools[1]!.options).toMatchObject({ options: expect.objectContaining({ readOnlyIntent: false }) });
+  });
+});

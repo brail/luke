@@ -5,7 +5,7 @@
  */
 
 import type { PrismaClient } from '@luke/db';
-import { getNavDbConfig, NavConfigIncompleteError, type NavDbConfig } from '@luke/nav';
+import { getNavDbConfig, NavConfigIncompleteError, type NavDbConfig, type NavValidatedKey } from '@luke/nav';
 
 import { getConfig, rethrowUnreadable } from './configManager';
 import { externalCheckFailed } from './error';
@@ -13,16 +13,22 @@ import { externalCheckFailed } from './error';
 import type { TRPCError } from '@trpc/server';
 import type { FastifyBaseLogger } from 'fastify';
 
+/** What an admin is told when a stored NAV value fails its schema: one message per such key. */
+const INVALID_STORED_VALUE: Record<NavValidatedKey, string> = {
+  'integrations.nav.port': 'La porta NAV salvata non è valida: inseriscila di nuovo e salva.',
+  'integrations.nav.readOnly': 'L\'impostazione "sola lettura" NAV salvata non è valida: salvala di nuovo.',
+};
+
 /**
  * The saved connection, or the answer an admin can act on: PRECONDITION_FAILED for an incomplete
- * configuration or an invalid stored port, a request to enter again a value that does not decrypt.
+ * configuration or an invalid stored value, a request to enter again a value that does not decrypt.
  */
 export function readNavConfig(prisma: PrismaClient): Promise<NavDbConfig> {
   return getNavDbConfig(prisma, getConfig).catch((error: unknown) => {
     if (error instanceof NavConfigIncompleteError) {
       throw externalCheckFailed(
-        error.invalidPort
-          ? 'La porta NAV salvata non è valida: inseriscila di nuovo e salva.'
+        error.invalidKey
+          ? INVALID_STORED_VALUE[error.invalidKey]
           : 'Configurazione NAV incompleta. Salva tutti i campi (host, porta, database, utente, password, company).'
       );
     }

@@ -24,10 +24,10 @@ NAV table details and the decisions behind them: [`docs/nav-integration.md`](../
 
 | Symbol | Type | Description |
 |--------|------|-------------|
-| `getNavDbConfig(prisma, getConfig)` | function | Reads the `integrations.nav.*` keys from AppConfig — password decrypted, everything else plain — into a `NavDbConfig`; throws `NavConfigIncompleteError` when a required key is missing |
-| `NavConfigIncompleteError` | class | What `getNavDbConfig` throws on a missing key; a caller that answers an admin maps it to its own message |
+| `getNavDbConfig(prisma, getConfig)` | function | Reads the `integrations.nav.*` keys from AppConfig — password decrypted, everything else plain — into a `NavDbConfig`; throws `NavConfigIncompleteError` when a required key is missing or a stored port or `readOnly` fails its schema |
+| `NavConfigIncompleteError` | class | What `getNavDbConfig` throws on a missing key, or on an invalid stored value named by `invalidKey`; a caller that answers an admin maps it to its own message |
 | `sanitizeCompany(company)` | function | Validates the NAV company name against its allowlist (no `]`) and returns it unchanged, before it is interpolated into a `[COMPANY$Table]` identifier |
-| `getPool(config)` / `closePool()` | function | Per-process mssql pool singleton: reconnects when host, port, database, user or password change — a `readOnly` change alone keeps the existing pool — and shares one in-flight connect between concurrent callers |
+| `getPool(config)` / `closePool()` | function | Per-process mssql pool singleton: reconnects when host, port, database, user, password or `readOnly` change — not on a company change alone — and shares one in-flight connect between concurrent callers |
 | `testNavConnection(config)` | function | Three-step diagnostic on a throwaway pool — SQL Server authentication, `SELECT 1`, existence of at least one `[COMPANY$…]` table — used by the NAV settings UI |
 | `createSyncRequest(pool, timeoutMs?)` | function | An mssql request bounded by its own `requestTimeout` (default 60 s; the replica and the statistics query pass 300 s) instead of the pool's 300 s |
 
@@ -56,8 +56,9 @@ NAV table details and the decisions behind them: [`docs/nav-integration.md`](../
 | Symbol | Type | Description |
 |--------|------|-------------|
 | `NavDbConfig` / `GetConfigFn` | type | Connection parameters, and the injected config-accessor signature that keeps this package free of any dependency on `apps/api` |
+| `NavValidatedKey` | type | The stored keys whose value `getNavDbConfig` validates and can refuse (`integrations.nav.port`, `integrations.nav.readOnly`), carried by `NavConfigIncompleteError.invalidKey` |
 | `NavConnectionStep` | type | One diagnostic step of `testNavConnection`: name, outcome, a fixed `message` for the admin, and the driver's error as `detail`, for the caller's log only |
-| `NavSyncReport` / `SyncResult` | type | Run summary (`startedAt`, `completedAt`, `results`) and the per-entity outcome (`entity`, `upserted`, `skipped`, `filterMode`) |
+| `NavSyncReport` / `SyncResult` | type | Run summary (`startedAt`, `completedAt`, `results`) and the per-entity outcome (`entity`, `upserted`, `unlinked`, `skipped`, `filterMode`); `unlinked` counts NAV brands or seasons left unlinked because a local row already holds their code |
 | `PortafoglioSyncResult` / `KimoSyncResult` | type | Replica sync outcome: per-table statistics, total duration, and the error message when the run failed |
 | `TableSyncStats` | type | Rows upserted and elapsed time for a single replica table |
 | `PortafoglioParams` / `PortafoglioRow` | type | Query filters — season and trademark mandatory, salesperson and customer optional — and the loosely typed result row |
@@ -111,7 +112,7 @@ export async function resyncVendors(
   const report = await runNavSync(prisma, getConfig, logger, 'vendor');
   await closePool();
 
-  // report.results: [{ entity: 'vendor', upserted, skipped, filterMode }]
+  // report.results: [{ entity: 'vendor', upserted, unlinked, skipped, filterMode }]
   return report;
 }
 ```

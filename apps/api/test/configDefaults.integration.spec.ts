@@ -205,10 +205,26 @@ describe('AppConfig defaults', () => {
       expect((await getNavDbConfig(testPrisma, getConfig)).port).toBe(expected);
     });
 
+    it.each([
+      ['unset', {}, true],
+      ['stored', { 'integrations.nav.readOnly': 'false' }, false],
+    ])('NAV reads the %s readOnly', async (_case, readOnly, expected) => {
+      await store({ ...NAV_ROWS, ...readOnly });
+      expect((await getNavDbConfig(testPrisma, getConfig)).readOnly).toBe(expected);
+    });
+
+    it('NAV refuses a stored readOnly that fails its schema, naming the key, instead of reading it as true', async () => {
+      await store({ ...NAV_ROWS, 'integrations.nav.readOnly': 'FALSE' });
+      await expect(getNavDbConfig(testPrisma, getConfig)).rejects.toMatchObject({
+        name: 'NavConfigIncompleteError',
+        invalidKey: 'integrations.nav.readOnly',
+      });
+    });
+
     it('NAV refuses a stored port that fails its schema, naming the key, and a missing value', async () => {
       await store({ ...NAV_ROWS, 'integrations.nav.port': 'not-a-port' });
       const refusal = getNavDbConfig(testPrisma, getConfig);
-      await expect(refusal).rejects.toMatchObject({ name: 'NavConfigIncompleteError', invalidPort: true });
+      await expect(refusal).rejects.toMatchObject({ name: 'NavConfigIncompleteError', invalidKey: 'integrations.nav.port' });
 
       await testPrisma.appConfig.deleteMany({ where: { key: { in: ['integrations.nav.port', 'integrations.nav.company'] } } });
       await expect(getNavDbConfig(testPrisma, getConfig)).rejects.toBeInstanceOf(NavConfigIncompleteError);
