@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from 'vitest';
 import type { PrismaClient } from '@luke/db';
 
 import { PgParams } from '../../queries/pgParams.js';
-import { bulkUpsert, incrementalPageSql, rowversionWindow, SS_CHUNK, syncIncremental } from '../pgUpsert.js';
+import { bulkUpsert, fetchByKeys, incrementalPageSql, KEY_BATCH, rowversionWindow, SS_CHUNK, syncIncremental } from '../pgUpsert.js';
 import { NAV_LONG_QUERY_TIMEOUT_MS } from '../utils.js';
 
 import { fakeNavPool, fakeReplicaPrisma, timeoutOf } from './fixtures.js';
@@ -134,6 +134,88 @@ describe('syncIncremental', () => {
     expect(upsert).toHaveBeenCalledWith(
       expect.objectContaining({ update: expect.objectContaining({ lastRowversion: BigInt(full.at(-1)!.navRowversion) }) })
     );
+  });
+
+  /** The watermark and scope of every state write, in order. */
+  const stateWrites = (upsert: ReturnType<typeof fakeReplicaPrisma>['upsert']) =>
+    upsert.mock.calls.map(([args]) => {
+      const { update } = args as { update: { lastRowversion: bigint; scope?: string[] } };
+      return { rv: update.lastRowversion, scope: update.scope };
+    });
+
+  it('commits each page with its own checkpoint, so a later failure keeps the earlier pages', async () => {
+    const full = rows(STORED + 1n, SS_CHUNK);
+    const { pool } = fakeNavPool([full, rows(BigInt(full.at(-1)!.navRowversion) + 1n, 1)], { bound: BOUND });
+    const { prisma, upsert } = fakeReplicaPrisma(STORED);
+    const commits: number[] = [];
+    // The second page's transaction fails: only the first page's checkpoint is written.
+    vi.mocked(prisma.$transaction).mockImplementation(async (fn: unknown) => {
+      if (commits.length === 1) throw new Error('page 2 failed');
+      commits.push(1);
+      return (fn as (tx: unknown) => Promise<unknown>)(prisma); // The interactive form the loop uses.
+    });
+
+    await expect(syncIncremental(pool, prisma, logger, spec)).rejects.toThrow('page 2 failed');
+    expect(stateWrites(upsert)).toEqual([{ rv: BigInt(full.at(-1)!.navRowversion), scope: undefined }]);
+  });
+
+  it('reads again from 0 when the run covers a season the stored scope lacks, writing the new scope', async () => {
+    const { pool, replicaReads } = fakeNavPool([rows(1n, 1)], { bound: BOUND });
+    const { prisma, upsert } = fakeReplicaPrisma(STORED, {}, ['A']);
+
+    await syncIncremental(pool, prisma, logger, { ...spec, scope: ['A', 'B'] });
+
+    expect(replicaReads()[0]!.inputs['rv']).toBe(0n);
+    expect(stateWrites(upsert)).toEqual([{ rv: 1n, scope: ['A', 'B'] }]);
+  });
+
+  it('keeps the watermark when the run covers fewer seasons, and records the smaller scope even with no row', async () => {
+    const { pool, replicaReads } = fakeNavPool([], { bound: BOUND });
+    const { prisma, upsert } = fakeReplicaPrisma(STORED, {}, ['A', 'B']);
+
+    await syncIncremental(pool, prisma, logger, { ...spec, scope: ['A'] });
+
+    expect(replicaReads()[0]!.inputs['rv']).toBe(STORED);
+    expect(stateWrites(upsert)).toEqual([{ rv: STORED, scope: ['A'] }]);
+  });
+
+  it('pages by the spec page size and writes the page extras inside the page transaction', async () => {
+    const page = rows(STORED + 1n, 2);
+    const { pool, replicaReads } = fakeNavPool([page, rows(STORED + 3n, 1)], { bound: BOUND });
+    const { prisma, upsert } = fakeReplicaPrisma(STORED);
+    const order: string[] = [];
+    const inTransaction = new Set<unknown>();
+    vi.mocked(prisma.$transaction).mockImplementation(async (fn: unknown) => {
+      const tx = { ...prisma };
+      inTransaction.add(tx);
+      return (fn as (tx: unknown) => Promise<unknown>)(tx); // The interactive form the loop uses.
+    });
+    upsert.mockImplementation(async () => (order.push('checkpoint'), {}));
+    const pageExtras = vi.fn(async (pageRows: Record<string, unknown>[]) => {
+      order.push(`read ${pageRows.length}`);
+      return async (tx: unknown) => {
+        order.push(inTransaction.has(tx) ? 'extras in transaction' : 'extras outside');
+      };
+    });
+
+    await syncIncremental(pool, prisma, logger, { ...spec, pageSize: 2, pageExtras });
+
+    expect(replicaReads()[0]!.sql).toContain('SELECT TOP (2) ');
+    expect(order).toEqual(['read 2', 'extras in transaction', 'checkpoint', 'read 1', 'extras in transaction', 'checkpoint']);
+  });
+
+  it('fetches by key in batches, with the table filter and no rowversion window', async () => {
+    const keys = Array.from({ length: KEY_BATCH + 1 }, (_, i) => `K${i}`);
+    const { pool, requests } = fakeNavPool([[{ k: 1 }], [{ k: 2 }]]);
+
+    // The fake pool ignores parameter types.
+    const fetched = await fetchByKeys(pool, { ...spec, where: () => 'x.a = 1' }, 'x.k', keys, {} as mssql.ISqlType);
+
+    expect(fetched).toEqual([{ k: 1 }, { k: 2 }]);
+    expect(requests.map(r => Object.keys(r.inputs).length)).toEqual([KEY_BATCH, 1]);
+    expect(requests[0]!.sql).toContain('WHERE (x.a = 1) AND x.k IN (@k0, @k1');
+    expect(requests[0]!.sql).not.toContain('@rv');
+    expect(requests.every(r => timeoutOf(r) === NAV_LONG_QUERY_TIMEOUT_MS)).toBe(true);
   });
 
   it('logs how many rowversions an open NAV transaction kept out of the run', async () => {

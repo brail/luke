@@ -46,16 +46,30 @@ export function fakeNavPool(
 /** The `requestTimeout` a recorded request was created with. */
 export const timeoutOf = (r: RecordedRequest) => (r.conf as { requestTimeout?: number } | undefined)?.requestTimeout;
 
-/** A Prisma client with the replica's sync-state table (at `lastRowversion`) and its raw upsert. */
-export function fakeReplicaPrisma(lastRowversion: bigint | null = null, extra: Record<string, unknown> = {}) {
-  const upsert = vi.fn(async () => ({}));
-  const prisma = {
+/**
+ * A Prisma client with the replica's sync-state table (at `lastRowversion`, covering `scope`), its raw
+ * upsert and read, and interactive transactions that run on the same client.
+ */
+export function fakeReplicaPrisma(
+  lastRowversion: bigint | null = null,
+  extra: Record<string, unknown> = {},
+  scope: string[] = [],
+) {
+  const upsert = vi.fn(async (_args: unknown) => ({}));
+  const update = vi.fn(async (_args: unknown) => ({}));
+  const updateMany = vi.fn(async (_args: unknown) => ({ count: 0 }));
+  const prisma: Record<string, unknown> = {
     navPfSyncState: {
-      findUnique: vi.fn(async () => (lastRowversion === null ? null : { lastRowversion })),
+      findUnique: vi.fn(async () => (lastRowversion === null ? null : { lastRowversion, scope, completedScope: [] as string[] })),
       upsert,
+      update,
+      updateMany,
     },
     $executeRawUnsafe: vi.fn(async () => 0),
+    $queryRaw: vi.fn(async () => []),
     ...extra,
-  } as unknown as PrismaClient; // Only the state table, the raw upsert and what `extra` adds.
-  return { prisma, upsert };
+  };
+  prisma['$transaction'] = vi.fn(async (fn: (tx: unknown) => Promise<unknown>) => fn(prisma));
+  // Only the state table, the raw statements, transactions and what `extra` adds.
+  return { prisma: prisma as unknown as PrismaClient, upsert, update, updateMany };
 }

@@ -1,8 +1,8 @@
 import mssql from 'mssql';
 
-import type { PrismaClient } from '@luke/db';
+import type { Prisma, PrismaClient } from '@luke/db';
 
-import { createSyncRequest, NAV_LONG_QUERY_TIMEOUT_MS } from './utils.js';
+import { bindInClause, createSyncRequest, NAV_LONG_QUERY_TIMEOUT_MS } from './utils.js';
 
 import type { Logger } from 'pino';
 
@@ -24,6 +24,28 @@ const PG_BATCH = 500;
 export const SS_CHUNK = 3_000;
 
 /**
+ * Keys per SQL Server `IN` list: under the 2 100-parameter limit of one request, with room for the
+ * few parameters a table's own filter binds (the active seasons).
+ */
+export const KEY_BATCH = 2_000;
+
+/**
+ * Interactive-transaction timeout for one replica page (rows, page extras and checkpoint). Prisma's
+ * 5 s default is too short for a sales-header page with its lines and extensions; a page over it fails
+ * the run, which resumes next time from the last committed page.
+ */
+const REPLICA_PAGE_TX_TIMEOUT_MS = 120_000;
+
+/**
+ * How long a page waits for a pooled connection to open its transaction. Prisma's 2 s default is short
+ * with the portfolio's tables syncing in parallel beside the API's own queries; past it the table fails.
+ */
+const REPLICA_PAGE_TX_MAX_WAIT_MS = 10_000;
+
+/** A client that writes the replica: the Prisma client itself, or a page transaction. */
+type ReplicaDb = PrismaClient | Prisma.TransactionClient;
+
+/**
  * Generic bulk upsert via raw SQL.
  * Column names are validated internally (not user input): $executeRawUnsafe is safe.
  * PK columns are not included in DO UPDATE SET; rows made only of key columns are inserted with
@@ -35,7 +57,7 @@ export const SS_CHUNK = 3_000;
  *   because they depend on the table (e.g. kimo: entryNo/headerEntryNo).
  */
 export async function bulkUpsert(
-  prisma: PrismaClient,
+  prisma: ReplicaDb,
   table: string,
   pk: readonly string[],
   rows: Record<string, unknown>[],
@@ -77,22 +99,23 @@ export async function bulkUpsert(
   }
 }
 
-export async function getLastRowversion(prisma: PrismaClient, tableName: string): Promise<bigint> {
-  const s = await prisma.navPfSyncState.findUnique({ where: { tableName } });
-  return s?.lastRowversion ?? BigInt(0);
-}
-
+/**
+ * Writes a table's sync state. `scope`, when given, is written in the same statement as the
+ * watermark it qualifies (season-scoped tables); without it the stored scope is left as it is.
+ */
 export async function updateSyncState(
-  prisma: PrismaClient,
+  prisma: ReplicaDb,
   tableName: string,
   lastRowversion: bigint,
   rowCount: number,
   durationMs: number,
+  scope?: readonly string[],
 ): Promise<void> {
+  const fields = { lastRowversion, rowCount, lastDurationMs: durationMs, lastSyncedAt: new Date(), scope: scope && [...scope] };
   await prisma.navPfSyncState.upsert({
     where:  { tableName },
-    create: { tableName, lastRowversion, rowCount, lastDurationMs: durationMs, lastSyncedAt: new Date() },
-    update: { lastRowversion, rowCount, lastDurationMs: durationMs, lastSyncedAt: new Date() },
+    create: { tableName, ...fields },
+    update: fields,
   });
 }
 
@@ -111,6 +134,19 @@ export interface IncrementalSyncSpec {
   where?: (req: mssql.Request) => string;
   /** BIGINT columns for bulkUpsert (default: ['navRowversion']). */
   bigintCols?: readonly string[];
+  /**
+   * The season codes the table's filter selects, on a season-scoped table. The stored watermark
+   * covers the stored scope only: a run whose scope holds a code the stored one lacks reads the table
+   * again from 0 (#107), and every checkpoint writes the run's scope with the watermark.
+   */
+  scope?: readonly string[];
+  /** Rows per page (default `SS_CHUNK`): every page is one PostgreSQL transaction. */
+  pageSize?: number;
+  /**
+   * Reads more NAV rows for a page before it is written, and returns their writer: it runs inside the
+   * page's transaction, so they commit with the page and its checkpoint, or not at all.
+   */
+  pageExtras?: (rows: Record<string, unknown>[]) => Promise<(tx: Prisma.TransactionClient) => Promise<void>>;
 }
 
 /**
@@ -123,13 +159,46 @@ export function rowversionWindow(column: string): string {
 }
 
 /**
- * One page of an incremental read: `TOP (SS_CHUNK)` rows inside the window, in rowversion order, so the
- * last row holds the page's highest rowversion.
+ * One page of an incremental read: `TOP (pageSize)` rows (default `SS_CHUNK`) inside the window, in
+ * rowversion order, so the last row holds the page's highest rowversion.
  */
 export function incrementalPageSql(spec: IncrementalSyncSpec, req: mssql.Request): string {
-  const { rowversionColumn: rv, select, from, where } = spec;
-  const filter = where ? `(${where(req)}) AND ${rowversionWindow(rv)}` : rowversionWindow(rv);
-  return `SELECT TOP (${SS_CHUNK}) ${select}, CONVERT(BIGINT, ${rv}) AS "navRowversion" FROM ${from} WHERE ${filter} ORDER BY ${rv}`;
+  const { rowversionColumn: rv, pageSize = SS_CHUNK } = spec;
+  return `SELECT TOP (${pageSize}) ${selectFrom(spec)} WHERE ${filtered(spec, req, rowversionWindow(rv))} ORDER BY ${rv}`;
+}
+
+/** The spec's columns, with the rowversion as `navRowversion`, and its FROM clause. */
+function selectFrom({ select, rowversionColumn, from }: IncrementalSyncSpec): string {
+  return `${select}, CONVERT(BIGINT, ${rowversionColumn}) AS "navRowversion" FROM ${from}`;
+}
+
+/** The spec's own filter AND `condition`. */
+function filtered({ where }: IncrementalSyncSpec, req: mssql.Request, condition: string): string {
+  return where ? `(${where(req)}) AND ${condition}` : condition;
+}
+
+/**
+ * The rows of a spec's selection whose `keyColumn` is one of `keys`, whatever their rowversion: a
+ * page's dependants, or rows the watermark has already passed. It moves no watermark.
+ */
+export async function fetchByKeys(
+  pool: mssql.ConnectionPool,
+  spec: IncrementalSyncSpec,
+  keyColumn: string,
+  keys: readonly string[],
+  keyType: mssql.ISqlType,
+): Promise<Record<string, unknown>[]> {
+  let rows: Record<string, unknown>[] = [];
+  for (let i = 0; i < keys.length; i += KEY_BATCH) {
+    const req = createSyncRequest(pool, NAV_LONG_QUERY_TIMEOUT_MS);
+    const inClause = bindInClause(req, 'k', keys.slice(i, i + KEY_BATCH), keyType);
+    const result = await req.query<Record<string, unknown>>(
+      `SELECT ${selectFrom(spec)} WHERE ${filtered(spec, req, `${keyColumn} IN (${inClause})`)}`,
+    );
+    // `concat`, not a spread push: a page's children can number in the hundred thousands.
+    rows = rows.concat(result.recordset);
+  }
+  return rows;
 }
 
 /**
@@ -144,9 +213,20 @@ async function readRowversionBound(pool: mssql.ConnectionPool): Promise<{ bound:
 }
 
 /**
- * Shared chunked-watermark loop for all incremental replica tables: reads SQL Server pages of
- * SS_CHUNK rows inside the run's rowversion window, bulk-upserts them into PG, advances the
- * watermark, and persists the sync state at the end.
+ * The watermark a run starts from: the stored one, or 0 when the run's scope holds a season the
+ * stored scope lacks — that season's rows below the watermark were never read.
+ */
+async function startingRowversion(prisma: PrismaClient, { table, scope }: IncrementalSyncSpec): Promise<bigint> {
+  const state = await prisma.navPfSyncState.findUnique({ where: { tableName: table } });
+  if (!state) return 0n;
+  if (scope && !scope.every(code => state.scope.includes(code))) return 0n;
+  return state.lastRowversion;
+}
+
+/**
+ * Shared chunked-watermark loop for all incremental replica tables: reads SQL Server pages inside
+ * the run's rowversion window and writes each page — its rows, its extras and the checkpoint — in one
+ * PostgreSQL transaction, so a run that stops resumes after its last committed page (#107).
  */
 export async function syncIncremental(
   pool: mssql.ConnectionPool,
@@ -154,10 +234,10 @@ export async function syncIncremental(
   logger: Logger,
   spec: IncrementalSyncSpec,
 ): Promise<TableSyncStats> {
-  const { table, pk, bigintCols } = spec;
+  const { table, pk, bigintCols, scope, pageSize = SS_CHUNK } = spec;
   const t0 = Date.now();
   let totalRows = 0;
-  let lastRv = await getLastRowversion(prisma, table);
+  let lastRv = await startingRowversion(prisma, spec);
   const { bound, heldBack } = await readRowversionBound(pool);
 
   while (true) {
@@ -170,17 +250,26 @@ export async function syncIncremental(
     const rows = result.recordset;
     if (!rows.length) break;
 
-    await bulkUpsert(prisma, table, pk, rows, bigintCols);
-    totalRows += rows.length;
-
+    // NAV reads finish before the transaction opens: it holds no PostgreSQL connection while NAV answers.
+    const writeExtras = await spec.pageExtras?.(rows);
     // Rows are ordered by [timestamp] ASC: the last one holds the max rowversion.
-    lastRv = BigInt(rows[rows.length - 1]!['navRowversion'] as string | number);
+    const pageRv = BigInt(rows[rows.length - 1]!['navRowversion'] as string | number);
+    const written = totalRows + rows.length;
+    await prisma.$transaction(async (tx: Prisma.TransactionClient) => {
+      await bulkUpsert(tx, table, pk, rows, bigintCols);
+      await writeExtras?.(tx);
+      await updateSyncState(tx, table, pageRv, written, Date.now() - t0, scope);
+    }, { timeout: REPLICA_PAGE_TX_TIMEOUT_MS, maxWait: REPLICA_PAGE_TX_MAX_WAIT_MS });
+    lastRv = pageRv;
+    totalRows = written;
 
-    if (rows.length < SS_CHUNK) break;
+    if (rows.length < pageSize) break;
   }
 
   const dur = Date.now() - t0;
-  await updateSyncState(prisma, table, lastRv, totalRows, dur);
+  // A run with no page still records itself, and its scope: a season it no longer covers is then
+  // missing from the stored scope, so adding it back reads the table again.
+  if (totalRows === 0) await updateSyncState(prisma, table, lastRv, 0, dur, scope);
   logger.debug({ table, rows: totalRows, ms: dur, heldBack: heldBack.toString() }, 'nav replica sync done');
   return { table, rowsUpserted: totalRows, durationMs: dur };
 }

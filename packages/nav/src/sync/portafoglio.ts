@@ -3,8 +3,11 @@
  *
  * Strategy per table:
  *  - Sales Header / Line / Header Ext: incremental via SQL Server rowversion,
- *    filtered to active seasons (Season.isActive = true).
- *  - Item / Customer / ShipToAddress: incremental via rowversion, no season filter.
+ *    filtered to active seasons (Season.isActive = true). A season entering the scope
+ *    reads them again from 0; every header page also reads its lines and extensions again,
+ *    so a header moved into scope brings rows below their own watermarks (#107).
+ *  - Item / Customer / ShipToAddress: incremental via rowversion, no season filter. Items a
+ *    replicated line references but the replica lacks are fetched by key after the lines.
  *  - Lookup tables (Salesperson, GeoZone, etc.): full sync each cycle (small tables).
  *  - DatePrenotazione / DdtPicking: full-refresh aggregated query, scoped to
  *    document numbers already present in nav_pf_sales_header.
@@ -16,11 +19,19 @@
 import mssql from 'mssql';
 
 import { toErrorMessage } from '@luke/core';
-import type { PrismaClient } from '@luke/db';
+import { Prisma, type PrismaClient } from '@luke/db';
 
 import { sanitizeCompany } from '../config.js';
 
-import { bulkUpsert, syncIncremental, updateSyncState, type TableSyncStats } from './pgUpsert.js';
+import {
+  bulkUpsert,
+  fetchByKeys,
+  KEY_BATCH,
+  syncIncremental,
+  updateSyncState,
+  type IncrementalSyncSpec,
+  type TableSyncStats,
+} from './pgUpsert.js';
 import { bindInClause, createSyncRequest, NAV_LONG_QUERY_TIMEOUT_MS } from './utils.js';
 
 import type { Logger } from 'pino';
@@ -36,8 +47,23 @@ export interface PortafoglioSyncResult {
 
 // ─── Constants ────────────────────────────────────────────────────────────────
 
-/** Batch of document numbers for the SQL Server IN clause (pre-aggregated tables). */
-const DOC_BATCH = 2_000;
+/** The sync-state row that records which seasons the last completed run covered (`completedScope`). */
+export const PORTAFOGLIO_STATE_TABLE = 'nav_pf_sales_header';
+
+const SALES_LINE_TABLE = 'nav_pf_sales_line';
+const SALES_HEADER_EXT_TABLE = 'nav_pf_sales_header_ext';
+
+/** The season-scoped tables: their watermark holds only for the seasons in their stored scope. */
+const SEASON_SCOPED_TABLES = [PORTAFOGLIO_STATE_TABLE, SALES_LINE_TABLE, SALES_HEADER_EXT_TABLE];
+
+/**
+ * Headers per page. Each page also writes its lines and extensions in the same transaction: the prod
+ * replica holds 11 lines per order on average, 34 at the 95th percentile and 230 at most (2026-12-05).
+ */
+const HEADER_CHUNK = 1_000;
+
+/** A NAV `Code[20]` key: document and item numbers. */
+const CODE_20 = mssql.NVarChar(20);
 
 // ─── Per-table sync functions ─────────────────────────────────────────────────
 
@@ -48,8 +74,26 @@ function syncSalesHeader(
   seasons: string[],
   logger: Logger,
 ): Promise<TableSyncStats> {
+  const lineSpec = salesLineSpec(co, seasons);
+  const extSpec = salesHeaderExtSpec(co, seasons);
   return syncIncremental(pool, prisma, logger, {
-    table: 'nav_pf_sales_header',
+    table: PORTAFOGLIO_STATE_TABLE,
+    scope: seasons,
+    pageSize: HEADER_CHUNK,
+    // A header entering the scope (moved into an active season) has lines and an extension whose own
+    // rowversions may sit below their watermarks: read the page's children again, whatever their
+    // rowversion. Their own watermarks do not move: those still follow edits to a line alone.
+    pageExtras: async headers => {
+      const docNos = headers.map(h => String(h['no_']));
+      const [lines, exts] = await Promise.all([
+        fetchByKeys(pool, lineSpec, 'sl.[Document No_]', docNos, CODE_20),
+        fetchByKeys(pool, extSpec, 'she.[Document No_]', docNos, CODE_20),
+      ]);
+      return async tx => {
+        await bulkUpsert(tx, lineSpec.table, lineSpec.pk, lines);
+        await bulkUpsert(tx, extSpec.table, extSpec.pk, exts);
+      };
+    },
     pk: ['no_'],
     rowversionColumn: 'sh.[timestamp]',
     select: `
@@ -110,15 +154,10 @@ function syncSalesHeader(
   });
 }
 
-function syncSalesLines(
-  pool: mssql.ConnectionPool,
-  co: string,
-  prisma: PrismaClient,
-  seasons: string[],
-  logger: Logger,
-): Promise<TableSyncStats> {
-  return syncIncremental(pool, prisma, logger, {
-    table: 'nav_pf_sales_line',
+function salesLineSpec(co: string, seasons: string[]): IncrementalSyncSpec {
+  return {
+    table: SALES_LINE_TABLE,
+    scope: seasons,
     pk: ['documentType', 'documentNo', 'lineNo'],
     rowversionColumn: 'sl.[timestamp]',
     select: `
@@ -172,18 +211,13 @@ function syncSalesLines(
       return `sl.[Type] IN (19, 20)
         AND sh.[Selling Season Code] IN (${inClause})`;
     },
-  });
+  };
 }
 
-function syncSalesHeaderExt(
-  pool: mssql.ConnectionPool,
-  co: string,
-  prisma: PrismaClient,
-  seasons: string[],
-  logger: Logger,
-): Promise<TableSyncStats> {
-  return syncIncremental(pool, prisma, logger, {
-    table: 'nav_pf_sales_header_ext',
+function salesHeaderExtSpec(co: string, seasons: string[]): IncrementalSyncSpec {
+  return {
+    table: SALES_HEADER_EXT_TABLE,
+    scope: seasons,
     pk: ['documentType', 'documentNo'],
     rowversionColumn: 'she.[timestamp]',
     select: `
@@ -203,16 +237,11 @@ function syncSalesHeaderExt(
       const inClause = bindInClause(req, 's', seasons, mssql.NVarChar(10));
       return `sh.[Selling Season Code] IN (${inClause})`;
     },
-  });
+  };
 }
 
-function syncItems(
-  pool: mssql.ConnectionPool,
-  co: string,
-  prisma: PrismaClient,
-  logger: Logger,
-): Promise<TableSyncStats> {
-  return syncIncremental(pool, prisma, logger, {
+function itemSpec(co: string): IncrementalSyncSpec {
+  return {
     table: 'nav_pf_item',
     pk: ['no_'],
     rowversionColumn: 'i.[timestamp]',
@@ -264,7 +293,31 @@ function syncItems(
             AND sl.[Type] IN (19, 20)
         )
       )`,
-  });
+  };
+}
+
+/**
+ * Items a replicated line references that the replica lacks: an item ordered for the first time on
+ * a new line keeps its own rowversion, possibly below the item watermark. Derived from the replica
+ * itself, so a run that fails here is simply redone next time. Returns the rows written.
+ */
+async function backfillItems(
+  pool: mssql.ConnectionPool,
+  co: string,
+  prisma: PrismaClient,
+  logger: Logger,
+): Promise<number> {
+  const spec = itemSpec(co);
+  const missing = await prisma.$queryRaw<{ no_: string }[]>(Prisma.sql`
+    SELECT DISTINCT l."no_" FROM "nav_pf_sales_line" l
+    WHERE l."no_" <> '' AND NOT EXISTS (SELECT 1 FROM "nav_pf_item" i WHERE i."no_" = l."no_")`);
+  if (!missing.length) return 0;
+
+  const rows = await fetchByKeys(pool, spec, 'i.[No_]', missing.map(m => m.no_), CODE_20);
+  await bulkUpsert(prisma, spec.table, spec.pk, rows);
+  // A key NAV's Item does not hold stays missing and is asked again next run: bounded by their count.
+  logger.debug({ referenced: missing.length, written: rows.length }, 'nav-pf item backfill done');
+  return rows.length;
 }
 
 function syncCustomers(
@@ -395,10 +448,10 @@ async function syncDatePrenotazione(
 
   let totalRows = 0;
 
-  for (let i = 0; i < docNos.length; i += DOC_BATCH) {
-    const batch = docNos.slice(i, i + DOC_BATCH);
+  for (let i = 0; i < docNos.length; i += KEY_BATCH) {
+    const batch = docNos.slice(i, i + KEY_BATCH);
     const req = createSyncRequest(pool, NAV_LONG_QUERY_TIMEOUT_MS);
-    const inClause = bindInClause(req, 'd', batch, mssql.NVarChar(20));
+    const inClause = bindInClause(req, 'd', batch, CODE_20);
 
     const result = await req.query<Record<string, unknown>>(`
       SELECT
@@ -438,10 +491,10 @@ async function syncDdtPicking(
 
   let totalRows = 0;
 
-  for (let i = 0; i < docNos.length; i += DOC_BATCH) {
-    const batch = docNos.slice(i, i + DOC_BATCH);
+  for (let i = 0; i < docNos.length; i += KEY_BATCH) {
+    const batch = docNos.slice(i, i + KEY_BATCH);
     const req = createSyncRequest(pool, NAV_LONG_QUERY_TIMEOUT_MS);
-    const inClause = bindInClause(req, 'd', batch, mssql.NVarChar(20));
+    const inClause = bindInClause(req, 'd', batch, CODE_20);
 
     const result = await req.query<Record<string, unknown>>(`
       SELECT
@@ -486,8 +539,10 @@ async function syncDdtPicking(
 
 /**
  * Runs a full NAV → PostgreSQL sync cycle for all order portfolio tables.
- * Skips the run, with no error, if no active seasons are found. A table that fails does not stop
- * the others, but fails the run: its message is in `error`.
+ * With no active season it queries NAV for nothing and returns with no error, after recording the
+ * empty scope. A table that fails does not stop the others, but fails the run: its message is in
+ * `error`. Only a run with no failure records its seasons as `completedScope`, which the portfolio
+ * report reads to choose the replica over NAV.
  *
  * @param pool - Already-connected mssql connection pool.
  * @param company - Raw NAV company name (e.g. 'NewEra') — sanitized internally.
@@ -512,6 +567,23 @@ export async function syncPortafoglioNow(
   });
   const seasonCodes = activeSeasonsRaw.map(s => s.code);
 
+  try {
+    // A season outside this run stops counting as completed now, whatever the run's outcome: its
+    // replica rows no longer follow NAV, and it must be read again before the report serves it.
+    const state = await prisma.navPfSyncState.findUnique({ where: { tableName: PORTAFOGLIO_STATE_TABLE } });
+    const stillCovered = state?.completedScope.filter(code => seasonCodes.includes(code)) ?? [];
+    if (state && stillCovered.length < state.completedScope.length) {
+      await prisma.navPfSyncState.update({ where: { tableName: PORTAFOGLIO_STATE_TABLE }, data: { completedScope: stillCovered } });
+    }
+    // With no season the watermarks stay; the empty scope makes a season added back a scope change, read from 0.
+    if (!seasonCodes.length) {
+      await prisma.navPfSyncState.updateMany({ where: { tableName: { in: SEASON_SCOPED_TABLES } }, data: { scope: [] } });
+    }
+  } catch (err) {
+    log.error({ err }, 'nav-pf sync state not narrowed');
+    return { stats: [], totalDurationMs: Date.now() - t0, seasonCodes, error: toErrorMessage(err) };
+  }
+
   // Nothing to sync is not a failed sync: no error, or every interval would alert the admins.
   if (!seasonCodes.length) {
     log.warn('No active season — portfolio sync skipped');
@@ -530,9 +602,9 @@ export async function syncPortafoglioNow(
 
     // 2. Tables that depend on Sales Header + independent tables (in parallel)
     const parallel = await Promise.allSettled([
-      syncSalesLines(pool, co, prisma, seasonCodes, log),
-      syncSalesHeaderExt(pool, co, prisma, seasonCodes, log),
-      syncItems(pool, co, prisma, log),
+      syncIncremental(pool, prisma, log, salesLineSpec(co, seasonCodes)),
+      syncIncremental(pool, prisma, log, salesHeaderExtSpec(co, seasonCodes)),
+      syncIncremental(pool, prisma, log, itemSpec(co)),
       syncCustomers(pool, co, prisma, log),
       syncShipToAddress(pool, co, prisma, log),
       // Lookup tables via generic helper
@@ -560,6 +632,12 @@ export async function syncPortafoglioNow(
         failed(r.reason);
       }
     }
+
+    // After lines and items: it reads which line items the item replica still lacks.
+    await backfillItems(pool, co, prisma, log).catch((err: unknown) => {
+      log.error({ err }, 'nav-pf item backfill error');
+      failures.push(`nav_pf_item backfill: ${toErrorMessage(err)}`);
+    });
 
     // 3. Pre-aggregated (they depend on a populated nav_pf_sales_header).
     //    Doc numbers read once and shared between the two syncs.
@@ -592,6 +670,12 @@ export async function syncPortafoglioNow(
   if (failures.length > 0) {
     log.error({ totalRows, ms: total, tables: stats.length, failures }, 'nav-pf sync completed with failed tables');
     return { stats, totalDurationMs: total, seasonCodes, error: `${failures.length} tabelle non sincronizzate: ${failures.join('; ')}` };
+  }
+  try {
+    await prisma.navPfSyncState.update({ where: { tableName: PORTAFOGLIO_STATE_TABLE }, data: { completedScope: seasonCodes } });
+  } catch (err) {
+    log.error({ err }, 'nav-pf completed scope not recorded');
+    return { stats, totalDurationMs: total, seasonCodes, error: toErrorMessage(err) };
   }
   log.info({ totalRows, ms: total, tables: stats.length }, 'nav-pf sync completed');
 

@@ -16,7 +16,7 @@ import { z } from 'zod';
 import { versionLabel } from '@luke/core';
 import type { Role } from '@luke/core';
 import type { PrismaClient } from '@luke/db';
-import { createSyncRequest, getPool, queryPortafoglioOrdini, sanitizeCompany, queryPortafoglioFromPg, queryPortafoglioSalespersonCodes, queryKimoFromPg, queryKimoSalespersonCodes } from '@luke/nav';
+import { createSyncRequest, getPool, PORTAFOGLIO_STATE_TABLE, queryPortafoglioOrdini, sanitizeCompany, queryPortafoglioFromPg, queryPortafoglioSalespersonCodes, queryKimoFromPg, queryKimoSalespersonCodes } from '@luke/nav';
 
 import { appVersion } from '../lib/appVersion';
 import { exportTimestamp } from '../lib/export/xlsxStreaming';
@@ -73,15 +73,24 @@ async function salespersonOptions(prisma: PrismaClient, codes: string[]): Promis
 const REPLICA_TABLE_PREFIX = { portafoglio: 'nav_pf_', kimo: 'nav_kimo_' } as const;
 
 /**
- * Whether the replica holds the order portfolio for a brand and season: the report and its
- * salesperson filter read it when it does, NAV directly when it does not, so both use one source.
+ * Whether the replica holds the order portfolio for a brand and season: a portfolio sync covering
+ * the season has completed every step (`completedScope`, #107) and the replica holds an order header
+ * for the season and brand. The report and its salesperson filter read the replica when it does, NAV
+ * directly when it does not, so both use one source; a season still being read, or added since the
+ * last completed run, stays on NAV.
  */
 async function replicaHasPortafoglio(prisma: PrismaClient, seasonCode: string, trademarkCode: string) {
-  const header = await prisma.navPfSalesHeader.findFirst({
-    where: { sellingSeasonCode: seasonCode, shortcutDimension2Code: trademarkCode },
-    select: { no_: true },
-  });
-  return header !== null;
+  const [completed, header] = await Promise.all([
+    prisma.navPfSyncState.findFirst({
+      where: { tableName: PORTAFOGLIO_STATE_TABLE, completedScope: { has: seasonCode } },
+      select: { tableName: true },
+    }),
+    prisma.navPfSalesHeader.findFirst({
+      where: { sellingSeasonCode: seasonCode, shortcutDimension2Code: trademarkCode },
+      select: { no_: true },
+    }),
+  ]);
+  return completed !== null && header !== null;
 }
 
 /**

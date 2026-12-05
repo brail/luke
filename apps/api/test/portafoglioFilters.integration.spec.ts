@@ -9,7 +9,7 @@ import { randomUUID } from 'crypto';
 import { beforeAll, describe, expect, it } from 'vitest';
 
 import type { PrismaClient } from '@luke/db';
-import { queryPortafoglioFromPg } from '@luke/nav';
+import { PORTAFOGLIO_STATE_TABLE, queryPortafoglioFromPg } from '@luke/nav';
 
 import { createCallerAs, setupTestDb } from './helpers';
 
@@ -80,6 +80,10 @@ beforeAll(async () => {
   await prisma.navPfSalesperson.createMany({
     data: [...new Set(orders.map(o => o.sp).filter(Boolean))].map(code => ({ code, name: `Agent ${code}` })),
   });
+  // A portfolio sync covering the three seasons completed: the report reads the replica for them (#107).
+  await prisma.navPfSyncState.create({
+    data: { tableName: PORTAFOGLIO_STATE_TABLE, completedScope: [SEASON_1, SEASON_2, SEASON_3] },
+  });
 });
 
 const filterCodes = async (seasonId: string) =>
@@ -104,5 +108,16 @@ describe('portafoglio.getFilters — salespersons', () => {
     // The replica holds an order for season 3, so the report reads it, not NAV: an empty list, not
     // the NAV headers (with no NAV configured, the NAV path would refuse instead).
     expect(await filterCodes(season3Id)).toEqual([]);
+  });
+
+  it('reads NAV for a season the replica holds until a sync covering it has completed', async () => {
+    const completed = { where: { tableName: PORTAFOGLIO_STATE_TABLE } };
+    await prisma.navPfSyncState.update({ ...completed, data: { completedScope: [SEASON_1, SEASON_2] } });
+    try {
+      // The NAV path, here with no NAV configured.
+      await expect(filterCodes(season3Id)).rejects.toMatchObject({ code: 'PRECONDITION_FAILED' });
+    } finally {
+      await prisma.navPfSyncState.update({ ...completed, data: { completedScope: [SEASON_1, SEASON_2, SEASON_3] } });
+    }
   });
 });

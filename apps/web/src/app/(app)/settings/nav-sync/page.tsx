@@ -284,7 +284,7 @@ function PortafoglioSyncTab() {
                 <thead>
                   <tr className="border-b bg-muted/50">
                     <th className="px-3 py-2 text-left font-medium text-muted-foreground">Tabella</th>
-                    <th className="px-3 py-2 text-right font-medium text-muted-foreground">Righe</th>
+                    <th className="px-3 py-2 text-right font-medium text-muted-foreground">Righe ultimo sync</th>
                     <th className="px-3 py-2 text-right font-medium text-muted-foreground">Durata</th>
                     <th className="px-3 py-2 text-right font-medium text-muted-foreground">Ultimo sync</th>
                   </tr>
@@ -383,7 +383,7 @@ function KimoSyncTab() {
                 <thead>
                   <tr className="border-b bg-muted/50">
                     <th className="px-3 py-2 text-left font-medium text-muted-foreground">Tabella</th>
-                    <th className="px-3 py-2 text-right font-medium text-muted-foreground">Righe</th>
+                    <th className="px-3 py-2 text-right font-medium text-muted-foreground">Righe ultimo sync</th>
                     <th className="px-3 py-2 text-right font-medium text-muted-foreground">Durata</th>
                     <th className="px-3 py-2 text-right font-medium text-muted-foreground">Ultimo sync</th>
                   </tr>

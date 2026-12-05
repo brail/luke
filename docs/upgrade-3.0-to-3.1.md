@@ -48,6 +48,12 @@ What 3.1 changes for the operator so far:
   session per address (ADR-051). The numbers are the optional `rateLimit.global` key; without it the
   defaults apply. A refused request answers `TOO_MANY_REQUESTS` with the seconds to wait
   (`retryAfterSeconds`; the old `statusCode`/`retryAfter` body is gone). Nothing to run.
+- **The NAV replicas are read again once.** The migration sets every order-portfolio and KIMO
+  replica position to 0, so the first syncs after the update read those tables in full (rows are
+  updated, none removed; `docs/nav-integration.md`, "Order-portfolio and KIMO replicas"). Until the
+  first portfolio sync completes, the portfolio Excel export and its salesperson filter read NAV
+  directly. With the portfolio's automatic sync off, press `Aggiorna ora` in `Sincronizzazione NAV` ›
+  `Portafoglio Vendite` after the update; nothing else to run.
 - **Google Calendar sync failures are visible.** The `Google Workspace` settings page shows each
   sync operation's last success and last failure, and a failure notifies the administrators. In
   production, step 5 moves the sync to a dedicated mailbox.

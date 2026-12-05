@@ -13,11 +13,11 @@ import type { Logger } from 'pino';
 
 const logger = { child: () => logger, info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() } as unknown as Logger; // Only what the syncs call.
 
-const replicaPrisma = () =>
+const replicaPrisma = (seasons: string[] = ['FW27']) =>
   fakeReplicaPrisma(null, {
-    season: { findMany: vi.fn(async () => [{ code: 'FW27' }]) },
+    season: { findMany: vi.fn(async () => seasons.map(code => ({ code }))) },
     navPfSalesHeader: { findMany: vi.fn(async () => [{ no_: 'SO1' }]) },
-  }).prisma;
+  });
 
 const inWindow = (sql?: string) => sql?.includes('< CONVERT(binary(8), @rvMax) ORDER BY') ?? false;
 
@@ -25,17 +25,53 @@ describe('replica syncs', () => {
   it('portafoglio: six incremental tables in their window, every replica read under the long timeout', async () => {
     const { pool, replicaReads } = fakeNavPool();
 
-    const result = await syncPortafoglioNow(pool, 'ACME', replicaPrisma(), logger);
+    const result = await syncPortafoglioNow(pool, 'ACME', replicaPrisma().prisma, logger);
 
     expect(result.error).toBeUndefined();
     expect(replicaReads().filter(r => inWindow(r.sql))).toHaveLength(6);
     expect(replicaReads().every(r => timeoutOf(r) === NAV_LONG_QUERY_TIMEOUT_MS)).toBe(true);
   });
 
+  it('portafoglio: reads the lines and extensions of each header page again, by document number', async () => {
+    const { pool, replicaReads } = fakeNavPool([[{ no_: 'SO1', navRowversion: '5' }, { no_: 'SO2', navRowversion: '6' }]]);
+
+    await syncPortafoglioNow(pool, 'ACME', replicaPrisma().prisma, logger);
+
+    const byKey = replicaReads().filter(r => r.inputs['k0'] === 'SO1' && r.inputs['k1'] === 'SO2');
+    expect(byKey.map(r => r.sql?.match(/(sl|she)\.\[Document No_\] IN/)?.[1])).toEqual(['sl', 'she']);
+    expect(byKey.every(r => !r.sql?.includes('@rv'))).toBe(true);
+  });
+
+  it('portafoglio: records the run seasons as completed only when every step succeeded', async () => {
+    const ok = replicaPrisma(['FW27', 'SS28']);
+    await syncPortafoglioNow(fakeNavPool().pool, 'ACME', ok.prisma, logger);
+    expect(ok.update).toHaveBeenCalledWith({ where: { tableName: 'nav_pf_sales_header' }, data: { completedScope: ['FW27', 'SS28'] } });
+
+    const failing = replicaPrisma();
+    vi.mocked(failing.prisma.$queryRaw).mockRejectedValueOnce(new Error('backfill failed'));
+    const result = await syncPortafoglioNow(fakeNavPool().pool, 'ACME', failing.prisma, logger);
+    expect(result.error).toContain('backfill failed');
+    expect(failing.update).not.toHaveBeenCalled();
+  });
+
+  it('portafoglio: with no active season, records the empty scope and queries NAV for nothing', async () => {
+    const { pool, requests } = fakeNavPool();
+    const empty = replicaPrisma([]);
+
+    const result = await syncPortafoglioNow(pool, 'ACME', empty.prisma, logger);
+
+    expect(result.error).toBeUndefined();
+    expect(requests).toHaveLength(0);
+    expect(empty.updateMany).toHaveBeenCalledWith({
+      where: { tableName: { in: ['nav_pf_sales_header', 'nav_pf_sales_line', 'nav_pf_sales_header_ext'] } },
+      data: { scope: [] },
+    });
+  });
+
   it('kimo: two incremental tables in their window, under the long timeout', async () => {
     const { pool, replicaReads } = fakeNavPool();
 
-    const result = await syncKimoNow(pool, 'ACME', replicaPrisma(), logger);
+    const result = await syncKimoNow(pool, 'ACME', replicaPrisma().prisma, logger);
 
     expect(result.error).toBeUndefined();
     expect(replicaReads().filter(r => inWindow(r.sql))).toHaveLength(2);

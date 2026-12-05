@@ -356,11 +356,29 @@ analytics replicas, described below.
   manual sync calls `sales.statistics.portafoglio.triggerSync` or
   `sales.statistics.kimo.triggerSync`, which take the same lock and answer
   `CONFLICT` while a sync runs on any instance.
-- **Scope.** The portfolio sync reads the sales documents of the active seasons
-  only, and skips the run when no season is active. KIMO has no season filter.
+- **Scope.** The portfolio sync reads the sales documents (header, lines,
+  header extension) of the active seasons only. KIMO has no season filter.
+  Each of the three records in `scope` the seasons its rowversion covers: when
+  a season becomes active, the table is read again from rowversion 0, so the
+  orders it already held are not left below the position. With no active
+  season the run queries NAV for nothing and records an empty scope, keeping
+  the positions; a season activated again is then read from 0 too.
+- **Rows that enter through another table.** Every page of sales headers also
+  reads that page's lines and extensions again by document number, whatever
+  their rowversion: a header moved into an active season brings lines whose own
+  rowversion is below the lines' position. After the lines, the items they
+  reference that the item replica lacks are fetched by number (an article
+  ordered again on a new line keeps its old rowversion); an item NAV does not
+  hold is asked again on the next run.
 - **Position.** Each table's last SQL Server rowversion is kept in
   `nav_pf_sync_state`, keyed by the PostgreSQL table name (`nav_pf_*` or
-  `nav_kimo_*`); the portfolio's small lookup tables are re-read in full. A run
+  `nav_kimo_*`); the portfolio's small lookup tables are re-read in full. Each
+  page — 1 000 sales headers with their lines and extensions, or 3 000 rows of
+  the other tables — is written with its position in one PostgreSQL
+  transaction (120 s timeout): a run that stops keeps the pages it committed
+  and the next one resumes after them. `rowCount` (`Righe ultimo sync`) is the
+  number of rows the table's own read wrote in the last run (lines and
+  extensions read again through their headers are not counted). A run
   reads the rows above that rowversion and below `MIN_ACTIVE_ROWVERSION()` taken
   when the run starts, so a transaction still open in NAV cannot commit a row
   below the new position. Two consequences: a transaction left open in NAV holds
@@ -376,8 +394,12 @@ analytics replicas, described below.
   for the master-data sync and the settings previews, 15 s for the salesperson
   fallback.
 - **Reads.** Statistics and the KIMO report read only the replicas. The
-  portfolio Excel export and the salesperson filter fall back to NAV when the
-  replica holds no row for the season and brand (`apps/api/src/routers/sales.ts`).
+  portfolio Excel export and the salesperson filter read the replica for a
+  season only when the last portfolio run that completed every step covered it
+  (`completedScope` on the `nav_pf_sales_header` row) and the replica holds an
+  order header for the season and brand; otherwise they read NAV
+  (`apps/api/src/routers/sales.ts`). A season activated since stays on NAV
+  until a run covering it completes.
 
 ### Collection Layout — vendor combobox
 

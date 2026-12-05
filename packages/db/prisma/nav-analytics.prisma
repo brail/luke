@@ -6,14 +6,18 @@
 // Updated by the sync service (background every 5 min + manual trigger).
 // NO soft-delete, NO local entity: these are pure read-only replicas for the app.
 
-/// Sync state tracker per NAV portfolio table. navRowversion = CONVERT(BIGINT, MAX(timestamp)) from last SQL Server sync. 0 for full-refresh tables.
+/// Sync state tracker per NAV replica table (nav_pf_* and nav_kimo_*), written after every committed page of an incremental table.
 model NavPfSyncState {
   /// Table name used as PK (e.g. "nav_pf_sales_header").
   tableName      String    @id
-  /// Last NAV rowversion processed. 0 for full-refresh tables (date_prenotazione, ddt_picking).
+  /// Last NAV rowversion processed. 0 for full-refresh tables (lookups, date_prenotazione, ddt_picking).
   lastRowversion BigInt    @default(0)
+  /// Season codes `lastRowversion` covers, on the season-scoped tables (sales header, line, header extension); empty elsewhere. A run whose active seasons are not all here reads the table again from 0.
+  scope          String[]  @default([])
+  /// Season codes of the last portfolio run that completed every step without error; meaningful on the sales-header row only. The portfolio report reads the replica for a season only when it is here.
+  completedScope String[]  @default([])
   lastSyncedAt   DateTime?
-  /// Number of rows present after the last sync.
+  /// Number of rows written by the last sync.
   rowCount       Int       @default(0)
   /// Duration of the last sync in milliseconds.
   lastDurationMs Int?

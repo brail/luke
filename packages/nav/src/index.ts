@@ -22,7 +22,7 @@ export { queryPortafoglioFromPg, queryPortafoglioSalespersonCodes } from './quer
 export { queryKimoFromPg, queryKimoSalespersonCodes } from './queries/kimoPg.js';
 export type { KimoParams, KimoRow } from './queries/kimoPg.js';
 
-export { syncPortafoglioNow } from './sync/portafoglio.js';
+export { PORTAFOGLIO_STATE_TABLE, syncPortafoglioNow } from './sync/portafoglio.js';
 export type { PortafoglioSyncResult } from './sync/portafoglio.js';
 
 export { syncKimoNow } from './sync/kimo.js';
