@@ -1,4 +1,7 @@
-FROM node:24-alpine AS base
+# Alpine pinned: the floating `node:24-alpine` moved to Alpine 3.25, which no longer ships the
+# PostgreSQL 16 client the api image needs (servers run postgres:16). api and web share one OS
+# release. Moving on is a /luke-deps toolchain decision, not a tag drift.
+FROM node:24-alpine3.24 AS base
 # A tripwire, not a setting: what runs on the server must not depend on the process time zone, and
 # pinning it keeps the server from following whatever zone a host would inject. The browser renders
 # in its own zone.

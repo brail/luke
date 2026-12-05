@@ -1,4 +1,7 @@
-FROM node:24-alpine AS base
+# Alpine pinned: the floating `node:24-alpine` moved to Alpine 3.25, which no longer ships the
+# PostgreSQL 16 client the api image needs (servers run postgres:16). api and web share one OS
+# release. Moving on is a /luke-deps toolchain decision, not a tag drift.
+FROM node:24-alpine3.24 AS base
 # A tripwire, not a setting: nothing derives a day or a time from the process time zone — every one
 # is computed in a named zone, so a zone a host would inject changes nothing. The one exception is
 # the compiled `fix-allday-event-dates` script, which refuses to run unless started with an explicit
