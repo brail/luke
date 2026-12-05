@@ -174,7 +174,9 @@ A per-entity `isRunning` flag prevents overlapping scheduled runs of the same
 entity within one process, and a `SchedulerLock` row (`nav-sync:<entity>`) does
 the same across API instances. The manual sync (`integrations.nav.sync.run`)
 takes the same lock, and answers `CONFLICT` while a sync of that entity is
-running.
+running. The lock row expires after 15 minutes only if its holder dies: while a
+sync runs, the holder renews it every 5 minutes, so a sync longer than that
+keeps its exclusion.
 
 If `integrations.nav.host` is not configured, the scheduler skips the tick
 silently, without logging errors (expected behavior on a fresh install). It
@@ -349,9 +351,11 @@ analytics replicas, described below.
 - **Schedule.** Each has a `NavSyncFilter` row (`entity` `portafoglio` or
   `kimo`), created when its tab's schedule is saved (`Salva Configurazione`,
   `integrations.nav.sync.saveSyncSchedule`). Its scheduler reads `autoSyncEnabled`
-  and `intervalMinutes` on every tick and runs under a scheduler lock; `mode` and
-  `navNos` do not apply. The tab's manual sync calls
-  `sales.statistics.portafoglio.triggerSync` or `sales.statistics.kimo.triggerSync`.
+  and `intervalMinutes` on every tick and runs under a scheduler lock
+  (`portafoglio-sync`, `kimo-sync`); `mode` and `navNos` do not apply. The tab's
+  manual sync calls `sales.statistics.portafoglio.triggerSync` or
+  `sales.statistics.kimo.triggerSync`, which take the same lock and answer
+  `CONFLICT` while a sync runs on any instance.
 - **Scope.** The portfolio sync reads the sales documents of the active seasons
   only, and skips the run when no season is active. KIMO has no season filter.
 - **Position.** Each table's last SQL Server rowversion is kept in

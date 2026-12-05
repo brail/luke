@@ -200,16 +200,16 @@ const portafoglioRouter = router({
   triggerSync: protectedProcedure
     .use(requirePermission('sales:sync'))
     .mutation(async ({ ctx }) => {
-      if (isPortafoglioSyncRunning()) {
+      ctx.logger.info('sales.statistics.portafoglio.triggerSync: manual request');
+      // Under the scheduled sync's lock: busy while a sync runs here or on another instance.
+      const result = await triggerPortafoglioSyncNow();
+
+      if (result === 'busy') {
         throw new TRPCError({
           code: 'CONFLICT',
           message: 'Sync già in corso — attendere il completamento',
         });
       }
-
-      ctx.logger.info('sales.statistics.portafoglio.triggerSync: manual start');
-      const result = await triggerPortafoglioSyncNow();
-
       if (!result) {
         throw new TRPCError({
           code: 'PRECONDITION_FAILED',
@@ -403,16 +403,16 @@ const kimoRouter = router({
   triggerSync: protectedProcedure
     .use(requirePermission('sales:sync'))
     .mutation(async ({ ctx }) => {
-      if (isKimoSyncRunning()) {
+      ctx.logger.info('sales.statistics.kimo.triggerSync: manual request');
+      // Under the scheduled sync's lock: busy while a sync runs here or on another instance.
+      const result = await triggerKimoSyncNow();
+
+      if (result === 'busy') {
         throw new TRPCError({
           code: 'CONFLICT',
           message: 'Sync KIMO già in corso — attendere il completamento',
         });
       }
-
-      ctx.logger.info('sales.statistics.kimo.triggerSync: manual start');
-      const result = await triggerKimoSyncNow();
-
       if (!result) {
         throw new TRPCError({
           code: 'PRECONDITION_FAILED',

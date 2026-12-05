@@ -43,6 +43,10 @@ vi.mock('../src/lib/schedulerLock', () => ({
     await lockCheck();
     return run();
   },
+  runManually: async (_prisma: unknown, _name: string, run: () => Promise<unknown>) => {
+    await lockCheck();
+    return run();
+  },
 }));
 vi.mock('../src/lib/configManager', () => ({
   getConfig: vi.fn(async () => 'nav.example'),

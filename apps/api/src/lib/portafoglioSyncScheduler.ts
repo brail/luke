@@ -23,7 +23,7 @@ import { toErrorMessage } from './error';
 import { navLogger } from './logger';
 import { guardMaintenance } from './maintenanceMode';
 import { notifyAdmins, notifyDeduped, SYSTEM_FAILURE_DEDUP_MS } from './notifications';
-import { withSchedulerLock } from './schedulerLock';
+import { runManually, withSchedulerLock } from './schedulerLock';
 import { sseStore } from './sseStore';
 
 import type { FastifyInstance } from 'fastify';
@@ -83,12 +83,14 @@ async function _runSync(): Promise<PortafoglioSyncResult | null> {
 // ─── Public API ───────────────────────────────────────────────────────────────
 
 /**
- * Triggers an immediate portafoglio sync run.
+ * Triggers an immediate portafoglio sync run, under the same lock as the scheduled one, so a manual
+ * run never overlaps a run on another instance (#107).
  *
- * @returns Sync result, or `null` if a sync is already in progress or NAV is not configured.
+ * @returns Sync result; `'busy'` if a sync holds the lock, here or on another instance; `null` if
+ *   NAV is not configured, the sync threw, or its lock could not be taken or released.
  */
-export async function triggerPortafoglioSyncNow(): Promise<PortafoglioSyncResult | null> {
-  return _runSync();
+export async function triggerPortafoglioSyncNow(): Promise<PortafoglioSyncResult | null | 'busy'> {
+  return _prisma ? runManually(_prisma, 'portafoglio-sync', _runSync) : null;
 }
 
 /** Returns `true` if a portafoglio sync is currently in progress. */

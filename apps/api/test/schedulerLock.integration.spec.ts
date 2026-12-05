@@ -6,9 +6,9 @@
  * mutual exclusion actually works — hence the integration tier, not unit.
  */
 
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 
-import { withSchedulerLock } from '../src/lib/schedulerLock';
+import { LOCK_RENEW_EVERY_MS, withSchedulerLock } from '../src/lib/schedulerLock';
 
 import { setupTestDb } from './helpers';
 
@@ -97,6 +97,60 @@ describe('withSchedulerLock', () => {
     finishFirst();
     await first;
     expect(await withSchedulerLock(testPrisma, 'backup', second)()).toBe('done');
+  });
+
+  describe('lease renewal while the tick runs (#107)', () => {
+    // Only the renewal interval is faked: Prisma's own timers and `Date` stay real.
+    beforeEach(() => {
+      vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    });
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    /** Starts a tick that runs until `finish` is called, once this process holds the lock. */
+    async function startLongTick() {
+      let finish!: () => void;
+      const running = withSchedulerLock(testPrisma, 'backup', () => new Promise<void>(resolve => { finish = resolve; }))();
+      await vi.waitFor(() => expect(finish).toBeDefined());
+      return { running, finish: () => finish() };
+    }
+
+    /** Fires one renewal and waits for its statement to settle. */
+    async function renewOnce() {
+      const statements = vi.spyOn(testPrisma, '$executeRaw');
+      await vi.advanceTimersByTimeAsync(LOCK_RENEW_EVERY_MS);
+      await vi.waitFor(() => expect(statements).toHaveBeenCalled());
+      await statements.mock.results[0]?.value;
+      statements.mockRestore();
+    }
+
+    it('pushes expiresAt forward, then releases the row when the tick ends', async () => {
+      const { running, finish } = await startLongTick();
+      // As if most of the TTL had already gone by.
+      await testPrisma.schedulerLock.update({ where: { name: 'backup' }, data: { expiresAt: new Date(Date.now() + 1000) } });
+
+      await renewOnce();
+
+      const row = await testPrisma.schedulerLock.findUniqueOrThrow({ where: { name: 'backup' } });
+      expect(row.expiresAt.getTime()).toBeGreaterThan(Date.now() + 10 * 60_000);
+      finish();
+      await running;
+      expect(await testPrisma.schedulerLock.count()).toBe(0);
+    });
+
+    it('neither renews nor deletes a lease another holder took mid-run', async () => {
+      const { running, finish } = await startLongTick();
+      const theirs = new Date(Date.now() + 60_000);
+      await testPrisma.schedulerLock.update({ where: { name: 'backup' }, data: { heldBy: 'other-instance', expiresAt: theirs } });
+
+      await renewOnce();
+      finish();
+      await running;
+
+      const row = await testPrisma.schedulerLock.findUniqueOrThrow({ where: { name: 'backup' } });
+      expect(row).toMatchObject({ heldBy: 'other-instance', expiresAt: theirs });
+    });
   });
 
   it('locks on different names are independent (per-entity nav-sync runs do not serialize each other)', async () => {

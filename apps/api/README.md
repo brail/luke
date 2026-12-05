@@ -770,7 +770,7 @@ The pattern is a **one-way NAV → Luke sync**. Each entity has a `nav_*` replic
 
 Synchronized entities: **Vendor** (full sync), **Brand** (full sync), **Season** (full sync), **order portfolio** (`nav_pf_*` replica behind sales statistics), **KIMO** (`nav_kimo_*` replica behind the sales+returns report). Each entity is synced inside its own try/catch, so one failure does not block the others.
 
-Triggers: manually from `/settings/nav-sync` in the frontend — `integrations.nav.sync.run` for Vendor/Brand/Season, `sales.statistics.portafoglio.triggerSync` for the order portfolio, `sales.statistics.kimo.triggerSync` for KIMO — and through `navSyncScheduler.ts`, `portafoglioSyncScheduler.ts` and `kimoSyncScheduler.ts`. Their per-entity intervals are stored in `NavSyncFilter` rows. Every scheduled run takes a `SchedulerLock` row so two instances cannot sync the same entity concurrently.
+Triggers: manually from `/settings/nav-sync` in the frontend — `integrations.nav.sync.run` for Vendor/Brand/Season, `sales.statistics.portafoglio.triggerSync` for the order portfolio, `sales.statistics.kimo.triggerSync` for KIMO — and through `navSyncScheduler.ts`, `portafoglioSyncScheduler.ts` and `kimoSyncScheduler.ts`. Their per-entity intervals are stored in `NavSyncFilter` rows. Every run, scheduled or manual, takes a `SchedulerLock` row so two instances cannot sync the same entity concurrently.
 
 Table naming, NAV-side details and the decisions behind them: [`docs/nav-integration.md`](../../docs/nav-integration.md).
 <!-- luke-docs:end:nav -->

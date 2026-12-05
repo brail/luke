@@ -24,6 +24,13 @@ import type { FastifyInstance } from 'fastify';
 
 // ─── Mocks ────────────────────────────────────────────────────────────────────
 
+// The lock itself is proven against a real table (schedulerLock and replicaSyncTriggerLock
+// integration specs); here it only runs what it wraps.
+vi.mock('../schedulerLock', () => ({
+  withSchedulerLock: (_prisma: unknown, _name: string, run: () => Promise<unknown>) => () => run(),
+  runManually: (_prisma: unknown, _name: string, run: () => Promise<unknown>) => run(),
+}));
+
 const mockFastify = {
   addHook: vi.fn(),
   log: {
@@ -244,17 +251,6 @@ describe('portafoglioSyncScheduler', () => {
 
       // Might be null if not configured, but shouldn't error
       expect(result === null || typeof result === 'object').toBe(true);
-    });
-
-    it('should return null when sync is already running', async () => {
-      registerPortafoglioSyncScheduler(mockFastify, mockPrisma);
-
-      // Call twice rapidly (simulating concurrent call)
-      await triggerPortafoglioSyncNow();
-      await triggerPortafoglioSyncNow();
-
-      // Second call should return null if first is still running
-      // (This depends on actual sync implementation)
     });
   });
 

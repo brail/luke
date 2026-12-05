@@ -15,7 +15,10 @@
  * `expiresAt` is a crash-safety ceiling only: the normal path releases the lock explicitly in a
  * `finally` right after the tick completes (deleting the row, see `release`), so a slow tick never
  * blocks the next one — the TTL only matters if a process dies mid-tick without running that
- * `finally` (OOM, kill -9).
+ * `finally` (OOM, kill -9). While the tick runs, the holder renews it every third of the TTL, so a
+ * job longer than the TTL (a full NAV replica re-read) keeps its exclusion (#107). A wrapped job must
+ * therefore bound its own I/O (the NAV requests carry their `requestTimeout`): a job that hangs
+ * keeps its lease for as long as its process lives — as it already kept `runningHere` before.
  */
 
 import { randomUUID } from 'crypto';
@@ -23,10 +26,17 @@ import { randomUUID } from 'crypto';
 import { Prisma } from '@luke/db';
 import type { PrismaClient } from '@luke/db';
 
+import { rootLogger } from './logger';
+
 import type { Entity } from './navSyncScheduler';
 
 /** Crash-safety ceiling — see module docstring. Generous since normal-path release doesn't wait on it. */
 const LOCK_TTL_MS = 15 * 60 * 1000;
+
+/** How often a running holder pushes its `expiresAt` forward: three chances before the TTL lapses. */
+export const LOCK_RENEW_EVERY_MS = LOCK_TTL_MS / 3;
+
+const log = rootLogger.child({ module: 'scheduler-lock' });
 
 /** One random id per process — identifies which instance holds each lock (informational + safe release). */
 const INSTANCE_ID = randomUUID();
@@ -69,6 +79,21 @@ async function tryAcquire(prisma: PrismaClient, name: SchedulerName): Promise<bo
     RETURNING name
   `);
   return rows.length > 0;
+}
+
+/**
+ * Pushes the lease forward if this instance still holds it. Also revives a lease that lapsed with
+ * nobody taking it (`heldBy` is still ours); a lease another instance took is left alone.
+ */
+async function renew(prisma: PrismaClient, name: SchedulerName): Promise<void> {
+  // Raw SQL to stay on the database clock (`now()`) that `tryAcquire` compares `expiresAt` with.
+  const renewed = await prisma.$executeRaw(Prisma.sql`
+    UPDATE scheduler_locks
+    SET "expiresAt" = now() + ${LOCK_TTL_MS} * interval '1 millisecond'
+    WHERE name = ${name} AND "heldBy" = ${INSTANCE_ID}
+  `);
+  // The job cannot be interrupted safely, so it goes on — without exclusion from now on.
+  if (renewed === 0) log.error({ name }, 'Scheduler lock lost to another holder; the running job is no longer exclusive');
 }
 
 async function release(prisma: PrismaClient, name: SchedulerName): Promise<void> {
@@ -115,13 +140,39 @@ export function withSchedulerLock<T>(
     runningHere.add(name);
     try {
       if (!(await tryAcquire(prisma, name))) return undefined;
+      // A failed renewal is logged and retried at the next interval, well before the TTL lapses.
+      let renewing: Promise<void> | undefined;
+      const renewal = setInterval(() => {
+        renewing = renew(prisma, name).catch(err => log.error({ err, name }, 'Scheduler lock renewal failed'));
+      }, LOCK_RENEW_EVERY_MS);
+      renewal.unref();
       try {
         return await tick();
       } finally {
+        clearInterval(renewal);
+        // A renewal still in flight would otherwise find the row released and report it lost.
+        await renewing;
         await release(prisma, name);
       }
     } finally {
       runningHere.delete(name);
     }
   };
+}
+
+/**
+ * Runs a job on demand under its scheduler's lock, so a manual run never overlaps a scheduled one
+ * here or on another instance. `'busy'` while the lock is held; a lock that cannot be taken or
+ * released (the database is down) is logged and answered `null`, like a job that could not start.
+ */
+export async function runManually<T>(
+  prisma: PrismaClient,
+  name: SchedulerName,
+  job: () => Promise<T | null>,
+): Promise<T | null | 'busy'> {
+  const result = await withSchedulerLock(prisma, name, job)().catch((err: unknown) => {
+    log.error({ err, name }, 'Manual run could not take or release its scheduler lock');
+    return null;
+  });
+  return result === undefined ? 'busy' : result;
 }
