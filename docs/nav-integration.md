@@ -193,9 +193,8 @@ closes the pool only after the new values are committed (not on a company
 change alone), then opens the gate. While the gate is closed a manual sync
 or a NAV read answers `CONFLICT`
 (`Configurazione NAV in aggiornamento: riprova tra poco`) without taking a lock,
-the portfolio filters offer no salesperson, and a scheduled tick skips the run
-until the next tick. If the running users outlast the bound —
-a long replica run, or a portfolio export read straight from NAV — the save is
+and a scheduled tick skips the run until the next tick. If the running users
+outlast the bound — a long replica run — the save is
 refused before writing (`Sincronizzazione NAV in corso: riprova al termine`).
 The gate is per process: another API instance closes its own pool when it reads
 the new settings.
@@ -435,16 +434,26 @@ analytics replicas, described below.
   replicated stay, since every table write is an upsert (only the
   reconciliation above removes rows).
 - **Timeouts.** Each NAV request carries its own `requestTimeout`: 300 s for the
-  replica reads and the portfolio statistics query (it takes 3–4 minutes), 60 s
-  for the master-data sync and the settings previews, 15 s for the salesperson
-  fallback.
-- **Reads.** Statistics and the KIMO report read only the replicas. The
-  portfolio Excel export and the salesperson filter read the replica for a
-  season only when the last portfolio run that completed every step covered it
-  (`completedScope` on the `nav_pf_sales_header` row) and the replica holds an
-  order header for the season and brand; otherwise they read NAV
-  (`apps/api/src/routers/sales.ts`). A season activated since stays on NAV
-  until a run covering it completes.
+  replica reads, 60 s for the master-data sync and the settings previews.
+- **Reads.** Statistics, the portfolio and KIMO Excel exports, their salesperson
+  filters and the dashboard's weekly sales read only the replicas, never NAV
+  (#253). They serve a season once the last portfolio run that completed every
+  step covered it (`completedScope` on the `nav_pf_sales_header` row,
+  `portafoglioSeasonState`); a brand with no order in such a season is an
+  empty report. Before that the exports refuse with a text saying the data is not
+  synced yet, the filters show it and offer no salesperson, and the widget says
+  the data is being updated; the page and the widget ask again every minute. An
+  inactive season is refused with its own text: the sync covers only active
+  seasons. KIMO's baskets have no completion record of their own: the gate
+  covers its orders half.
+- **Which lines the portfolio reads.** As NAV's own report: a line counts only
+  when its colour exists in the line's variant group, its item exists with the
+  colour in the item's variant group, and a SKU (configurator relation 3) of the
+  model has the colour; a line naming a SKU is not read as its model. Item
+  attributes are the item's own; carry-over and must-buy come from the lowest SKU
+  number of the model and colour. Two smaller differences from SQL Server
+  remain: PostgreSQL compares codes case- and trailing-space-sensitively, and
+  stores quantities and amounts as floating point.
 
 ### Collection Layout — vendor combobox
 

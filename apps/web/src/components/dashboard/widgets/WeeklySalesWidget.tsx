@@ -5,6 +5,7 @@ import { formatCalendarDate } from '@luke/core';
 import { useAppContext } from '../../../contexts/AppContextProvider';
 import { useFormatDate } from '../../../hooks/useFormatDate';
 import { trpc } from '../../../lib/trpc';
+import { getTrpcErrorMessage } from '../../../lib/trpcErrorMessages';
 import { cn } from '../../../lib/utils';
 import { Card, CardContent, CardHeader, CardTitle } from '../../ui/card';
 import { Skeleton } from '../../ui/skeleton';
@@ -13,15 +14,19 @@ import { Skeleton } from '../../ui/skeleton';
  * Dashboard widget showing a 7-day bar chart of order counts for the active brand/season context.
  *
  * Today's bar is highlighted with `bg-foreground`. Renders a placeholder when the context is
- * not active or no data is available. Fetches from `dashboard.getWeeklySales`.
+ * not active or no data is available, and a notice while the season's sales sync has not completed
+ * (asked again every minute) or for an inactive season, which never syncs. Fetches from
+ * `dashboard.getWeeklySales`.
  */
 export function WeeklySalesWidget() {
   const { brand, season } = useAppContext();
   const enabled = !!brand?.id && !!season?.id;
-  const { data, isLoading } = trpc.dashboard.getWeeklySales.useQuery(
+  const { data: weekly, isLoading, error } = trpc.dashboard.getWeeklySales.useQuery(
     { brandId: brand?.id ?? '', seasonId: season?.id ?? '' },
-    { enabled },
+    // The query argument, never this call's own `data`, which does not exist yet when this is read.
+    { enabled, refetchInterval: query => (query.state.data?.state === 'pending' ? 60_000 : false) },
   );
+  const data = weekly?.state === 'ready' ? weekly.days : undefined;
 
   // The bars are the business zone's last seven days; "Oggi" marks the one that is today for the
   // reader, in the profile zone the dashboard header uses — none, while the two zones disagree.
@@ -41,6 +46,16 @@ export function WeeklySalesWidget() {
               <Skeleton key={i} className="flex-1 rounded-sm" style={{ height: `${[60, 40, 80, 50, 70, 45, 65][i]}%` }} />
             ))}
           </div>
+        ) : error && !weekly ? (
+          <p className="text-sm text-destructive">
+            {getTrpcErrorMessage(error, { INTERNAL_SERVER_ERROR: 'Impossibile caricare le vendite settimanali' })}
+          </p>
+        ) : weekly?.state === 'pending' ? (
+          <p className="text-sm text-muted-foreground">
+            Dati in aggiornamento: la sincronizzazione della stagione non è ancora completa.
+          </p>
+        ) : weekly?.state === 'inactive' ? (
+          <p className="text-sm text-muted-foreground">La stagione non è attiva: nessun dato di vendita.</p>
         ) : !data || data.length === 0 ? (
           <p className="text-sm text-muted-foreground">Nessun dato disponibile per il contesto corrente.</p>
         ) : (

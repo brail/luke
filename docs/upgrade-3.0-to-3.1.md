@@ -51,8 +51,10 @@ What 3.1 changes for the operator so far:
 - **The NAV replicas are read again once.** The migration sets every order-portfolio and KIMO
   replica position to 0, so the first syncs after the update read those tables in full (rows are
   updated, none removed; `docs/nav-integration.md`, "Order-portfolio and KIMO replicas"). Until the
-  first portfolio sync completes, the portfolio Excel export and its salesperson filter read NAV
-  directly. With the portfolio's automatic sync off, press `Aggiorna ora` in `Sincronizzazione NAV` ›
+  first portfolio sync completes, the portfolio and KIMO Excel exports refuse with a text saying the
+  data is not synced yet, their salesperson filters offer nobody, and the dashboard's weekly sales
+  say the data is being updated: Luke no longer reads NAV directly for them (#253). With the
+  portfolio's automatic sync off, press `Aggiorna ora` in `Sincronizzazione NAV` ›
   `Portafoglio Vendite` after the update; nothing else to run.
 - **Google Calendar sync failures are visible.** The `Google Workspace` settings page shows each
   sync operation's last success and last failure, and a failure notifies the administrators. In

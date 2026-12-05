@@ -16,7 +16,7 @@ import { z } from 'zod';
 import { versionLabel } from '@luke/core';
 import type { Role } from '@luke/core';
 import type { PrismaClient } from '@luke/db';
-import { createSyncRequest, getPool, PORTAFOGLIO_STATE_TABLE, queryPortafoglioOrdini, sanitizeCompany, queryPortafoglioFromPg, queryPortafoglioSalespersonCodes, queryKimoFromPg, queryKimoSalespersonCodes } from '@luke/nav';
+import { portafoglioSeasonState, queryPortafoglioFromPg, queryPortafoglioSalespersonCodes, queryKimoFromPg, queryKimoSalespersonCodes, type PortafoglioSeasonState } from '@luke/nav';
 
 import { appVersion } from '../lib/appVersion';
 import { exportTimestamp } from '../lib/export/xlsxStreaming';
@@ -24,9 +24,7 @@ import {
   triggerKimoSyncNow,
   isKimoSyncRunning,
 } from '../lib/kimoSyncScheduler';
-import { navLogger } from '../lib/logger';
-import { logNavQueryFailure, navQueryFailed, onNavPool, readNavConfig } from '../lib/navConfig';
-import { NAV_POOL_CLOSED, runOnNavPool } from '../lib/navPoolGate';
+import { onNavPool } from '../lib/navConfig';
 import { requirePermission } from '../lib/permissions';
 import {
   triggerPortafoglioSyncNow,
@@ -74,24 +72,50 @@ async function salespersonOptions(prisma: PrismaClient, codes: string[]): Promis
 const REPLICA_TABLE_PREFIX = { portafoglio: 'nav_pf_', kimo: 'nav_kimo_' } as const;
 
 /**
- * Whether the replica holds the order portfolio for a brand and season: a portfolio sync covering
- * the season has completed every step (`completedScope`, #107) and the replica holds an order header
- * for the season and brand. The report and its salesperson filter read the replica when it does, NAV
- * directly when it does not, so both use one source; a season still being read, or added since the
- * last completed run, stays on NAV.
+ * Why the replica cannot serve a season's sales reports yet, with the text the user reads. Exported
+ * only because the router's emitted declarations name it.
  */
-async function replicaHasPortafoglio(prisma: PrismaClient, seasonCode: string, trademarkCode: string) {
-  const [completed, header] = await Promise.all([
-    prisma.navPfSyncState.findFirst({
-      where: { tableName: PORTAFOGLIO_STATE_TABLE, completedScope: { has: seasonCode } },
-      select: { tableName: true },
-    }),
-    prisma.navPfSalesHeader.findFirst({
-      where: { sellingSeasonCode: seasonCode, shortcutDimension2Code: trademarkCode },
-      select: { no_: true },
-    }),
+export interface ReportUnavailable {
+  reason: Exclude<PortafoglioSeasonState, 'ready'>;
+  message: string;
+}
+
+type ReportSeason = { code: string; name: string; isActive: boolean };
+
+const UNAVAILABLE_TEXT: Record<ReportUnavailable['reason'], (seasonName: string) => string> = {
+  inactive: name => `La stagione ${name} non è attiva: il portafoglio si sincronizza solo per le stagioni attive.`,
+  pending: name =>
+    `I dati di ${name} non sono ancora sincronizzati. Riprova al termine della sincronizzazione ` +
+    'del portafoglio, oppure chiedi a un amministratore di avviarla da Sincronizzazione NAV › Aggiorna ora.',
+};
+
+/** Whether the sales reports can be served for a season, from the replica only (#253, owner #47 a). */
+async function reportUnavailable(prisma: PrismaClient, season: ReportSeason): Promise<ReportUnavailable | null> {
+  const state = await portafoglioSeasonState(prisma, season);
+  return state === 'ready' ? null : { reason: state, message: UNAVAILABLE_TEXT[state](season.name) };
+}
+
+/**
+ * What every sales report and filter reads first: the brand, if the caller may read it, the season,
+ * and whether the replica serves it yet. A download refuses an unavailable season with its text; a
+ * filter returns it.
+ */
+async function reportContext(
+  ctx: { prisma: PrismaClient; session: { user: { id: string; role: string } } },
+  input: { brandId: string; seasonId: string },
+) {
+  const [allowedBrands, brand, season] = await Promise.all([
+    getUserAllowedBrandIds(ctx.session.user.id, ctx.prisma, ctx.session.user.role as Role),
+    ctx.prisma.brand.findUnique({ where: { id: input.brandId }, select: { code: true, name: true } }),
+    ctx.prisma.season.findUnique({ where: { id: input.seasonId }, select: { code: true, name: true, isActive: true } }),
   ]);
-  return completed !== null && header !== null;
+  if (allowedBrands !== null && !allowedBrands.includes(input.brandId)) {
+    throw new TRPCError({ code: 'FORBIDDEN', message: 'Accesso al brand non consentito' });
+  }
+  if (!brand || !season) {
+    throw new TRPCError({ code: 'NOT_FOUND', message: 'Brand o stagione non trovati' });
+  }
+  return { brand, season, unavailable: await reportUnavailable(ctx.prisma, season) };
 }
 
 /**
@@ -124,82 +148,29 @@ async function replicaSyncState(prisma: PrismaClient, entity: keyof typeof REPLI
 
 const portafoglioRouter = router({
   /**
-   * Returns available filter options (salespersons) for the order portfolio of a brand+season: from the
-   * PG replica, exactly the salespersons the report can return (`queryPortafoglioSalespersonCodes`,
-   * #240); with the replica empty, from NAV headers directly (that path's row selection is #253's).
+   * Returns available filter options (salespersons) for the order portfolio of a brand+season: exactly
+   * the salespersons the report can return (`queryPortafoglioSalespersonCodes`, #240), or none with
+   * `unavailable` while the replica cannot serve the season (#253).
    *
    * @auth {sales:read}
    * @input {{ brandId: string (UUID), seasonId: string (UUID) }}
-   * @output {{ brand, season, salespersons: { code, name }[] }}
+   * @output {{ brand, season, salespersons: { code, name }[], unavailable: { reason: 'inactive' | 'pending', message } | null }}
    */
   getFilters: protectedProcedure
     .use(requirePermission('sales:read'))
     .input(portafoglioBaseInput)
     .query(async ({ input, ctx }) => {
-      const userId = ctx.session.user.id;
-      const [allowedBrands, brand, season] = await Promise.all([
-        getUserAllowedBrandIds(userId, ctx.prisma, ctx.session.user.role as Role),
-        ctx.prisma.brand.findUnique({ where: { id: input.brandId }, select: { code: true, name: true } }),
-        ctx.prisma.season.findUnique({ where: { id: input.seasonId }, select: { code: true, name: true } }),
-      ]);
-      if (allowedBrands !== null && !allowedBrands.includes(input.brandId)) {
-        throw new TRPCError({ code: 'FORBIDDEN', message: 'Accesso al brand non consentito' });
-      }
-      if (!brand || !season) {
-        throw new TRPCError({ code: 'NOT_FOUND', message: 'Brand o stagione non trovati' });
-      }
-
-      // From the replica when the report reads it, with the report's own conditions, so no
-      // salesperson is offered for an empty report (#240).
-      if (await replicaHasPortafoglio(ctx.prisma, season.code, brand.code)) {
-        const salespersonCodes = await queryPortafoglioSalespersonCodes(ctx.prisma, {
-          seasonCode: season.code,
-          trademarkCode: brand.code,
-        });
-        return {
-          brand: { code: brand.code, name: brand.name },
-          season: { code: season.code, name: season.name },
-          salespersons: await salespersonOptions(ctx.prisma, salespersonCodes),
-        };
-      }
-
-      // Fallback: direct NAV if replica has no data yet. The configuration is read outside the
-      // `try`: an incomplete or unreadable one is the admin's to fix, not an unreachable server.
-      // While a change of the NAV settings holds the pool gate, no salesperson is offered, as when
-      // NAV does not answer.
-      const noSalespersons = {
+      const { brand, season, unavailable } = await reportContext(ctx, input);
+      // With the report's own conditions, so no salesperson is offered for an empty report (#240).
+      const salespersonCodes = unavailable
+        ? []
+        : await queryPortafoglioSalespersonCodes(ctx.prisma, { seasonCode: season.code, trademarkCode: brand.code });
+      return {
         brand: { code: brand.code, name: brand.name },
         season: { code: season.code, name: season.name },
-        salespersons: [],
+        salespersons: await salespersonOptions(ctx.prisma, salespersonCodes),
+        unavailable,
       };
-      const fromNav = await runOnNavPool(async () => {
-        const navConfig = await readNavConfig(ctx.prisma);
-        try {
-          const pool = await getPool(navConfig);
-          const co = sanitizeCompany(navConfig.company);
-
-          const request = createSyncRequest(pool, 15_000);
-          request.input('SeasonCode', season.code);
-          request.input('TrademarkCode', brand.code);
-
-          const result = await request.query<{ Code: string; Name: string }>(`
-            SELECT DISTINCT sp.Code, sp.Name
-            FROM [${co}$Sales Header] sh
-            LEFT JOIN [${co}$Salesperson_Purchaser] sp ON sh.[Salesperson Code] = sp.Code
-            WHERE sh.[Selling Season Code] = @SeasonCode
-              AND sh.[Shortcut Dimension 2 Code] = @TrademarkCode
-              AND sp.Code IS NOT NULL
-            ORDER BY sp.Name
-          `);
-
-          return { ...noSalespersons, salespersons: result.recordset.map(r => ({ code: r.Code, name: r.Name })) };
-        } catch (err) {
-          // Connection or query: an unreachable server, or credentials or a company NAV refuses.
-          logNavQueryFailure(ctx.logger, err, 'portafoglio getFilters');
-          return noSalespersons;
-        }
-      });
-      return fromNav === NAV_POOL_CLOSED ? noSalespersons : fromNav;
     }),
 
   /**
@@ -250,7 +221,8 @@ const portafoglioRouter = router({
     .query(({ ctx }) => replicaSyncState(ctx.prisma, 'portafoglio', isPortafoglioSyncRunning())),
 
   /**
-   * Generates and returns the order portfolio XLSX for a brand+season (base64-encoded); uses PG replica with NAV direct fallback.
+   * Generates and returns the order portfolio XLSX for a brand+season (base64-encoded) from the PG replica;
+   * PRECONDITION_FAILED while the replica cannot serve the season (#253).
    *
    * @auth {sales:read}
    * @input {{ brandId, seasonId, salespersonCode?, customerCode? }}
@@ -261,18 +233,8 @@ const portafoglioRouter = router({
     .use(withRateLimit('exportGeneration'))
     .input(portafoglioDownloadInput)
     .mutation(async ({ input, ctx }) => {
-      const userId = ctx.session.user.id;
-      const [allowedBrands, brand, season] = await Promise.all([
-        getUserAllowedBrandIds(userId, ctx.prisma, ctx.session.user.role as Role),
-        ctx.prisma.brand.findUnique({ where: { id: input.brandId }, select: { code: true, name: true } }),
-        ctx.prisma.season.findUnique({ where: { id: input.seasonId }, select: { code: true } }),
-      ]);
-      if (allowedBrands !== null && !allowedBrands.includes(input.brandId)) {
-        throw new TRPCError({ code: 'FORBIDDEN', message: 'Accesso al brand non consentito' });
-      }
-      if (!brand || !season) {
-        throw new TRPCError({ code: 'NOT_FOUND', message: 'Brand o stagione non trovati' });
-      }
+      const { brand, season, unavailable } = await reportContext(ctx, input);
+      if (unavailable) throw new TRPCError({ code: 'PRECONDITION_FAILED', message: unavailable.message });
 
       ctx.logger.info(
         {
@@ -284,46 +246,16 @@ const portafoglioRouter = router({
         'sales.statistics.portafoglio.download start',
       );
 
-      const pgHasData = await replicaHasPortafoglio(ctx.prisma, season.code, brand.code);
-
       const queryStart = Date.now();
-      let rows: Awaited<ReturnType<typeof queryPortafoglioFromPg>>;
-      let dataSource: 'pg' | 'nav';
-
-      if (pgHasData) {
-        // Query on data replicated in PostgreSQL (fast, optimized indexes)
-        dataSource = 'pg';
-        rows = await queryPortafoglioFromPg(ctx.prisma, {
-          seasonCode: season.code,
-          trademarkCode: brand.code,
-          salespersonCode: input.salespersonCode,
-          customerCode: input.customerCode,
-        });
-      } else {
-        // Fallback: direct NAV query (slow, no replica available)
-        ctx.logger.warn(
-          { brandCode: brand.code, seasonCode: season.code },
-          'Portafoglio PG replica empty — falling back to NAV directly',
-        );
-        dataSource = 'nav';
-        rows = await onNavPool(async () => {
-          const navConfig = await readNavConfig(ctx.prisma);
-          try {
-            const pool = await getPool(navConfig);
-            return await queryPortafoglioOrdini(pool, navConfig.company, {
-              seasonCode: season.code,
-              trademarkCode: brand.code,
-              salespersonCode: input.salespersonCode,
-              customerCode: input.customerCode,
-            }, navLogger);
-          } catch (err) {
-            throw navQueryFailed(ctx.logger, err, 'portafoglio download');
-          }
-        });
-      }
+      const rows = await queryPortafoglioFromPg(ctx.prisma, {
+        seasonCode: season.code,
+        trademarkCode: brand.code,
+        salespersonCode: input.salespersonCode,
+        customerCode: input.customerCode,
+      });
 
       const queryDurationMs = Date.now() - queryStart;
-      ctx.logger.info({ dataSource, rowCount: rows.length, queryDurationMs }, 'portafoglio download query done');
+      ctx.logger.info({ rowCount: rows.length, queryDurationMs }, 'portafoglio download query done');
 
       // Builds xlsx
       const sheetName = `${season.code}_${brand.code}`;
@@ -360,40 +292,28 @@ const portafoglioRouter = router({
 const kimoRouter = router({
   /**
    * Returns available filter options (salespersons) for the Kimo sales+basket report: exactly the
-   * salespersons the report can return for the brand and season (`queryKimoSalespersonCodes`).
+   * salespersons the report can return for the brand and season (`queryKimoSalespersonCodes`), or none
+   * with `unavailable` while the portfolio replica cannot serve the season (#253, L45).
    *
    * @auth {sales:read}
    * @input {{ brandId: string (UUID), seasonId: string (UUID) }}
-   * @output {{ brand, season, salespersons: { code, name }[] }}
+   * @output {{ brand, season, salespersons: { code, name }[], unavailable: { reason: 'inactive' | 'pending', message } | null }}
    */
   getFilters: protectedProcedure
     .use(requirePermission('sales:read'))
     .input(portafoglioBaseInput)
     .query(async ({ input, ctx }) => {
-      const userId = ctx.session.user.id;
-      const [allowedBrands, brand, season] = await Promise.all([
-        getUserAllowedBrandIds(userId, ctx.prisma, ctx.session.user.role as Role),
-        ctx.prisma.brand.findUnique({ where: { id: input.brandId }, select: { code: true, name: true } }),
-        ctx.prisma.season.findUnique({ where: { id: input.seasonId }, select: { code: true, name: true } }),
-      ]);
-      if (allowedBrands !== null && !allowedBrands.includes(input.brandId)) {
-        throw new TRPCError({ code: 'FORBIDDEN', message: 'Accesso al brand non consentito' });
-      }
-      if (!brand || !season) {
-        throw new TRPCError({ code: 'NOT_FOUND', message: 'Brand o stagione non trovati' });
-      }
-
+      const { brand, season, unavailable } = await reportContext(ctx, input);
       // Read with the report's own conditions, so no salesperson is offered for an empty report (#233).
-      const allCodes = await queryKimoSalespersonCodes(ctx.prisma, {
-        seasonCode: season.code,
-        trademarkCode: brand.code,
-      });
-      const salespersons = await salespersonOptions(ctx.prisma, allCodes);
+      const allCodes = unavailable
+        ? []
+        : await queryKimoSalespersonCodes(ctx.prisma, { seasonCode: season.code, trademarkCode: brand.code });
 
       return {
         brand:  { code: brand.code, name: brand.name },
         season: { code: season.code, name: season.name },
-        salespersons,
+        salespersons: await salespersonOptions(ctx.prisma, allCodes),
+        unavailable,
       };
     }),
 
@@ -455,18 +375,9 @@ const kimoRouter = router({
     .use(withRateLimit('exportGeneration'))
     .input(portafoglioDownloadInput)
     .mutation(async ({ input, ctx }) => {
-      const userId = ctx.session.user.id;
-      const [allowedBrands, brand, season] = await Promise.all([
-        getUserAllowedBrandIds(userId, ctx.prisma, ctx.session.user.role as Role),
-        ctx.prisma.brand.findUnique({ where: { id: input.brandId }, select: { code: true, name: true } }),
-        ctx.prisma.season.findUnique({ where: { id: input.seasonId }, select: { code: true } }),
-      ]);
-      if (allowedBrands !== null && !allowedBrands.includes(input.brandId)) {
-        throw new TRPCError({ code: 'FORBIDDEN', message: 'Accesso al brand non consentito' });
-      }
-      if (!brand || !season) {
-        throw new TRPCError({ code: 'NOT_FOUND', message: 'Brand o stagione non trovati' });
-      }
+      const { brand, season, unavailable } = await reportContext(ctx, input);
+      // KIMO's orders half reads the portfolio replica: served on the portfolio's completion (L45).
+      if (unavailable) throw new TRPCError({ code: 'PRECONDITION_FAILED', message: unavailable.message });
 
       ctx.logger.info(
         {

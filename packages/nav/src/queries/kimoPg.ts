@@ -14,7 +14,7 @@ import type { PrismaClient } from '@luke/db';
 
 import { PgParams } from './pgParams.js';
 
-import type { PortafoglioParams } from '../statistics/portafoglio.js';
+import type { PortafoglioParams } from './portafoglioPg.js';
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 

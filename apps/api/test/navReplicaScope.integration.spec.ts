@@ -2,8 +2,8 @@
  * The order-portfolio replica follows its season scope (#107, N2c): a season entering the scope is
  * read from rowversion 0; a header moved into scope brings lines and extensions below their own
  * watermarks; an item first referenced by a line is fetched by key; each header page commits with its
- * children and checkpoint in one transaction; and the report reads the replica for a season only once
- * a run covering it has completed every step (`completedScope`).
+ * children and checkpoint in one transaction; and the report serves a season only once a run covering
+ * it has completed every step (`completedScope`), pending until then (#253).
  *
  * NAV is an in-memory model answering the replica's queries by table, rowversion window and key list;
  * PostgreSQL is the real test database.
@@ -15,7 +15,7 @@ import pino from 'pino';
 import { beforeEach, describe, expect, it } from 'vitest';
 
 import type { PrismaClient } from '@luke/db';
-import { PORTAFOGLIO_STATE_TABLE, syncPortafoglioNow } from '@luke/nav';
+import { PORTAFOGLIO_STATE_TABLE, syncPortafoglioNow, type PortafoglioSeasonState } from '@luke/nav';
 
 import { createCallerAs, setupTestDb } from './helpers';
 
@@ -196,16 +196,10 @@ const headerState = () => prisma.navPfSyncState.findUniqueOrThrow({ where: { tab
 /** The `@rv` the run's first windowed sales-header read started from. */
 const headerStart = (sent: SentRead[]) => sent.find(r => r.table === 'Sales Header' && !r.keyed)?.inputs['rv'];
 
-/** Whether the salesperson filter answers from the replica: the NAV path refuses here, with no NAV configured. */
-async function readsReplica(seasonId: string): Promise<boolean> {
+/** What the salesperson filter answers for a season: served from the replica, or why not. */
+async function availability(seasonId: string): Promise<PortafoglioSeasonState> {
   const caller = (await createCallerAs('admin')).sales.statistics.portafoglio;
-  return caller.getFilters({ brandId, seasonId }).then(
-    () => true,
-    (err: { code?: string }) => {
-      expect(err.code).toBe('PRECONDITION_FAILED');
-      return false;
-    }
-  );
+  return (await caller.getFilters({ brandId, seasonId })).unavailable?.reason ?? 'ready';
 }
 
 describe('season scope', () => {
@@ -283,37 +277,37 @@ describe('season scope', () => {
   it('records an empty scope with no active season, querying NAV for nothing, and reads a season back from 0', async () => {
     const nav: NavModel = { docs: [doc(`SO${uid}`, SEASON_A)], items: [] };
     expect(await runError(nav)).toBeUndefined();
-    expect(await readsReplica(seasonAId)).toBe(true);
+    expect(await availability(seasonAId)).toBe('ready');
 
     await setActive(seasonAId, false);
     const empty = navPool(nav);
     expect((await sync(empty.pool)).error).toBeUndefined();
     expect(empty.sent).toEqual([]);
     expect(await headerState()).toMatchObject({ scope: [], completedScope: [] });
-    expect(await readsReplica(seasonAId)).toBe(false);
+    expect(await availability(seasonAId)).toBe('inactive');
 
     await setActive(seasonAId, true);
     const back = navPool(nav);
     expect((await sync(back.pool)).error).toBeUndefined();
     expect(headerStart(back.sent)).toBe(0n);
-    expect(await readsReplica(seasonAId)).toBe(true);
+    expect(await availability(seasonAId)).toBe('ready');
   });
 });
 
 describe('replica availability (completedScope)', () => {
-  it('stays on NAV after a run that failed past its first header page, and moves to the replica once one completes', async () => {
+  it('stays pending after a run that failed past its first header page, and is served once one completes', async () => {
     const nav: NavModel = { docs: docs(HEADER_PAGE + 1, SEASON_A), items: [] };
     breakLines(nav.docs.at(-1)!);
     expect(await runError(nav)).toBeDefined();
     expect(await prisma.navPfSalesHeader.count()).toBe(HEADER_PAGE);
-    expect(await readsReplica(seasonAId)).toBe(false);
+    expect(await availability(seasonAId)).toBe('pending');
 
     nav.docs.at(-1)!.lines = [];
     expect(await runError(nav)).toBeUndefined();
-    expect(await readsReplica(seasonAId)).toBe(true);
+    expect(await availability(seasonAId)).toBe('ready');
   });
 
-  it('keeps a newly active season on NAV until a run covering it completes, the others on the replica', async () => {
+  it('keeps a newly active season pending until a run covering it completes, the others served', async () => {
     const nav: NavModel = { docs: [doc(`SA${uid}`, SEASON_A), doc(`SB${uid}`, SEASON_B)], items: [] };
     expect(await runError(nav)).toBeUndefined();
 
@@ -322,30 +316,31 @@ describe('replica availability (completedScope)', () => {
     nav.fail = table => table === 'Customer';
     expect(await runError(nav)).toBeDefined();
     expect(await prisma.navPfSalesHeader.count({ where: { sellingSeasonCode: SEASON_B } })).toBe(1);
-    expect(await readsReplica(seasonBId)).toBe(false);
-    expect(await readsReplica(seasonAId)).toBe(true);
+    expect(await availability(seasonBId)).toBe('pending');
+    expect(await availability(seasonAId)).toBe('ready');
 
     nav.fail = undefined;
     expect(await runError(nav)).toBeUndefined();
-    expect(await readsReplica(seasonBId)).toBe(true);
+    expect(await availability(seasonBId)).toBe('ready');
   });
 
   it('stops serving a season left out of a run even when that run fails, and after it is activated again', async () => {
     const nav: NavModel = { docs: [doc(`SA${uid}`, SEASON_A), doc(`SB${uid}`, SEASON_B)], items: [] };
     await setActive(seasonBId, true);
     expect(await runError(nav)).toBeUndefined();
-    expect(await readsReplica(seasonBId)).toBe(true);
+    expect(await availability(seasonBId)).toBe('ready');
 
     // B's replica rows stop following NAV once B leaves the scope, completed run or not.
     await setActive(seasonBId, false);
     nav.fail = table => table === 'Customer';
     expect(await runError(nav)).toBeDefined();
-    expect(await readsReplica(seasonBId)).toBe(false);
+    expect(await availability(seasonBId)).toBe('inactive');
 
+    // Active again, B waits for a run covering it: the failed run's start dropped it from the scope.
     await setActive(seasonBId, true);
     expect(await runError(nav)).toBeDefined();
-    expect(await readsReplica(seasonBId)).toBe(false);
-    expect(await readsReplica(seasonAId)).toBe(true);
+    expect(await availability(seasonBId)).toBe('pending');
+    expect(await availability(seasonAId)).toBe('ready');
   });
 });
 
@@ -379,7 +374,7 @@ describe('reconciliation (#124 b)', () => {
     expect(applied.pruned).toEqual({ headers: 1, lines: 2, moved: 0, applied: true });
     expect(await rows(gone.no)).toEqual({ header: null, lines: 0, exts: 0, dates: 0, picks: 0 });
     expect(await rows(kept.no)).toMatchObject({ lines: 1, exts: 1 });
-    expect(await readsReplica(seasonAId)).toBe(true);
+    expect(await availability(seasonAId)).toBe('ready');
   });
 
   it('removes the aggregates of a removed document, which no later batch reads again', async () => {

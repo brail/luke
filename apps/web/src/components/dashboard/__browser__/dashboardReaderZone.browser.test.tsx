@@ -7,10 +7,25 @@ import { WeeklySalesWidget } from '../widgets/WeeklySalesWidget';
 /**
  * The dashboard reads today in the profile zone (ADR-035), whatever zone the browser runs in (Rome
  * locally, UTC in CI): the header's greeting, date and ISO week, and which weekly-sales bar — the
- * business zone's days — is "Oggi".
+ * business zone's days — is "Oggi". The weekly-sales widget also says when the season's sales are
+ * not synced yet, asking again every minute, or when the season is inactive (#253).
  */
 
-const h = vi.hoisted(() => ({ zone: 'Asia/Shanghai' }));
+// The business zone's last seven days, ending on Sunday 4 January.
+const WEEK = {
+  state: 'ready' as const,
+  days: ['2025-12-29', '2025-12-30', '2025-12-31', '2026-01-01', '2026-01-02', '2026-01-03', '2026-01-04'].map(date => ({ date, count: 1 })),
+};
+type Weekly = typeof WEEK | { state: 'pending' } | { state: 'inactive' };
+type WeeklyOptions = { refetchInterval?: (query: { state: { data?: Weekly } }) => number | false };
+
+const h = vi.hoisted(() => ({
+  zone: 'Asia/Shanghai',
+  weekly: undefined as unknown,
+  error: null as unknown,
+  // The options the widget's query received.
+  options: undefined as unknown,
+}));
 
 vi.mock('next-auth/react', () => ({ useSession: () => ({ data: { accessToken: 't' }, status: 'authenticated' }) }));
 vi.mock('../../../contexts/AppContextProvider', () => ({ useAppContext: () => ({ brand: { id: 'b' }, season: { id: 's' } }) }));
@@ -19,17 +34,18 @@ vi.mock('../../../lib/trpc', () => ({
     me: { get: { useQuery: () => ({ data: { timezone: h.zone }, error: null }) } },
     dashboard: {
       getWeeklySales: {
-        // The business zone's last seven days, ending on Sunday 4 January.
-        useQuery: () => ({
-          data: ['2025-12-29', '2025-12-30', '2025-12-31', '2026-01-01', '2026-01-02', '2026-01-03', '2026-01-04'].map(date => ({ date, count: 1 })),
-          isLoading: false,
-        }),
+        useQuery: (_input: unknown, options: unknown) => {
+          h.options = options;
+          return { data: h.weekly, error: h.error, isLoading: false };
+        },
       },
     },
   },
 }));
 
 beforeEach(() => {
+  h.weekly = WEEK;
+  h.error = null;
   vi.useFakeTimers({ toFake: ['Date'] });
   // Sunday 4 January, 23:00 in Rome; already Monday 5 January, 06:00, in Shanghai.
   vi.setSystemTime(new Date('2026-01-04T22:00:00Z'));
@@ -56,4 +72,36 @@ test.each([
 
   await expect.element(screen.getByText('sab')).toBeVisible();
   expect(screen.getByText('Oggi').elements()).toHaveLength(count);
+});
+
+test.each([
+  ['pending', 'Dati in aggiornamento: la sincronizzazione della stagione non è ancora completa.'],
+  ['inactive', 'La stagione non è attiva: nessun dato di vendita.'],
+] as const)('a %s season shows its notice instead of bars', async (state, text) => {
+  h.weekly = { state };
+  const screen = await render(<WeeklySalesWidget />);
+
+  await expect.element(screen.getByText(text)).toBeVisible();
+  expect(screen.getByText('Oggi').elements()).toHaveLength(0);
+});
+
+test('a failed read says so, not that there is no data', async () => {
+  h.weekly = undefined;
+  h.error = { message: 'Internal server error', data: { code: 'INTERNAL_SERVER_ERROR' } };
+  const screen = await render(<WeeklySalesWidget />);
+
+  await expect.element(screen.getByText('Impossibile caricare le vendite settimanali')).toBeVisible();
+  expect(screen.getByText('Nessun dato disponibile per il contesto corrente.').elements()).toHaveLength(0);
+});
+
+test('asks again every minute only while the season is pending, from the query it is given', async () => {
+  // Called here as React Query calls it, with the query and no rerender: a form that closed over the
+  // call's own result would read it before it exists.
+  await render(<WeeklySalesWidget />);
+  const { refetchInterval } = h.options as WeeklyOptions;
+
+  expect(refetchInterval?.({ state: { data: { state: 'pending' } } })).toBe(60_000);
+  expect(refetchInterval?.({ state: { data: { state: 'inactive' } } })).toBe(false);
+  expect(refetchInterval?.({ state: { data: WEEK } })).toBe(false);
+  expect(refetchInterval?.({ state: { data: undefined } })).toBe(false);
 });

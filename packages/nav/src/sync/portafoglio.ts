@@ -70,6 +70,29 @@ export interface PortafoglioPruneCounts {
 /** The sync-state row that records which seasons the last completed run covered (`completedScope`). */
 export const PORTAFOGLIO_STATE_TABLE = 'nav_pf_sales_header';
 
+/** Whether the replica serves a season's order portfolio, and if not, why. */
+export type PortafoglioSeasonState = 'ready' | 'pending' | 'inactive';
+
+/**
+ * Whether the replica serves a season's order portfolio (#253). An inactive season never does: the
+ * sync covers only active seasons, and `completedScope` narrows only when the next run starts, so this
+ * is checked first. An active one is served once a run that covered it completed every step
+ * (`completedScope`), pending until then; the scope spans every brand, so a brand with no order in a
+ * covered season is an empty report. The portfolio report, its salesperson filter, the orders half of
+ * KIMO and the weekly-sales widget read the replica only when it is `ready`.
+ */
+export async function portafoglioSeasonState(
+  prisma: PrismaClient,
+  season: { code: string; isActive: boolean },
+): Promise<PortafoglioSeasonState> {
+  if (!season.isActive) return 'inactive';
+  const state = await prisma.navPfSyncState.findFirst({
+    where: { tableName: PORTAFOGLIO_STATE_TABLE, completedScope: { has: season.code } },
+    select: { tableName: true },
+  });
+  return state ? 'ready' : 'pending';
+}
+
 const SALES_LINE_TABLE = 'nav_pf_sales_line';
 const SALES_HEADER_EXT_TABLE = 'nav_pf_sales_header_ext';
 
@@ -727,8 +750,8 @@ function syncDdtPicking(
  * Runs a full NAV → PostgreSQL sync cycle for all order portfolio tables.
  * With no active season it queries NAV for nothing and returns with no error, after recording the
  * empty scope. A table that fails does not stop the others, but fails the run: its message is in
- * `error`. Only a run with no failure records its seasons as `completedScope`, which the portfolio
- * report reads to choose the replica over NAV.
+ * `error`. Only a run with no failure records its seasons as `completedScope`, which
+ * `portafoglioSeasonState` reads before a report serves the season.
  *
  * @param pool - Already-connected mssql connection pool.
  * @param company - Raw NAV company name (e.g. 'NewEra') — sanitized internally.

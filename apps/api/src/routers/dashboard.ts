@@ -18,6 +18,7 @@ import {
   type WidgetConfigItem,
 } from '@luke/core';
 import { type Prisma } from '@luke/db';
+import { portafoglioSeasonState, type PortafoglioSeasonState } from '@luke/nav';
 
 import { APPROVED_USER_WHERE } from '../lib/approvedUsers';
 import { logAudit } from '../lib/auditLog';
@@ -37,6 +38,14 @@ const DEFAULT_WIDGETS: WidgetConfigItem[] = [
   { id: 'forex',           enabled: true, position: 4, settings: { pairs: [...DEFAULT_FOREX_PAIRS] } },
   { id: 'clocks',          enabled: true, position: 5, settings: { timezones: [...DEFAULT_CLOCKS_TIMEZONES] } },
 ];
+
+/**
+ * `dashboard.getWeeklySales`: the week's order counts once the replica serves the season, or why not.
+ * Exported only because the router's emitted declarations name it.
+ */
+export type WeeklySales =
+  | { state: 'ready'; days: { date: CalendarDate; count: number }[] }
+  | { state: Exclude<PortafoglioSeasonState, 'ready'> };
 
 export const dashboardRouter = router({
   /**
@@ -267,24 +276,28 @@ export const dashboardRouter = router({
 
   /**
    * Returns daily sales order counts for the 7 days ending today in the business time zone
-   * (`app.defaultTimezone`) for a brand/season.
+   * (`app.defaultTimezone`) for a brand/season, read from the portfolio replica once a completed run
+   * covers the season (#253, L45): `pending` before that, `inactive` for a season the sync skips.
    *
    * @auth {sales:read}
    * @input {{ brandId: string, seasonId: string }}
-   * @output {Array<{ date: CalendarDate, count: number }>} — 7 entries, one per day.
+   * @output {{ state: 'ready', days: Array<{ date: CalendarDate, count: number }> } | { state: 'pending' } | { state: 'inactive' }}
+   *   — `days` holds 7 entries, one per day; none for an unknown brand or season.
    */
   getWeeklySales: protectedProcedure
     .use(requirePermission('sales:read'))
     .input(z.object({ brandId: z.string(), seasonId: z.string() }))
-    .query(async ({ ctx, input }) => {
+    .query(async ({ ctx, input }): Promise<WeeklySales> => {
     await assertBrandAccess(ctx, input.brandId);
 
     const [brand, season, timeZone] = await Promise.all([
       ctx.prisma.brand.findUnique({ where: { id: input.brandId }, select: { code: true } }),
-      ctx.prisma.season.findUnique({ where: { id: input.seasonId }, select: { code: true } }),
+      ctx.prisma.season.findUnique({ where: { id: input.seasonId }, select: { code: true, isActive: true } }),
       getConfigOrDefault(ctx.prisma, 'app.defaultTimezone'),
     ]);
-    if (!brand || !season) return [];
+    if (!brand || !season) return { state: 'ready', days: [] };
+    const state = await portafoglioSeasonState(ctx.prisma, season);
+    if (state !== 'ready') return { state };
 
     const today = calendarDateIn(new Date(), timeZone);
     const result: { date: CalendarDate; count: number }[] = Array.from({ length: 7 }, (_, i) => ({
@@ -309,7 +322,7 @@ export const dashboardRouter = router({
       if (slot) slot.count++;
     }
 
-    return result;
+    return { state: 'ready', days: result };
   }),
 
   /**

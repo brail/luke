@@ -38,17 +38,12 @@ export function readNavConfig(prisma: PrismaClient): Promise<NavDbConfig> {
   });
 }
 
-/** Logs a NAV query a user-facing read could not complete; `read` names which one. */
-export function logNavQueryFailure(logger: FastifyBaseLogger, err: unknown, read: string): void {
-  logger.warn({ err, read }, 'NAV query failed');
-}
-
 /**
  * What a user-facing NAV read answers when SQL Server does not answer it:
- * `externalCheckFailed`, with the driver's error in the log only.
+ * `externalCheckFailed`, with the driver's error in the log only; `read` names which read.
  */
 export function navQueryFailed(logger: FastifyBaseLogger, err: unknown, read: string): TRPCError {
-  logNavQueryFailure(logger, err, read);
+  logger.warn({ err, read }, 'NAV query failed');
   return externalCheckFailed('Query NAV non riuscita: verifica connessione e company');
 }
 

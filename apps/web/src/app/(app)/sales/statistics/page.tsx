@@ -4,6 +4,8 @@ import { AlertCircle, BarChart2, Download, LoaderCircle } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { toast } from 'sonner';
 
+import type { RouterOutputs } from '@luke/api';
+
 import { PageHeader } from '../../../../components/PageHeader';
 import { SectionCard } from '../../../../components/SectionCard';
 import { Alert, AlertDescription, AlertTitle } from '../../../../components/ui/alert';
@@ -34,6 +36,9 @@ interface Filters {
 }
 
 const EMPTY_FILTERS: Filters = { salespersonCode: '', customerCode: '' };
+
+/** Why the replica cannot serve the season yet; the KIMO filters answer the same shape. */
+type ReportUnavailable = RouterOutputs['sales']['statistics']['portafoglio']['getFilters']['unavailable'];
 
 // ─── Progress bar hook ────────────────────────────────────────────────────────
 
@@ -171,6 +176,8 @@ function FilterSection({
 
 interface DownloadSectionProps {
   label: string;
+  /** Why the season cannot be exported yet, as the server words it; the download stays off. */
+  unavailable: string | null;
   lastSyncLabel: string | null;
   nextSyncLabel: string | null;
   enabled: boolean;
@@ -185,6 +192,7 @@ interface DownloadSectionProps {
 
 function DownloadSection({
   label,
+  unavailable,
   lastSyncLabel,
   nextSyncLabel,
   enabled,
@@ -201,12 +209,12 @@ function DownloadSection({
       title="Download Excel"
       description={`Genera il file xlsx con ${label} per il contesto corrente.`}
     >
-      {!lastSyncLabel && (
+      {(unavailable || !lastSyncLabel) && (
         <Alert variant="destructive" className="mb-4">
           <AlertCircle className="h-4 w-4" />
           <AlertTitle>Sync non disponibile</AlertTitle>
           <AlertDescription>
-            I dati non sono stati sincronizzati. Contatta l&apos;amministratore.
+            {unavailable ?? <>I dati non sono stati sincronizzati. Contatta l&apos;amministratore.</>}
           </AlertDescription>
         </Alert>
       )}
@@ -221,7 +229,7 @@ function DownloadSection({
       <div className="flex items-center gap-3">
         <Button
           onClick={onDownload}
-          disabled={!enabled || isDownloading}
+          disabled={!enabled || !!unavailable || isDownloading}
           className="gap-2"
         >
           {isDownloading ? (
@@ -273,13 +281,20 @@ export default function StatisticsPage() {
   const kimoProgress = useProgressBar();
 
   const enabled = !!brand?.id && !!season?.id;
+  // While the replica has not yet served a season, ask again every minute until its sync completes. The
+  // query argument, never this call's own `data` (read before it exists); an inactive season never
+  // syncs, so it is not polled.
+  const pollWhilePending = (query: { state: { data?: { unavailable: ReportUnavailable } } }) =>
+    query.state.data?.unavailable?.reason === 'pending' ? 60_000 : false;
+  // A download refused because the season became unavailable shows its reason on the page too.
+  const utils = trpc.useUtils();
 
   // ── Portafoglio ──────────────────────────────────────────────────────────────
 
   const { data: pfFiltersData, isLoading: pfFiltersLoading, error: pfFiltersError } =
     trpc.sales.statistics.portafoglio.getFilters.useQuery(
       { brandId: brand?.id ?? '', seasonId: season?.id ?? '' },
-      { enabled, retry: false },
+      { enabled, retry: false, refetchInterval: pollWhilePending },
     );
 
   const { data: pfSyncState } =
@@ -296,7 +311,8 @@ export default function StatisticsPage() {
     },
     onError: err => {
       pfProgress.stop(false);
-      toast.error(getTrpcErrorMessage(err, { default: 'Errore durante il download del portafoglio' }));
+      if (err.data?.code === 'PRECONDITION_FAILED') void utils.sales.statistics.portafoglio.getFilters.invalidate();
+      toast.error(getTrpcErrorMessage(err, { PRECONDITION_FAILED: true, default: 'Errore durante il download del portafoglio' }));
     },
   });
 
@@ -316,10 +332,10 @@ export default function StatisticsPage() {
 
   // ── Kimo ─────────────────────────────────────────────────────────────────────
 
-  const { data: kimoFiltersData, isLoading: kimoFiltersLoading } =
+  const { data: kimoFiltersData, isLoading: kimoFiltersLoading, error: kimoFiltersError } =
     trpc.sales.statistics.kimo.getFilters.useQuery(
       { brandId: brand?.id ?? '', seasonId: season?.id ?? '' },
-      { enabled, retry: false },
+      { enabled, retry: false, refetchInterval: pollWhilePending },
     );
 
   const { data: kimoSyncState } =
@@ -336,7 +352,8 @@ export default function StatisticsPage() {
     },
     onError: err => {
       kimoProgress.stop(false);
-      toast.error(getTrpcErrorMessage(err, { default: 'Errore durante il download Kimo' }));
+      if (err.data?.code === 'PRECONDITION_FAILED') void utils.sales.statistics.kimo.getFilters.invalidate();
+      toast.error(getTrpcErrorMessage(err, { PRECONDITION_FAILED: true, default: 'Errore durante il download Kimo' }));
     },
   });
 
@@ -398,6 +415,7 @@ export default function StatisticsPage() {
           />
           <DownloadSection
             label="il portafoglio ordini completo"
+            unavailable={pfFiltersData?.unavailable?.message ?? null}
             lastSyncLabel={pfSyncStatusInfo?.lastSyncLabel ?? null}
             nextSyncLabel={pfSyncStatusInfo?.nextSyncLabel ?? null}
             enabled={enabled}
@@ -418,10 +436,16 @@ export default function StatisticsPage() {
             onFiltersChange={setKimoFilters}
             salespersons={kimoFiltersData?.salespersons ?? []}
             isLoading={contextLoading || kimoFiltersLoading}
+            loadError={
+              kimoFiltersError
+                ? getTrpcErrorMessage(kimoFiltersError, { default: 'Impossibile caricare gli agenti' })
+                : undefined
+            }
             isDownloading={kimoDownloadMutation.isPending}
           />
           <DownloadSection
             label="le vendite SO e i basket KIMO-FASHION non assegnati"
+            unavailable={kimoFiltersData?.unavailable?.message ?? null}
             lastSyncLabel={kimoSyncStatusInfo?.lastSyncLabel ?? null}
             nextSyncLabel={kimoSyncStatusInfo?.nextSyncLabel ?? null}
             enabled={enabled}

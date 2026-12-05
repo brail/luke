@@ -1,7 +1,9 @@
 /**
  * KIMO statistics: the salesperson filter offers exactly the salespersons the report can return
  * (#233). The report reads sales orders and baskets by brand and season with conditions on their
- * lines too; a salesperson offered outside them would give an empty report.
+ * lines too; a salesperson offered outside them would give an empty report. Its orders half reads the
+ * portfolio replica, so both are served once a completed portfolio run covers the season (L45; the
+ * gate's cases are in `portafoglioFilters.integration.spec.ts`).
  */
 
 import { randomInt, randomUUID } from 'crypto';
@@ -9,7 +11,7 @@ import { randomInt, randomUUID } from 'crypto';
 import { beforeAll, describe, expect, it } from 'vitest';
 
 import type { PrismaClient } from '@luke/db';
-import { queryKimoFromPg } from '@luke/nav';
+import { PORTAFOGLIO_STATE_TABLE, queryKimoFromPg } from '@luke/nav';
 
 import { createCallerAs, setupTestDb } from './helpers';
 
@@ -93,6 +95,7 @@ beforeAll(async () => {
   await prisma.navPfSalesperson.createMany({
     data: [...baskets, ...orders].filter(r => r.sp).map(r => ({ code: r.sp, name: `Agent ${r.sp}` })),
   });
+  await prisma.navPfSyncState.create({ data: { tableName: PORTAFOGLIO_STATE_TABLE, completedScope: [SEASON_1, SEASON_2] } });
 });
 
 const filterCodes = async (seasonId: string) =>

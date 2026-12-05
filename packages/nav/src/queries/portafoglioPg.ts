@@ -1,7 +1,6 @@
 /**
- * Order portfolio query — runs against the local nav_pf_* PostgreSQL replica tables.
- * Produces the same output shape as the SQL Server path in packages/nav/src/statistics/portafoglio.ts,
- * enabling buildPortafoglioXlsx to consume either source without changes.
+ * Order portfolio query — the only source of the order-portfolio export, read from the local nav_pf_*
+ * PostgreSQL replica tables once a completed portfolio run covers the season (#253).
  * Pre-aggregated fields (date_prenotazione, ddt_picking) are already materialized by the sync job.
  */
 
@@ -9,7 +8,29 @@ import type { PrismaClient } from '@luke/db';
 
 import { PgParams } from './pgParams.js';
 
-import type { PortafoglioParams, PortafoglioRow } from '../statistics/portafoglio.js';
+// ─── Types ────────────────────────────────────────────────────────────────────
+
+/**
+ * Filter parameters for the order-portfolio query.
+ * Season and trademark are mandatory; agent and customer are optional.
+ */
+export interface PortafoglioParams {
+  /** NAV season code (e.g. 'E26'). Mandatory — comes from context. */
+  seasonCode: string;
+  /** NAV trademark code (Shortcut Dimension 2, e.g. 'CPH'). Mandatory — comes from context. */
+  trademarkCode: string;
+  /** Salesperson code (Salesperson Code). Optional. */
+  salespersonCode?: string;
+  /** Sell-to customer code (Customer No_). Optional. */
+  customerCode?: string;
+}
+
+/**
+ * Single row returned by the order-portfolio query.
+ * Typed as a loose record to avoid enumerating ~150 NAV-specific columns.
+ * The xlsx builder uses keys from the first record as column headers.
+ */
+export type PortafoglioRow = Record<string, unknown>;
 
 // ─── What the report reads ────────────────────────────────────────────────────
 //
@@ -23,14 +44,30 @@ const PF_HEADER = `sh."sellingSeasonCode" = $1 AND sh."shortcutDimension2Code" =
 const PF_LINE_OF_HEADER = `sl."documentType" = sh."documentType" AND sl."documentNo" = sh.no_`;
 /** Order lines (`sl`): sales orders (1) or returns (5), of an item type the report reads. */
 const PF_LINE = `sl."documentType" IN (1, 5) AND sl.type IN (19, 20)`;
+/**
+ * Complete order lines (`sl`, owner #46 a): NAV's report keeps a line only when its colour exists in
+ * the line's variant group, its item exists with the colour in the item's variant group, and a SKU
+ * (configurator relation 3) of the model has the colour. A NULL key matches nothing, as in NAV's joins.
+ */
+const PF_LINE_COMPLETE = `EXISTS (
+    SELECT 1 FROM nav_pf_variable_code vcl
+    WHERE vcl."variableGroup" = sl."constantAssortmentVarGrp" AND vcl."variableCode" = sl."constantVariableCode")
+  AND EXISTS (
+    SELECT 1 FROM nav_pf_item li
+    JOIN nav_pf_variable_code vci
+      ON vci."variableGroup" = li."constantAssortmentVarGrp" AND vci."variableCode" = sl."constantVariableCode"
+    WHERE li.no_ = sl.no_)
+  AND EXISTS (
+    SELECT 1 FROM nav_pf_item sku
+    WHERE sku."configuratorRelation" = 3 AND sku."modelItemNo" = sl.no_ AND sku."variableCode01" = sl."constantVariableCode")`;
 
 /** `$1` = season, `$2` = brand: the order every fragment above reads. */
 const portafoglioBaseParams = (params: Pick<PortafoglioParams, 'seasonCode' | 'trademarkCode'>) =>
   new PgParams([params.seasonCode, params.trademarkCode]);
 
 /**
- * Queries the order portfolio from the local nav_pf_* replica tables.
- * Output columns are identical to the SQL Server path for compatibility with buildPortafoglioXlsx.
+ * Queries the order portfolio from the local nav_pf_* replica tables: the complete order lines of
+ * the brand and season, with the attributes of the item each line names.
  *
  * @returns One PortafoglioRow per order line, enriched with item attributes, customer data, and computed margins.
  */
@@ -52,36 +89,6 @@ export async function queryPortafoglioFromPg(
   const sql = `
 WITH
 
--- CTE 0: item attributes per model — 1 row per modelItemNo
--- nav_pf_item holds only rel=3 (barcode/SKU); modelItemNo points to the code used in the sales lines
-item_attrs AS (
-  SELECT DISTINCT ON (i."modelItemNo")
-    i."modelItemNo"                    AS no_,
-    i.description,
-    i."description2",
-    i."collectionCode",
-    i."lineCode",
-    i."seasonTypology",
-    i."productFamily",
-    i."productSex",
-    i."shipmentPriority",
-    i."innovationDegree",
-    i."heelHeight",
-    i."endCustomerPriceGap",
-    i."marketSegment",
-    i."productTypology",
-    i."mainMaterial",
-    i."soleMaterial",
-    i."vendorNo",
-    i.manufacturer,
-    i."advertisingMaterial",
-    i."countryRegionOfOriginCode",
-    i."constantAssortmentVarGrp"
-  FROM nav_pf_item i
-  WHERE i."configuratorRelation" = 3
-  ORDER BY i."modelItemNo"
-),
-
 -- CTE 1: average landed cost per model (SKUs with standard_cost > 0)
 landed_cost AS (
   SELECT
@@ -93,7 +100,7 @@ landed_cost AS (
   GROUP BY i."modelItemNo"
 ),
 
--- CTE 2: carry over / SMU / sold out — 1 row per (model, color)
+-- CTE 2: carry over / SMU / sold out / must buy — 1 row per (model, color): the lowest SKU number's flags
 carry_over AS (
   SELECT DISTINCT ON (i."modelItemNo", i."variableCode01")
     i."modelItemNo"                       AS "Model Item No_",
@@ -106,21 +113,11 @@ carry_over AS (
     i."salesPurchaseStatusItem"          AS "Sales_Purchase Status - Item",
     i."salesPurchaseStatusDate"          AS "Sales_Purchase Status Date",
     i."potentialSoldOut"                  AS "Potential Sold Out",
-    COALESCE(i."minimumOrderQuantity", 0) AS "MOQ"
+    COALESCE(i."minimumOrderQuantity", 0) AS "MOQ",
+    i."mustBuy"                           AS "Must Buy"
   FROM nav_pf_item i
   WHERE i."configuratorRelation" = 3
-  ORDER BY i."modelItemNo", i."variableCode01"
-),
-
--- CTE 3: must buy per model/color — 1 row per (model, color)
-must_buy AS (
-  SELECT DISTINCT ON (i."modelItemNo", i."variableCode01")
-    i."mustBuy"        AS "Must Buy",
-    i."variableCode01" AS "Variable Code 01",
-    i."modelItemNo"   AS "Model Item No_"
-  FROM nav_pf_item i
-  WHERE i."configuratorRelation" = 3
-  ORDER BY i."modelItemNo", i."variableCode01"
+  ORDER BY i."modelItemNo", i."variableCode01", i.no_
 ),
 
 -- CTE 4: base order lines
@@ -387,6 +384,7 @@ base_lines AS (
     ON she."subject4" = sp5.code
 
   WHERE ${PF_LINE}
+    AND ${PF_LINE_COMPLETE}
     AND ${PF_HEADER}
     ${spFilter}
     ${custFilter}
@@ -622,7 +620,7 @@ SELECT
   i."productTypology"                                    AS "Product Typology",
   i."mainMaterial"                                       AS "Main Material",
   i."soleMaterial"                                       AS "Sole Material",
-  mb."Must Buy",
+  co."Must Buy",
   gz2.description                                       AS "GeographicalZone2Description",
   c."name2"                                              AS "Name 2",
   c.address                                             AS "Address",
@@ -709,7 +707,8 @@ SELECT
   c."authorizedStoresNumber"                            AS "Authorized Stores Number"
 
 FROM agg_lines al
-LEFT JOIN item_attrs i
+-- The item the line names, as NAV's report reads it (PF_LINE_COMPLETE kept only lines that have one).
+JOIN nav_pf_item i
   ON al."Article" = i.no_
 LEFT JOIN nav_pf_variable_code vc
   ON al."ColorCode" = vc."variableCode"
@@ -721,9 +720,6 @@ LEFT JOIN nav_pf_vendor v
 LEFT JOIN carry_over co
   ON al."Article" = co."Model Item No_"
   AND al."Constant Variable Code" = co."Variable Code 01"
-LEFT JOIN must_buy mb
-  ON al."Constant Variable Code" = mb."Variable Code 01"
-  AND al."Article" = mb."Model Item No_"
 LEFT JOIN nav_pf_geo_zone gz1
   ON al."Geographical Zone" = gz1.code
 LEFT JOIN nav_pf_geo_zone gz2
@@ -757,7 +753,7 @@ SELECT DISTINCT sh."salespersonCode" AS "code"
 FROM nav_pf_sales_header sh
 WHERE ${PF_HEADER}
   AND sh."salespersonCode" <> ''
-  AND EXISTS (SELECT 1 FROM nav_pf_sales_line sl WHERE ${PF_LINE_OF_HEADER} AND ${PF_LINE})`;
+  AND EXISTS (SELECT 1 FROM nav_pf_sales_line sl WHERE ${PF_LINE_OF_HEADER} AND ${PF_LINE} AND ${PF_LINE_COMPLETE})`;
 
   // nosemgrep: luke-prisma-raw-unsafe -- `sql` is built only from constant fragments and PgParams placeholders ($1, $2); every value is bound as a parameter, never interpolated
   const rows = await prisma.$queryRawUnsafe<{ code: string }[]>(sql, ...p.values);

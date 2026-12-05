@@ -103,8 +103,7 @@ declare module 'mssql' {
 }
 
 /**
- * The bound for the replica reads and the portfolio statistics query, which takes 3–4 minutes (#107);
- * also the pool's default.
+ * The bound for the replica reads (#107); also the pool's default.
  */
 export const NAV_LONG_QUERY_TIMEOUT_MS = 300_000;
 

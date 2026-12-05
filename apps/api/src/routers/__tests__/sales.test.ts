@@ -4,7 +4,7 @@
  * Covers:
  * - tRPC procedure authentication (requirePermission)
  * - Brand/Season access control validation
- * - Filters endpoint (loads from PG replica, fallback to NAV)
+ * - Filters endpoint (reads the PG replica only, or answers why the season is unavailable)
  * - Download endpoint (query + XLSX generation)
  * - Error handling (missing brand/season, access denied)
  * - Context access validation
