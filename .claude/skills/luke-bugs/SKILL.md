@@ -65,7 +65,8 @@ Three areas, one single pass. See the fan-out note in `../luke-shared/audit-prot
 **Race conditions & atomicity:**
 
 - Check-then-act where nothing keeps the checked condition true until the write commits (`findUnique/findFirst` followed by `create/update/upsert`): the criteria — constraint, conditional write, lock; a `$transaction` alone may not hold — are `CLAUDE.md` Development Patterns rule 3
-- `pauseNavScheduler()` / `resumeNavScheduler()` not called symmetrically — if exception thrown between pause and resume, scheduler stays paused forever
+- `pauseNavPool()` / `resumeNavPool()` not called symmetrically — if an exception is thrown between pause and resume, the NAV pool gate stays closed and every NAV sync and read is refused
+- A NAV pool user (`getPool`, `runNavSync`) outside `runOnNavPool` / `onNavPool` — a settings save can close the pool under it, or it reopens the pool with the old settings
 - RBAC cache and kill switch (CLAUDE.md "RBAC & Section Access"): a kill-switch save outside
   `saveSectionsDisabled` (it skips the last-admin lock-then-count), or an `rbac.*` write without
   `invalidateRbacCache()` after its transaction commits

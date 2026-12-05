@@ -939,6 +939,11 @@ function NavSyncTab({
                       stesso codice senza collegamento NAV
                     </p>
                   )}
+                  {r.errors > 0 && (
+                    <p className="text-sm text-amber-600 dark:text-amber-400">
+                      ⚠️ {r.errors} record non sincronizzati per errore (dettagli nel log del server)
+                    </p>
+                  )}
                 </>
               );
             }

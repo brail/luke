@@ -7,19 +7,19 @@
 import { TRPCError } from '@trpc/server';
 import { z } from 'zod';
 
-import { APP_CONFIG_DEFAULTS, NAV_MASTER_DATA_ENTITIES, NAV_SYNC_ENTITIES, NavSyncScheduleInputSchema, calendarDateOf, isInstantInRange, navConfigSchema, type CalendarDate } from '@luke/core';
-import { createSyncRequest, getPool, closePool, navDateOrNull, runNavSync, testNavConnection, sanitizeCompany } from '@luke/nav';
+import { NAV_MASTER_DATA_ENTITIES, NAV_SYNC_ENTITIES, NavSyncScheduleInputSchema, calendarDateOf, isInstantInRange, navConfigSchema, type CalendarDate } from '@luke/core';
+import { createSyncRequest, getNavDbConfig, getPool, closePool, NavConfigIncompleteError, navConnectionChanged, navDateOrNull, runNavSync, testNavConnection, sanitizeCompany } from '@luke/nav';
 
 import { logAudit } from '../lib/auditLog';
-import { getConfig, getConfigForForm, saveConfigs } from '../lib/configManager';
+import { ConfigDecryptionError, getConfig, getConfigForForm, saveConfigs } from '../lib/configManager';
 import { externalCheckFailed } from '../lib/error';
 import { navLogger } from '../lib/logger';
-import { navQueryFailed, readNavConfig } from '../lib/navConfig';
-import { navConfigChanges, pauseNavScheduler, resumeNavScheduler } from '../lib/navSyncScheduler';
+import { navQueryFailed, onNavPool, readNavConfig } from '../lib/navConfig';
+import { navConfigChanges, pauseNavPool, resumeNavPool } from '../lib/navPoolGate';
 import { requirePermission } from '../lib/permissions';
 import { enforceRateLimit } from '../lib/ratelimit';
 import { resolveRateLimitPolicy } from '../lib/rateLimitPolicy';
-import { withSchedulerLock } from '../lib/schedulerLock';
+import { runManually } from '../lib/schedulerLock';
 import { router, protectedProcedure } from '../lib/trpc';
 
 /**
@@ -45,7 +45,7 @@ const navSyncRouter = router({
   preview: protectedProcedure
     .use(requirePermission('config:read'))
     .input(z.object({ entity: z.enum(NAV_MASTER_DATA_ENTITIES) }))
-    .query(async ({ input, ctx }) => {
+    .query(({ input, ctx }) => onNavPool(async () => {
       const config = await readNavConfig(ctx.prisma);
       const pool = await getPool(config).catch((e: unknown) => {
         throw navQueryFailed(ctx.logger, e, 'preview');
@@ -136,7 +136,7 @@ const navSyncRouter = router({
         startingDate: null,
         endingDate: null,
       }));
-    }),
+    })),
 
   /**
    * Returns the auto-sync schedule status (enabled, intervalMinutes) and the outcome
@@ -285,7 +285,7 @@ const navSyncRouter = router({
    *
    * @auth {config:update}
    * @input {{ entity: "vendor" | "brand" | "season" }}
-   * @output {{ results: Array<{ entity, upserted, unlinked, skipped, filterMode, durationMs }> }}
+   * @output {{ results: Array<{ entity, upserted, unlinked, errors, skipped, filterMode, durationMs }> }}
    */
   run: protectedProcedure
     .use(requirePermission('config:update'))
@@ -294,24 +294,42 @@ const navSyncRouter = router({
       // Before the budget below: an answer the admin can act on must not spend the one attempt.
       await readNavConfig(ctx.prisma);
 
-      // One manual sync per entity per window, not one for all three: syncing vendors must not
-      // block brands. Keyed by user and entity here, where the entity is known, whatever `keyBy`
-      // the policy carries (the AppConfig override has no writer). The scheduler lock below keeps
-      // two syncs of one entity apart, so at most one per entity runs at a time.
-      const policy = await resolveRateLimitPolicy('navSyncTrigger', ctx.prisma);
-      enforceRateLimit('navSyncTrigger', `${ctx.session.user.id}:${input.entity}`, policy);
-
-      // The same lock as the scheduled sync of this entity, so the two never overlap.
-      const report = await withSchedulerLock(ctx.prisma, `nav-sync:${input.entity}`, () =>
-        runNavSync(ctx.prisma, getConfig, navLogger, input.entity),
-      )();
-      if (!report) {
+      // Through the pool gate, then under the same lock as the scheduled sync of this entity, so it
+      // never overlaps that sync nor a change of the NAV settings.
+      const report = await onNavPool(async () => {
+        // Inside the gate, so a request it turns away spends no attempt. One manual sync per entity
+        // per window, not one for all three: syncing vendors must not block brands. Keyed by user and
+        // entity here, where the entity is known, whatever `keyBy` the policy carries (the AppConfig
+        // override has no writer). The scheduler lock keeps two syncs of one entity apart, so at most
+        // one per entity runs at a time.
+        const policy = await resolveRateLimitPolicy('navSyncTrigger', ctx.prisma);
+        enforceRateLimit('navSyncTrigger', `${ctx.session.user.id}:${input.entity}`, policy);
+        return runManually(ctx.prisma, `nav-sync:${input.entity}`, () =>
+          runNavSync(ctx.prisma, getConfig, navLogger, input.entity),
+        );
+      }).catch(async (err: unknown) => {
+        // The gate and the rate limit answer with their own TRPCError; anything else is the sync's.
+        if (err instanceof TRPCError) throw err;
+        ctx.logger.error({ err, entity: input.entity }, 'NAV manual sync failed');
+        await logAudit(ctx, {
+          action: 'NAV_SYNC_RUN',
+          targetType: 'NavSync',
+          result: 'FAILURE',
+          metadata: { results: [{ entity: input.entity }] },
+        });
+        // The cause is in the log only (#193).
+        throw externalCheckFailed('Sincronizzazione NAV non riuscita: verifica connessione e company');
+      });
+      if (report === 'busy') {
         throw new TRPCError({
           code: 'CONFLICT',
           message: 'Sincronizzazione già in corso per questa entità, riprova tra poco',
         });
       }
+      // The scheduler lock could not be taken or released: a database fault, logged by `runManually`.
+      if (!report) throw new TRPCError({ code: 'INTERNAL_SERVER_ERROR', message: 'NAV sync lock unavailable' });
 
+      const { result } = report;
       const durationMs = report.completedAt.getTime() - report.startedAt.getTime();
 
       await logAudit(ctx, {
@@ -320,24 +338,26 @@ const navSyncRouter = router({
         result: 'SUCCESS',
         metadata: {
           durationMs,
-          results: report.results.map(r => ({
-            entity: r.entity,
-            upserted: r.upserted,
-            unlinked: r.unlinked,
-            skipped: r.skipped,
-          })),
+          results: [{
+            entity: result.entity,
+            upserted: result.upserted,
+            unlinked: result.unlinked,
+            errors: result.errors,
+            skipped: result.skipped,
+          }],
         },
       });
 
       return {
-        results: report.results.map(r => ({
-          entity: r.entity,
-          upserted: r.upserted,
-          unlinked: r.unlinked,
-          skipped: r.skipped,
-          filterMode: r.filterMode,
+        results: [{
+          entity: result.entity,
+          upserted: result.upserted,
+          unlinked: result.unlinked,
+          errors: result.errors,
+          skipped: result.skipped,
+          filterMode: result.filterMode,
           durationMs,
-        })),
+        }],
       };
     }),
 });
@@ -460,38 +480,41 @@ export const navRouter = router({
     .use(requirePermission('config:update'))
     .input(navConfigSchema)
     .mutation(({ input, ctx }) =>
-      // The whole change, from reading the previous values to the resume, runs alone: two
-      // overlapping saves would otherwise strand a pause or resume the scheduler under each other.
+      // The whole change, from reading the previous values to reopening the pool gate, runs alone:
+      // two overlapping saves would otherwise reopen the gate under each other.
       navConfigChanges.run(async () => {
         // Password updated only if the field isn't empty (form doesn't touch the field → empty string)
         const passwordUpdated = !!input.password && input.password.length > 0;
 
-        // Reads the current values to detect connection changes. One that does not decrypt counts as
-        // changed: the save replaces it with the submitted value.
-        const [prevHost, prevPort, prevDatabase, prevUser, prevCompany, prevReadOnly] = (await Promise.all([
-          getConfigForForm(ctx.prisma, 'integrations.nav.host'),
-          getConfigForForm(ctx.prisma, 'integrations.nav.port'),
-          getConfigForForm(ctx.prisma, 'integrations.nav.database'),
-          getConfigForForm(ctx.prisma, 'integrations.nav.user'),
-          getConfigForForm(ctx.prisma, 'integrations.nav.company'),
-          getConfigForForm(ctx.prisma, 'integrations.nav.readOnly'),
-        ])).map(stored => stored.value);
+        // The stored connection, typed as the pool reads it. One that is incomplete or does not decrypt
+        // counts as changed: the save replaces it with the submitted values.
+        const prev = await getNavDbConfig(ctx.prisma, getConfig).catch((error: unknown) => {
+          if (error instanceof NavConfigIncompleteError || error instanceof ConfigDecryptionError) return null;
+          throw error;
+        });
+        const poolChanged =
+          prev === null ||
+          navConnectionChanged(prev, {
+            host: input.host,
+            port: input.port,
+            database: input.database,
+            user: input.user,
+            password: input.password || prev.password,
+            company: input.company,
+            readOnly: input.readOnly,
+          });
+        // The company is not part of the connection, but a run started under the old one would write
+        // its rows after the save: it stops the pool's users too.
+        const connectionChanged = poolChanged || prev?.company !== input.company;
 
-        const connectionChanged =
-          prevHost !== input.host ||
-          // An unset port is read as its default: saving that same value changes nothing.
-          (prevPort ?? APP_CONFIG_DEFAULTS['integrations.nav.port']) !== input.port.toString() ||
-          prevDatabase !== input.database ||
-          prevUser !== input.user ||
-          prevCompany !== input.company ||
-          // ApplicationIntent is fixed when the pool connects (#107); unset reads as its default.
-          (prevReadOnly ?? APP_CONFIG_DEFAULTS['integrations.nav.readOnly']) !== input.readOnly.toString() ||
-          passwordUpdated;
-
-        // A changed connection pauses the scheduler before the write and closes the pool only once
-        // the new settings are committed: closing it first let a tick in between reopen it with the
-        // old credentials. A failed save leaves the pool as it was.
-        if (connectionChanged) await pauseNavScheduler();
+        // A change stops every user of the pool before the write and closes the pool only once the new
+        // settings are committed: closing it first let a user in between reopen it with the old
+        // settings. Users still running after the bound refuse the save, before anything is written.
+        // A failed save leaves the pool as it was.
+        if (connectionChanged && !(await pauseNavPool())) {
+          ctx.logger.warn('NAV configuration save refused: NAV pool users still running after the drain bound');
+          throw new TRPCError({ code: 'CONFLICT', message: 'Sincronizzazione NAV in corso: riprova al termine' });
+        }
         try {
           await saveConfigs(ctx.prisma, [
             { key: 'integrations.nav.host', value: input.host },
@@ -505,17 +528,17 @@ export const navRouter = router({
               ? [{ key: 'integrations.nav.password' as const, value: input.password!, encrypt: true }]
               : []),
           ]);
-          if (connectionChanged) {
+          if (poolChanged) {
             try {
               await closePool();
             } catch (err) {
-              // The settings are committed; only the old connection survives, until the next
-              // successful save or a restart closes it.
+              // The settings are committed; the next `getPool` sees the new settings and tries the
+              // close again.
               ctx.logger.error({ err }, 'NAV pool close failed after the configuration was saved');
             }
           }
         } finally {
-          if (connectionChanged) resumeNavScheduler();
+          if (connectionChanged) resumeNavPool();
         }
 
         ctx.logger.info(

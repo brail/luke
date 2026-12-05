@@ -39,6 +39,8 @@ const h = vi.hoisted(() => {
     })),
     can: (_permission: string): boolean => true,
     preview: {} as { data?: unknown[] },
+    // What the manual sync answers: its result, or the error it failed with.
+    run: {} as { result?: unknown; error?: unknown },
   };
 });
 
@@ -78,7 +80,16 @@ vi.mock('../../../../lib/trpc', () => {
               }),
             },
             saveSyncSchedule: { useMutation: () => ({ mutate: h.saveSchedule, isPending: false }) },
-            run: mutation,
+            run: {
+              useMutation: () => ({
+                mutate: (_input: unknown, opts?: { onSuccess?: (data: unknown) => void }) => {
+                  if (h.run.result) opts?.onSuccess?.(h.run.result);
+                },
+                isPending: false,
+                isError: !!h.run.error,
+                error: h.run.error,
+              }),
+            },
           },
         },
       },
@@ -94,6 +105,7 @@ const read = (data: unknown): QueryState => ({ data, isPending: false, isSuccess
 beforeEach(() => {
   h.can = () => true;
   h.preview = {};
+  h.run = {};
   h.getFilter.mockClear();
   h.saveSchedule.mockClear();
   h.saveFilter.mockClear();
@@ -302,4 +314,31 @@ test('business time zone: the stored zone is selected', async () => {
   const screen = await render(<BusinessTimeZoneCard />);
 
   await expect.element(screen.getByRole('combobox', { name: 'Fuso orario' })).toHaveTextContent('Asia/Shanghai (CST)');
+});
+
+test('NAV sync "Fornitori": rows that failed are shown next to the synced ones', async () => {
+  h.run = { result: { results: [{ entity: 'vendor', upserted: 8, unlinked: 0, errors: 2, skipped: false, filterMode: 'all', durationMs: 1200 }] } };
+  const screen = await render(navSync());
+  await screen.getByRole('button', { name: 'Sync Fornitori ora' }).click();
+
+  await expect.element(screen.getByText('✓ 8 record sincronizzati in 1.2s')).toBeVisible();
+  await expect.element(screen.getByText('⚠️ 2 record non sincronizzati per errore (dettagli nel log del server)')).toBeVisible();
+});
+
+test('NAV sync "Fornitori": no failed-rows line when every row synced', async () => {
+  h.run = { result: { results: [{ entity: 'vendor', upserted: 8, unlinked: 0, errors: 0, skipped: false, filterMode: 'all', durationMs: 1200 }] } };
+  const screen = await render(navSync());
+  await screen.getByRole('button', { name: 'Sync Fornitori ora' }).click();
+
+  await expect.element(screen.getByText('✓ 8 record sincronizzati in 1.2s')).toBeVisible();
+  expect(screen.getByText(/non sincronizzati per errore/).elements()).toHaveLength(0);
+});
+
+test('NAV sync "Fornitori": a failed sync shows the failure, never a success', async () => {
+  const message = 'Sincronizzazione NAV non riuscita: verifica connessione e company';
+  h.run = { error: { message, data: { code: 'PRECONDITION_FAILED' } } };
+  const screen = await render(navSync());
+
+  await expect.element(screen.getByText(message)).toBeVisible();
+  expect(screen.getByText(/record sincronizzati/).elements()).toHaveLength(0);
 });

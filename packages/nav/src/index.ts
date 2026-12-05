@@ -2,7 +2,7 @@ export { getNavDbConfig, NavConfigIncompleteError, sanitizeCompany } from './con
 export type { NavValidatedKey } from './config.js';
 export type { NavDbConfig, GetConfigFn } from './config.js';
 
-export { getPool, closePool, testNavConnection } from './client.js';
+export { getPool, closePool, navConnectionChanged, testNavConnection } from './client.js';
 export type { NavConnectionStep } from './client.js';
 
 export { runNavSync } from './sync/index.js';

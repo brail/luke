@@ -24,9 +24,9 @@ import { getConfig, getStoredConfigOrDefault, InvalidStoredConfigError } from '.
 import { toErrorMessage } from './error';
 import { navLogger } from './logger';
 import { guardMaintenance } from './maintenanceMode';
+import { runOnNavPool } from './navPoolGate';
 import { notifyAdmins, notifyDeduped, SYSTEM_FAILURE_DEDUP_MS } from './notifications';
 import { withSchedulerLock } from './schedulerLock';
-import { createSerialQueue } from './serialQueue';
 
 import type { FastifyInstance } from 'fastify';
 
@@ -42,53 +42,6 @@ const lastRunAt: Partial<Record<Entity, number>> = {};
 const isRunning: Partial<Record<Entity, boolean>> = {};
 
 /**
- * Changes to the NAV connection settings, one at a time. `pauseNavScheduler` keeps a single resolver
- * and `resumeNavScheduler` has no owner, so two overlapping saves could strand one pause or resume
- * the scheduler while the other is still saving; `integrations.nav.saveConfig` runs its whole body,
- * from reading the previous values to the resume, through this queue.
- */
-export const navConfigChanges = createSerialQueue();
-
-/**
- * Waits for the in-progress sync (if any) to finish and blocks new runs from starting.
- * Used by saveConfig before closePool() to avoid a null pool mid-operation.
- * Call resumeNavScheduler() afterwards to reopen the semaphore.
- */
-let _pauseResolve: (() => void) | null = null;
-let _isPaused = false;
-
-/**
- * Pauses the NAV scheduler and waits for any in-progress sync runs to finish.
- * Use this before closing the mssql pool (e.g. when reconfiguring the NAV connection)
- * to avoid null-pool errors mid-operation. Call `resumeNavScheduler()` afterwards.
- */
-export async function pauseNavScheduler(): Promise<void> {
-  _isPaused = true;
-  // Wait for all in-progress entities to finish
-  const running = ENTITIES.filter(e => isRunning[e]);
-  if (running.length === 0) return;
-  return new Promise(resolve => {
-    _pauseResolve = resolve;
-    // resolve is called in _checkAllDone() when all entities complete
-  });
-}
-
-/**
- * Resumes the NAV scheduler after a call to `pauseNavScheduler()`.
- */
-export function resumeNavScheduler(): void {
-  _isPaused = false;
-  _pauseResolve = null;
-}
-
-function _checkAllDone(): void {
-  if (_pauseResolve && ENTITIES.every(e => !isRunning[e])) {
-    _pauseResolve();
-    _pauseResolve = null;
-  }
-}
-
-/**
  * Registers the NAV sync scheduler as a Fastify plugin.
  * Starts a global 60-second tick on `onReady`; each tick re-reads per-entity
  * `NavSyncFilter` settings from the database so interval/enable changes take
@@ -101,7 +54,7 @@ export function registerNavSyncScheduler(
   let timer: ReturnType<typeof setInterval> | null = null;
 
   const syncEntity = async (entity: Entity) => {
-    if (isRunning[entity] || _isPaused) return;
+    if (isRunning[entity]) return;
 
     isRunning[entity] = true;
     fastify.log.info({ entity }, 'NAV sync scheduler: starting entity sync');
@@ -110,12 +63,11 @@ export function registerNavSyncScheduler(
       const report = await runNavSync(prisma, getConfig, navLogger, entity);
       const durationMs = report.completedAt.getTime() - report.startedAt.getTime();
 
-      for (const r of report.results) {
-        if (r.skipped) {
-          fastify.log.info({ entity: r.entity }, 'NAV sync scheduler: entity skipped (filter disabled)');
-        } else {
-          fastify.log.info({ entity: r.entity, upserted: r.upserted, unlinked: r.unlinked, durationMs }, 'NAV sync scheduler: entity completed');
-        }
+      const r = report.result;
+      if (r.skipped) {
+        fastify.log.info({ entity }, 'NAV sync scheduler: entity skipped (filter disabled)');
+      } else {
+        fastify.log.info({ entity, upserted: r.upserted, unlinked: r.unlinked, errors: r.errors, durationMs }, 'NAV sync scheduler: entity completed');
       }
 
       await prisma.navSyncFilter
@@ -144,13 +96,10 @@ export function registerNavSyncScheduler(
       })).catch(e => fastify.log.error({ err: e }, 'Failed to notify admins of sync failure'));
     } finally {
       isRunning[entity] = false;
-      _checkAllDone();
     }
   };
 
   const tick = async () => {
-    if (_isPaused) return;
-
     // Pre-check: if NAV isn't configured yet, avoid noisy errors on every boot
     const host = await getConfig(prisma, 'integrations.nav.host');
     if (!host) {
@@ -181,12 +130,14 @@ export function registerNavSyncScheduler(
       const last = lastRunAt[entity] ?? 0;
 
       if (now - last >= intervalMs) {
-        lastRunAt[entity] = now;
-        // Locked around syncEntity (not the outer tick): syncEntity is fire-and-forget from here,
-        // so the tick itself returns almost instantly — the lock must span the actual sync work,
-        // which withSchedulerLock's try/finally does regardless of when its caller stops awaiting it.
-        withSchedulerLock(prisma, `nav-sync:${entity}`, () => syncEntity(entity))()
-          .catch(err => fastify.log.error({ err, entity }, 'NAV sync scheduler: sync could not start'));
+        // Through the pool gate, then locked around syncEntity (not the outer tick): syncEntity is
+        // fire-and-forget from here, so the tick itself returns almost instantly — the gate and the
+        // lock must span the actual sync work. A closed gate skips the run without starting the
+        // interval, so it runs at the next tick.
+        runOnNavPool(() => {
+          lastRunAt[entity] = now;
+          return withSchedulerLock(prisma, `nav-sync:${entity}`, () => syncEntity(entity))();
+        }).catch(err => fastify.log.error({ err, entity }, 'NAV sync scheduler: sync could not start'));
       }
     }
   };

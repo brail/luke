@@ -11,6 +11,8 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import type { PrismaClient } from '@luke/db';
 import * as nav from '@luke/nav';
 
+import * as schedulerLock from '../src/lib/schedulerLock';
+
 import { createCallerAs, setupTestDb } from './helpers';
 
 let prisma: PrismaClient;
@@ -23,11 +25,15 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+const RESULT = { entity: 'vendor', upserted: 0, unlinked: 0, errors: 0, skipped: false, filterMode: 'all' };
+/** What `sync.run` answers for `RESULT`. */
+const ANSWER = { results: [{ ...RESULT, durationMs: 0 }] };
+
 /** `runNavSync` spied on the package namespace: `appRouter` is loaded before any `vi.mock`. */
 function spyRunNavSync() {
   const now = new Date();
   vi.spyOn(nav, 'getNavDbConfig').mockResolvedValue({} as nav.NavDbConfig); // read before the budget
-  return vi.spyOn(nav, 'runNavSync').mockResolvedValue({ startedAt: now, completedAt: now, results: [] } as never);
+  return vi.spyOn(nav, 'runNavSync').mockResolvedValue({ startedAt: now, completedAt: now, result: RESULT });
 }
 
 describe('integrations.nav.sync.run', () => {
@@ -46,8 +52,8 @@ describe('integrations.nav.sync.run', () => {
     spyRunNavSync();
     const caller = await createCallerAs('admin');
 
-    await expect(caller.integrations.nav.sync.run({ entity: 'vendor' })).resolves.toEqual({ results: [] });
-    await expect(caller.integrations.nav.sync.run({ entity: 'brand' })).resolves.toEqual({ results: [] });
+    await expect(caller.integrations.nav.sync.run({ entity: 'vendor' })).resolves.toEqual(ANSWER);
+    await expect(caller.integrations.nav.sync.run({ entity: 'brand' })).resolves.toEqual(ANSWER);
     await expect(caller.integrations.nav.sync.run({ entity: 'vendor' })).rejects.toMatchObject({
       code: 'TOO_MANY_REQUESTS',
     });
@@ -57,7 +63,7 @@ describe('integrations.nav.sync.run', () => {
     const runNavSync = spyRunNavSync();
     const caller = await createCallerAs('admin');
 
-    await expect(caller.integrations.nav.sync.run({ entity: 'vendor' })).resolves.toEqual({ results: [] });
+    await expect(caller.integrations.nav.sync.run({ entity: 'vendor' })).resolves.toEqual(ANSWER);
     expect(runNavSync).toHaveBeenCalledOnce();
     expect(await prisma.schedulerLock.count()).toBe(0);
   });
@@ -68,13 +74,38 @@ describe('integrations.nav.sync.run', () => {
     vi.spyOn(nav, 'runNavSync').mockResolvedValue({
       startedAt: now,
       completedAt: now,
-      results: [{ entity: 'brand', upserted: 3, unlinked: 2, skipped: 1, filterMode: 'ALL' }],
+      result: { entity: 'brand', upserted: 3, unlinked: 2, errors: 4, skipped: 1, filterMode: 'ALL' },
     } as never); // Only the fields the procedure reads.
     const caller = await createCallerAs('admin');
 
     await caller.integrations.nav.sync.run({ entity: 'brand' });
 
     const [row] = await prisma.auditLog.findMany({ where: { action: 'NAV_SYNC_RUN' } });
-    expect(row?.metadata).toMatchObject({ results: [{ entity: 'brand', upserted: 3, unlinked: 2, skipped: 1 }] });
+    expect(row?.metadata).toMatchObject({ results: [{ entity: 'brand', upserted: 3, unlinked: 2, errors: 4, skipped: 1 }] });
+  });
+
+  it('answers a failed sync as a failure, audits it and releases the lock', async () => {
+    vi.spyOn(nav, 'getNavDbConfig').mockResolvedValue({} as nav.NavDbConfig); // read before the budget
+    vi.spyOn(nav, 'runNavSync').mockRejectedValue(new Error('ECONNREFUSED'));
+    const caller = await createCallerAs('admin');
+
+    await expect(caller.integrations.nav.sync.run({ entity: 'brand' })).rejects.toMatchObject({
+      code: 'PRECONDITION_FAILED',
+      message: 'Sincronizzazione NAV non riuscita: verifica connessione e company',
+    });
+    const [row] = await prisma.auditLog.findMany({ where: { action: 'NAV_SYNC_RUN' } });
+    expect(row).toMatchObject({ result: 'FAILURE', metadata: { results: [{ entity: 'brand' }] } });
+    expect(await prisma.schedulerLock.count()).toBe(0);
+  });
+
+  it('answers a lock it could not take as an internal fault, not as a NAV failure', async () => {
+    vi.spyOn(nav, 'getNavDbConfig').mockResolvedValue({} as nav.NavDbConfig); // read before the budget
+    vi.spyOn(schedulerLock, 'runManually').mockResolvedValue(null);
+    const caller = await createCallerAs('admin');
+
+    await expect(caller.integrations.nav.sync.run({ entity: 'brand' })).rejects.toMatchObject({
+      code: 'INTERNAL_SERVER_ERROR',
+    });
+    expect(await prisma.auditLog.count({ where: { action: 'NAV_SYNC_RUN' } })).toBe(0);
   });
 });

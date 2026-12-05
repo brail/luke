@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { closePool, getPool } from '../client.js';
+import { closePool, getPool, navConnectionChanged } from '../client.js';
 
 import type { NavDbConfig } from '../config.js';
 
@@ -51,5 +51,24 @@ describe('getPool', () => {
     expect(pools).toHaveLength(2);
     expect(pools[0]!.close).toHaveBeenCalled();
     expect(pools[1]!.options).toMatchObject({ options: expect.objectContaining({ readOnlyIntent: false }) });
+  });
+});
+
+describe('navConnectionChanged', () => {
+  it('is changed without a readable previous configuration', () => {
+    expect(navConnectionChanged(null, config)).toBe(true);
+  });
+
+  it.each(['host', 'database', 'user', 'password'] as const)('is changed when %s changes', field => {
+    expect(navConnectionChanged(config, { ...config, [field]: 'other' })).toBe(true);
+  });
+
+  it('is changed when the port or the ApplicationIntent changes', () => {
+    expect(navConnectionChanged(config, { ...config, port: 1434 })).toBe(true);
+    expect(navConnectionChanged(config, { ...config, readOnly: false })).toBe(true);
+  });
+
+  it('is not changed by the company alone', () => {
+    expect(navConnectionChanged(config, { ...config, company: 'OTHER' })).toBe(false);
   });
 });

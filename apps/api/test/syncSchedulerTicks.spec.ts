@@ -2,7 +2,8 @@
  * The NAV, KIMO and portafoglio sync schedulers log a tick or a sync that cannot start — the
  * maintenance check or the scheduler lock failing because the database is down — and keep
  * ticking: an unhandled rejection would stop the process (#87). A KIMO or portafoglio sync that
- * returns an error, rather than throwing one, reaches the admins too (#147).
+ * returns an error, rather than throwing one, reaches the admins too (#147). While a NAV settings
+ * change holds the pool gate, a tick starts no sync and takes no lock (#107).
  *
  * Mocked: the maintenance guard and the scheduler lock, each with a check the test can fail;
  * configuration; the NAV package (the sync itself); the admin notification.
@@ -15,6 +16,7 @@ import type { PrismaClient } from '@luke/db';
 import { runNavSync, syncKimoNow, syncPortafoglioNow } from '@luke/nav';
 
 import { registerKimoSyncScheduler, triggerKimoSyncNow } from '../src/lib/kimoSyncScheduler';
+import { pauseNavPool, resumeNavPool } from '../src/lib/navPoolGate';
 import { registerNavSyncScheduler } from '../src/lib/navSyncScheduler';
 import { registerPortafoglioSyncScheduler, triggerPortafoglioSyncNow } from '../src/lib/portafoglioSyncScheduler';
 
@@ -58,7 +60,7 @@ vi.mock('@luke/nav', () => ({
   closePool: vi.fn(),
   getNavDbConfig: vi.fn(async () => ({ company: 'C' })),
   getPool: vi.fn(async () => ({})),
-  runNavSync: vi.fn(async () => ({ results: [], startedAt: new Date(), completedAt: new Date() })),
+  runNavSync: vi.fn(async () => ({ result: { skipped: true }, startedAt: new Date(), completedAt: new Date() })),
   syncKimoNow: vi.fn(async () => ({})),
   syncPortafoglioNow: vi.fn(async () => ({})),
 }));
@@ -104,6 +106,32 @@ describe.each(SCHEDULERS)('$name sync scheduler', ({ register, sync }) => {
     expect(sync).not.toHaveBeenCalled();
 
     lockCheck.mockResolvedValue(undefined); // the database is back
+    await vi.advanceTimersByTimeAsync(TICK_MS);
+    await vi.waitFor(() => expect(sync).toHaveBeenCalled());
+  });
+
+  it('runs no sync while a NAV settings change holds the gate, and runs it at the next tick', async () => {
+    // A later clock than any earlier test, so the hour-long interval has passed whatever ran before.
+    vi.setSystemTime(new Date('2200-01-01T00:00:00Z'));
+    // Only the calls the schedulers make.
+    const prisma = {
+      navSyncFilter: {
+        findUnique: async () => ({ autoSyncEnabled: true, intervalMinutes: 60 }),
+        update: async () => ({}),
+      },
+    } as unknown as PrismaClient;
+    register(fastify, prisma);
+    expect(await pauseNavPool()).toBe(true); // nothing running: closes at once
+    try {
+      await fastify.ready(); // first tick
+      await vi.advanceTimersByTimeAsync(0);
+      expect(lockCheck).not.toHaveBeenCalled();
+      expect(sync).not.toHaveBeenCalled();
+    } finally {
+      resumeNavPool();
+    }
+
+    // The skipped run did not start the hour: it runs at the next tick.
     await vi.advanceTimersByTimeAsync(TICK_MS);
     await vi.waitFor(() => expect(sync).toHaveBeenCalled());
   });
@@ -160,6 +188,27 @@ describe('a sync that returns an error', () => {
     await triggerKimoSyncNow();
 
     expect(notifyAdmins).toHaveBeenCalledWith(prisma, expect.objectContaining({ title: 'KIMO sync fallito', message: 'a table failed' }));
+  });
+
+  it('NAV records the failure of an entity that throws and notifies the admins', async () => {
+    const update = vi.fn(async () => ({}));
+    // Only the calls the scheduler makes; `intervalMinutes: 0` makes every entity due.
+    const due = { navSyncFilter: { findUnique: async () => ({ autoSyncEnabled: true, intervalMinutes: 0 }), update } } as unknown as PrismaClient;
+    vi.mocked(runNavSync).mockRejectedValueOnce(new Error('ECONNREFUSED'));
+    // The module keeps each entity's last run across tests, some of them on a fake clock: a later
+    // clock makes every entity due here, whatever ran before.
+    vi.useFakeTimers({ now: new Date('2300-01-01T00:00:00Z') }); // later than the 2200 of the tick tests above
+    try {
+      registerNavSyncScheduler(fastify, due);
+      await fastify.ready();
+
+      await vi.waitFor(() =>
+        expect(update).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ lastSyncStatus: 'FAILURE' }) })),
+      );
+      expect(notifyAdmins).toHaveBeenCalledWith(due, expect.objectContaining({ message: 'ECONNREFUSED' }));
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('portafoglio notifies the admins', async () => {

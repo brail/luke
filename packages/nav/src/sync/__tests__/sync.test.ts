@@ -64,7 +64,7 @@ describe('syncBrands', () => {
 
     const result = await syncBrands(pool, fakePrisma(ALL, tx), config, logger);
 
-    expect(result).toEqual({ entity: 'brand', upserted: 1, unlinked: 0, skipped: false, filterMode: 'all' });
+    expect(result).toEqual({ entity: 'brand', upserted: 1, unlinked: 0, errors: 0, skipped: false, filterMode: 'all' });
     expect(queries[0]).toContain('FROM [ACME$Brand]');
     expect(tx.brand.upsert).toHaveBeenCalledWith({
       where: { navBrandId: 'B1' },
@@ -98,7 +98,7 @@ describe('syncBrands', () => {
 
     const result = await syncBrands(fakePool([{ Code: 'B1', Description: 'Brand One' }]).pool, prisma, config, logger);
 
-    expect(result).toMatchObject({ upserted: 0, unlinked: 0 });
+    expect(result).toMatchObject({ upserted: 0, unlinked: 0, errors: 1 });
   });
 
   it('counts a failing row and still writes the others', async () => {
@@ -110,14 +110,14 @@ describe('syncBrands', () => {
 
     const result = await syncBrands(pool, fakePrisma(ALL, tx), config, logger);
 
-    expect(result.upserted).toBe(1);
+    expect(result).toMatchObject({ upserted: 1, errors: 1 });
     expect(tx.brand.upsert).toHaveBeenCalledTimes(2);
   });
 
   it('queries nothing when the entity is disabled', async () => {
     const { pool, queries } = fakePool([]);
     const result = await syncBrands(pool, fakePrisma({ ...ALL, active: false }, brandTx()), config, logger);
-    expect(result).toEqual({ entity: 'brand', upserted: 0, unlinked: 0, skipped: true, filterMode: 'disabled' });
+    expect(result).toEqual({ entity: 'brand', upserted: 0, unlinked: 0, errors: 0, skipped: true, filterMode: 'disabled' });
     expect(queries).toEqual([]);
   });
 });
@@ -146,6 +146,21 @@ describe('syncSeasons', () => {
   });
 });
 
+describe('syncSeasons errors', () => {
+  it('counts a failing row as an error, not as upserted', async () => {
+    const tx = {
+      navSeason: { upsert: vi.fn(async () => ({})) },
+      season: { findFirst: vi.fn(async () => null), upsert: vi.fn(async () => ({})) },
+    };
+    tx.season.upsert.mockRejectedValueOnce(new Error('deadlock detected'));
+    const { pool } = fakePool([{ Code: 'FW27', Description: 'Fall 2027' }, { Code: 'SS28', Description: 'Spring 2028' }]);
+
+    const result = await syncSeasons(pool, fakePrisma(ALL, tx), config, logger);
+
+    expect(result).toMatchObject({ upserted: 1, errors: 1 });
+  });
+});
+
 describe('syncVendors', () => {
   const row = { No_: 'V1', Name: 'Vendor One', 'Country_Region Code': 'IT' };
 
@@ -153,6 +168,15 @@ describe('syncVendors', () => {
     const tx = { navVendor: { upsert: vi.fn(async () => ({})) }, vendor: { upsert: vi.fn(async () => ({})) } };
     return { tx, prisma: fakePrisma(filter, tx) };
   }
+
+  it('counts a failing row as an error, not as upserted', async () => {
+    const { tx, prisma } = vendorPrisma(ALL);
+    tx.vendor.upsert.mockRejectedValueOnce(new Error('deadlock detected'));
+
+    const result = await syncVendors(fakePool([row, { ...row, No_: 'V2' }]).pool, prisma, config, logger);
+
+    expect(result).toMatchObject({ upserted: 1, errors: 1 });
+  });
 
   it('updates only name and country of a local vendor, never isActive or enriched fields', async () => {
     const { tx, prisma } = vendorPrisma(ALL);

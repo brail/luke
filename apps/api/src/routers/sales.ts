@@ -25,7 +25,8 @@ import {
   isKimoSyncRunning,
 } from '../lib/kimoSyncScheduler';
 import { navLogger } from '../lib/logger';
-import { logNavQueryFailure, navQueryFailed, readNavConfig } from '../lib/navConfig';
+import { logNavQueryFailure, navQueryFailed, onNavPool, readNavConfig } from '../lib/navConfig';
+import { NAV_POOL_CLOSED, runOnNavPool } from '../lib/navPoolGate';
 import { requirePermission } from '../lib/permissions';
 import {
   triggerPortafoglioSyncNow,
@@ -164,39 +165,41 @@ const portafoglioRouter = router({
 
       // Fallback: direct NAV if replica has no data yet. The configuration is read outside the
       // `try`: an incomplete or unreadable one is the admin's to fix, not an unreachable server.
-      const navConfig = await readNavConfig(ctx.prisma);
-      try {
-        const pool = await getPool(navConfig);
-        const co = sanitizeCompany(navConfig.company);
+      // While a change of the NAV settings holds the pool gate, no salesperson is offered, as when
+      // NAV does not answer.
+      const noSalespersons = {
+        brand: { code: brand.code, name: brand.name },
+        season: { code: season.code, name: season.name },
+        salespersons: [],
+      };
+      const fromNav = await runOnNavPool(async () => {
+        const navConfig = await readNavConfig(ctx.prisma);
+        try {
+          const pool = await getPool(navConfig);
+          const co = sanitizeCompany(navConfig.company);
 
-        const request = createSyncRequest(pool, 15_000);
-        request.input('SeasonCode', season.code);
-        request.input('TrademarkCode', brand.code);
+          const request = createSyncRequest(pool, 15_000);
+          request.input('SeasonCode', season.code);
+          request.input('TrademarkCode', brand.code);
 
-        const result = await request.query<{ Code: string; Name: string }>(`
-          SELECT DISTINCT sp.Code, sp.Name
-          FROM [${co}$Sales Header] sh
-          LEFT JOIN [${co}$Salesperson_Purchaser] sp ON sh.[Salesperson Code] = sp.Code
-          WHERE sh.[Selling Season Code] = @SeasonCode
-            AND sh.[Shortcut Dimension 2 Code] = @TrademarkCode
-            AND sp.Code IS NOT NULL
-          ORDER BY sp.Name
-        `);
+          const result = await request.query<{ Code: string; Name: string }>(`
+            SELECT DISTINCT sp.Code, sp.Name
+            FROM [${co}$Sales Header] sh
+            LEFT JOIN [${co}$Salesperson_Purchaser] sp ON sh.[Salesperson Code] = sp.Code
+            WHERE sh.[Selling Season Code] = @SeasonCode
+              AND sh.[Shortcut Dimension 2 Code] = @TrademarkCode
+              AND sp.Code IS NOT NULL
+            ORDER BY sp.Name
+          `);
 
-        return {
-          brand: { code: brand.code, name: brand.name },
-          season: { code: season.code, name: season.name },
-          salespersons: result.recordset.map(r => ({ code: r.Code, name: r.Name })),
-        };
-      } catch (err) {
-        // Connection or query: an unreachable server, or credentials or a company NAV refuses.
-        logNavQueryFailure(ctx.logger, err, 'portafoglio getFilters');
-        return {
-          brand: { code: brand.code, name: brand.name },
-          season: { code: season.code, name: season.name },
-          salespersons: [],
-        };
-      }
+          return { ...noSalespersons, salespersons: result.recordset.map(r => ({ code: r.Code, name: r.Name })) };
+        } catch (err) {
+          // Connection or query: an unreachable server, or credentials or a company NAV refuses.
+          logNavQueryFailure(ctx.logger, err, 'portafoglio getFilters');
+          return noSalespersons;
+        }
+      });
+      return fromNav === NAV_POOL_CLOSED ? noSalespersons : fromNav;
     }),
 
   /**
@@ -210,8 +213,9 @@ const portafoglioRouter = router({
     .use(requirePermission('sales:sync'))
     .mutation(async ({ ctx }) => {
       ctx.logger.info('sales.statistics.portafoglio.triggerSync: manual request');
-      // Under the scheduled sync's lock: busy while a sync runs here or on another instance.
-      const result = await triggerPortafoglioSyncNow();
+      // Through the NAV pool gate, then under the scheduled sync's lock: busy while a sync runs here or
+      // on another instance.
+      const result = await onNavPool(triggerPortafoglioSyncNow);
 
       if (result === 'busy') {
         throw new TRPCError({
@@ -302,18 +306,20 @@ const portafoglioRouter = router({
           'Portafoglio PG replica empty — falling back to NAV directly',
         );
         dataSource = 'nav';
-        const navConfig = await readNavConfig(ctx.prisma);
-        try {
-          const pool = await getPool(navConfig);
-          rows = await queryPortafoglioOrdini(pool, navConfig.company, {
-            seasonCode: season.code,
-            trademarkCode: brand.code,
-            salespersonCode: input.salespersonCode,
-            customerCode: input.customerCode,
-          }, navLogger);
-        } catch (err) {
-          throw navQueryFailed(ctx.logger, err, 'portafoglio download');
-        }
+        rows = await onNavPool(async () => {
+          const navConfig = await readNavConfig(ctx.prisma);
+          try {
+            const pool = await getPool(navConfig);
+            return await queryPortafoglioOrdini(pool, navConfig.company, {
+              seasonCode: season.code,
+              trademarkCode: brand.code,
+              salespersonCode: input.salespersonCode,
+              customerCode: input.customerCode,
+            }, navLogger);
+          } catch (err) {
+            throw navQueryFailed(ctx.logger, err, 'portafoglio download');
+          }
+        });
       }
 
       const queryDurationMs = Date.now() - queryStart;
@@ -413,8 +419,9 @@ const kimoRouter = router({
     .use(requirePermission('sales:sync'))
     .mutation(async ({ ctx }) => {
       ctx.logger.info('sales.statistics.kimo.triggerSync: manual request');
-      // Under the scheduled sync's lock: busy while a sync runs here or on another instance.
-      const result = await triggerKimoSyncNow();
+      // Through the NAV pool gate, then under the scheduled sync's lock: busy while a sync runs here or
+      // on another instance.
+      const result = await onNavPool(triggerKimoSyncNow);
 
       if (result === 'busy') {
         throw new TRPCError({

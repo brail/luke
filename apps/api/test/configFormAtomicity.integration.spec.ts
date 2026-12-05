@@ -20,7 +20,7 @@ import * as nav from '@luke/nav';
 
 import * as configManager from '../src/lib/configManager';
 import { getConfig, saveConfig } from '../src/lib/configManager';
-import * as navScheduler from '../src/lib/navSyncScheduler';
+import * as navGate from '../src/lib/navPoolGate';
 
 import { createCallerAs, setupTestDb } from './helpers';
 
@@ -170,6 +170,7 @@ describe('NAV closes the old pool only once the new configuration is committed',
     await saveConfig(prisma, 'integrations.nav.user', conn.user);
     await saveConfig(prisma, 'integrations.nav.company', conn.company);
     await saveConfig(prisma, 'integrations.nav.readOnly', storedReadOnly);
+    await saveConfig(prisma, 'integrations.nav.password', 'pw'); // a complete stored connection
     const closePool = vi.spyOn(nav, 'closePool').mockResolvedValue(undefined);
 
     const caller = await createCallerAs('admin');
@@ -181,11 +182,11 @@ describe('NAV closes the old pool only once the new configuration is committed',
 
   it('runs the whole save through the NAV configuration queue', async () => {
     vi.spyOn(nav, 'closePool').mockResolvedValue(undefined);
-    const readSpy = vi.spyOn(configManager, 'getConfigForForm');
+    const readSpy = vi.spyOn(nav, 'getNavDbConfig');
     const writes = vi.spyOn(configManager, 'saveConfigs');
-    const pause = vi.spyOn(navScheduler, 'pauseNavScheduler');
+    const pause = vi.spyOn(navGate, 'pauseNavPool');
     let held: (() => Promise<unknown>) | undefined;
-    vi.spyOn(navScheduler.navConfigChanges, 'run').mockImplementation(op => {
+    vi.spyOn(navGate.navConfigChanges, 'run').mockImplementation(op => {
       held = op;
       return new Promise(() => undefined);
     });

@@ -22,6 +22,7 @@ import { getConfig } from './configManager';
 import { toErrorMessage } from './error';
 import { navLogger } from './logger';
 import { guardMaintenance } from './maintenanceMode';
+import { runOnNavPool } from './navPoolGate';
 import { notifyAdmins, notifyDeduped, SYSTEM_FAILURE_DEDUP_MS } from './notifications';
 import { runManually, withSchedulerLock } from './schedulerLock';
 import { sseStore } from './sseStore';
@@ -84,7 +85,7 @@ async function _runSync(): Promise<PortafoglioSyncResult | null> {
 
 /**
  * Triggers an immediate portafoglio sync run, under the same lock as the scheduled one, so a manual
- * run never overlaps a run on another instance (#107).
+ * run never overlaps a run on another instance (#107). The caller runs it through the NAV pool gate.
  *
  * @returns Sync result; `'busy'` if a sync holds the lock, here or on another instance; `null` if
  *   NAV is not configured, the sync threw, or its lock could not be taken or released.
@@ -130,9 +131,9 @@ export function registerPortafoglioSyncScheduler(
     const elapsed = _lastRunAt ? Date.now() - _lastRunAt.getTime() : Infinity;
     if (elapsed < intervalMs) return;
 
-    // Locked around _runSync (not the outer tick): _runSync is fire-and-forget from here, so
-    // the tick itself returns almost instantly — the lock must span the actual sync work.
-    withSchedulerLock(prisma, 'portafoglio-sync', _runSync)()
+    // Gate, then lock, around _runSync (not the outer tick): _runSync is fire-and-forget from here,
+    // so the tick returns almost instantly — the gate and the lock must span the actual sync work.
+    runOnNavPool(withSchedulerLock(prisma, 'portafoglio-sync', _runSync))
       .catch(err => fastify.log.error({ err }, 'Portafoglio sync scheduler: sync could not start'));
   };
 

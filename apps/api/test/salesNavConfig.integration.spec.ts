@@ -4,7 +4,9 @@
  * With the replica empty, `getFilters` and `download` fall back to NAV. An incomplete
  * configuration used to answer a masked 500 (`download`) or an empty list logged as an unreachable
  * server (`getFilters`), and `getFilters` swallowed a stored value that does not decrypt. Only an
- * unreachable server degrades `getFilters` to the empty list (#213).
+ * unreachable server degrades `getFilters` to the empty list (#213). While a change of the NAV
+ * settings holds the pool gate, neither connects: `getFilters` offers no salesperson, `download`
+ * answers CONFLICT (#107).
  */
 
 import { randomUUID } from 'crypto';
@@ -12,6 +14,8 @@ import { randomUUID } from 'crypto';
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 
 import * as nav from '@luke/nav';
+
+import { pauseNavPool, resumeNavPool } from '../src/lib/navPoolGate';
 
 import { createCallerAs, setupTestDb } from './helpers';
 
@@ -103,5 +107,32 @@ describe('an unreachable NAV server', () => {
       code: 'PRECONDITION_FAILED',
       message: 'Query NAV non riuscita: verifica connessione e company',
     });
+  });
+});
+
+describe('while a change of the NAV settings holds the pool gate', () => {
+  beforeEach(async () => {
+    await store(NAV_ROWS);
+    expect(await pauseNavPool()).toBe(true); // nothing running: closes at once
+  });
+  afterEach(() => {
+    resumeNavPool();
+  });
+
+  it('leaves getFilters with no salespersons, connecting to nothing', async () => {
+    const getPool = vi.spyOn(nav, 'getPool');
+    const caller = await createCallerAs('admin');
+    await expect(caller.sales.statistics.portafoglio.getFilters(ids)).resolves.toMatchObject({ salespersons: [] });
+    expect(getPool).not.toHaveBeenCalled();
+  });
+
+  it('answers download with CONFLICT, connecting to nothing', async () => {
+    const getPool = vi.spyOn(nav, 'getPool');
+    const caller = await createCallerAs('admin');
+    await expect(caller.sales.statistics.portafoglio.download(ids)).rejects.toMatchObject({
+      code: 'CONFLICT',
+      message: 'Configurazione NAV in aggiornamento: riprova tra poco',
+    });
+    expect(getPool).not.toHaveBeenCalled();
   });
 });

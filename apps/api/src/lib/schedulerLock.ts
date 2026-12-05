@@ -164,15 +164,23 @@ export function withSchedulerLock<T>(
  * Runs a job on demand under its scheduler's lock, so a manual run never overlaps a scheduled one
  * here or on another instance. `'busy'` while the lock is held; a lock that cannot be taken or
  * released (the database is down) is logged and answered `null`, like a job that could not start.
+ * The job's own error is thrown to the caller once the lock is released.
  */
 export async function runManually<T>(
   prisma: PrismaClient,
   name: SchedulerName,
   job: () => Promise<T | null>,
 ): Promise<T | null | 'busy'> {
-  const result = await withSchedulerLock(prisma, name, job)().catch((err: unknown) => {
+  let failure: { error: unknown } | undefined;
+  const result = await withSchedulerLock(prisma, name, () =>
+    job().catch((error: unknown) => {
+      failure = { error };
+      return null;
+    }),
+  )().catch((err: unknown) => {
     log.error({ err, name }, 'Manual run could not take or release its scheduler lock');
     return null;
   });
+  if (failure) throw failure.error;
   return result === undefined ? 'busy' : result;
 }

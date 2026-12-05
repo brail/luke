@@ -88,8 +88,10 @@ interface NavDbConfig {
 
 Singleton for the `mssql` `ConnectionPool`. It handles:
 - Lazy initialization on first use
-- Detection of a changed config (host, port, database, user, password,
-  `readOnly`) → the pool is invalidated and recreated
+- Detection of a changed connection by `navConnectionChanged(prev, next)`
+  (host, port, database, user, password, `readOnly`; not the company, which
+  changes table names only) → the pool is invalidated and recreated. The NAV
+  settings save uses the same function
 - `connectingPromise`, to avoid race conditions between concurrent calls
 - `closePool()`, for cleanup on shutdown
 
@@ -112,11 +114,15 @@ Full sync of the `nav_vendors` table, as for brands and seasons:
 Sync orchestrator (`runNavSync`):
 - Does not read `syncEnabled`: that switch is checked only by the scheduler, so
   a manual run is not subject to it
-- Runs the registered entities in sequence — `vendor`, `brand`, `season` — or
-  only the one requested. All three are read in full: the brand and season
-  tables expose no modification date, and the vendor's cannot drive a
-  differential read (see `sync/vendors.ts`)
-- Returns a `NavSyncReport` with execution times, counters and the filter mode
+- Runs one entity — `vendor`, `brand` or `season` — as the scheduler and the
+  manual trigger ask. All three are read in full: the brand and season tables
+  expose no modification date, and the vendor's cannot drive a differential
+  read (see `sync/vendors.ts`)
+- Returns a `NavSyncReport` with execution times, counters and the filter mode.
+  A row that fails is logged and counted in `errors`, not in `upserted`; an
+  entity that fails as a whole (NAV unreachable, a failed query) throws, so the
+  scheduler records `FAILURE` and notifies the admins, and the manual run
+  answers a failure and audits it as `FAILURE`
 
 ### Brand and season link guard
 
@@ -177,6 +183,22 @@ takes the same lock, and answers `CONFLICT` while a sync of that entity is
 running. The lock row expires after 15 minutes only if its holder dies: while a
 sync runs, the holder renews it every 5 minutes, so a sync longer than that
 keeps its exclusion.
+
+Every user of the shared pool — the three master-data syncs, the portfolio and
+KIMO replica runs (scheduled and manual) and the NAV reads of the UI — runs
+through the pool gate (`apps/api/src/lib/navPoolGate.ts`), outside the scheduler
+lock. Saving the NAV connection with a changed connection or company closes the
+gate and waits up to 30 seconds for the running users before it writes; it
+closes the pool only after the new values are committed (not on a company
+change alone), then opens the gate. While the gate is closed a manual sync
+or a NAV read answers `CONFLICT`
+(`Configurazione NAV in aggiornamento: riprova tra poco`) without taking a lock,
+the portfolio filters offer no salesperson, and a scheduled tick skips the run
+until the next tick. If the running users outlast the bound —
+a long replica run, or a portfolio export read straight from NAV — the save is
+refused before writing (`Sincronizzazione NAV in corso: riprova al termine`).
+The gate is per process: another API instance closes its own pool when it reads
+the new settings.
 
 If `integrations.nav.host` is not configured, the scheduler skips the tick
 silently, without logging errors (expected behavior on a fresh install). It
@@ -334,8 +356,9 @@ Menu entry `Impostazioni › Sincronizzazione NAV`. One tab per entity (`Fornito
   (all/whitelist/exclude), interactive whitelist/blacklist, and the automatic
   sync schedule (on/off and interval)
 - **Run sync** (`Esegui sync`): starts an on-demand manual sync, with feedback
-  on records synchronized and duration; disabled until a criterion has been
-  saved
+  on records synchronized and duration, the rows left unlinked and the rows that
+  failed; a sync that fails shows the failure. Disabled until a criterion has
+  been saved
 - **NAV preview**: live query against the NAV SQL Server, with text search and
   checkboxes to manage the selection; shown only in whitelist/exclude mode
 

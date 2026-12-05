@@ -137,14 +137,21 @@ let currentConfig: NavDbConfig | null = null;
  */
 let connectingPromise: Promise<mssql.ConnectionPool> | null = null;
 
-function configChanged(a: NavDbConfig, b: NavDbConfig): boolean {
+/**
+ * Whether a pool built from `prev` cannot serve `next`: the one definition for the pool and for the
+ * NAV settings save (#107). `null` (no readable previous configuration) counts as changed. The company
+ * is not part of the connection: it changes the table names, which callers check on their own.
+ */
+export function navConnectionChanged(prev: NavDbConfig | null, next: NavDbConfig): boolean {
   return (
-    a.host !== b.host ||
-    a.port !== b.port ||
-    a.database !== b.database ||
-    a.user !== b.user ||
-    a.password !== b.password ||
-    a.readOnly !== b.readOnly
+    !prev ||
+    prev.host !== next.host ||
+    prev.port !== next.port ||
+    prev.database !== next.database ||
+    prev.user !== next.user ||
+    prev.password !== next.password ||
+    // ApplicationIntent is fixed when the pool connects.
+    prev.readOnly !== next.readOnly
   );
 }
 
@@ -162,7 +169,7 @@ export async function getPool(
   config: NavDbConfig
 ): Promise<mssql.ConnectionPool> {
   // If the connection config has changed (password and ApplicationIntent included), close the pool
-  if (pool && currentConfig && configChanged(config, currentConfig)) {
+  if (pool && navConnectionChanged(currentConfig, config)) {
     connectingPromise = null;
     await pool.close();
     pool = null;

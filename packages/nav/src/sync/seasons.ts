@@ -38,7 +38,7 @@ export async function syncSeasons(
   const filterResult = buildNavSyncFilter(filter, logger, entity, 'Code');
 
   if (filterResult.shouldSkip) {
-    return { entity, upserted: 0, unlinked: 0, skipped: true, filterMode: filterResult.filterMode };
+    return { entity, upserted: 0, unlinked: 0, errors: 0, skipped: true, filterMode: filterResult.filterMode };
   }
 
   const { filterMode, filterPredicates, bindParams } = filterResult;
@@ -59,7 +59,7 @@ export async function syncSeasons(
 
   if (rows.length === 0) {
     logger.info({ entity, filterMode, upserted: 0 }, 'NAV sync: no records to update');
-    return { entity, upserted: 0, unlinked: 0, skipped: false, filterMode };
+    return { entity, upserted: 0, unlinked: 0, errors: 0, skipped: false, filterMode };
   }
 
   const syncedAt = new Date();
@@ -111,5 +111,5 @@ export async function syncSeasons(
 
   const upserted = rows.length - errors - unlinked;
   logger.info({ entity, filterMode, upserted, unlinked, errors }, 'NAV sync: completed');
-  return { entity, upserted, unlinked, skipped: false, filterMode };
+  return { entity, upserted, unlinked, errors, skipped: false, filterMode };
 }
