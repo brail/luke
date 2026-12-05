@@ -8,12 +8,13 @@
  *    so a header moved into scope brings rows below their own watermarks (#107).
  *  - Item / Customer / ShipToAddress: incremental via rowversion, no season filter. Items a
  *    replicated line references but the replica lacks are fetched by key after the lines.
- *  - Lookup tables (Salesperson, GeoZone, etc.): full sync each cycle (small tables).
- *  - DatePrenotazione / DdtPicking: full-refresh aggregated query, scoped to
- *    document numbers already present in nav_pf_sales_header.
+ *  - Lookup tables (Salesperson, GeoZone, etc.): read whole each cycle and upserted (small tables).
+ *  - Reconciliation: documents and lines of the active seasons NAV no longer holds leave the replica
+ *    with their pre-aggregated rows (#124 b); counted only, and rolled back, until enabled.
+ *  - DatePrenotazione / DdtPicking: aggregated per batch of the document numbers in
+ *    nav_pf_sales_header; each batch replaces that batch's rows.
  *
  * Designed to run every 5 minutes as a background job.
- * After the initial full sync, subsequent runs are typically under 10 seconds.
  */
 
 import mssql from 'mssql';
@@ -27,6 +28,7 @@ import {
   bulkUpsert,
   fetchByKeys,
   KEY_BATCH,
+  REPLICA_TX_OPTIONS,
   syncIncremental,
   updateSyncState,
   type IncrementalSyncSpec,
@@ -42,7 +44,25 @@ export interface PortafoglioSyncResult {
   stats: TableSyncStats[];
   totalDurationMs: number;
   seasonCodes: string[];
+  /** What the reconciliation removed (`applied`) or would remove: absent when it did not complete. */
+  pruned?: PortafoglioPruneCounts;
   error?: string;
+}
+
+/**
+ * `report` counts what the reconciliation would remove and rolls it back; `apply` removes it. `report`
+ * until the counts are measured on the RC and in production (#124 b).
+ */
+export type PortafoglioPruneMode = 'report' | 'apply';
+
+export interface PortafoglioPruneCounts {
+  /** Active-season documents NAV no longer holds. */
+  headers: number;
+  /** Lines NAV no longer holds, those of removed documents included. */
+  lines: number;
+  /** Documents NAV moved out of the active seasons: kept, with NAV's row. */
+  moved: number;
+  applied: boolean;
 }
 
 // ─── Constants ────────────────────────────────────────────────────────────────
@@ -62,6 +82,13 @@ const SEASON_SCOPED_TABLES = [PORTAFOGLIO_STATE_TABLE, SALES_LINE_TABLE, SALES_H
  */
 const HEADER_CHUNK = 1_000;
 
+/** The documents the replica holds: orders and returns. Lines and extensions take their header's filter (L50). */
+const DOCUMENT_TYPE_CODES = [1, 5] as const;
+const DOCUMENT_TYPES = `sh.[Document Type] IN (${DOCUMENT_TYPE_CODES.join(', ')})`;
+
+/** The lines the replica holds: item lines. */
+const LINE_TYPES = 'sl.[Type] IN (19, 20)';
+
 /** A NAV `Code[20]` key: document and item numbers. */
 const CODE_20 = mssql.NVarChar(20);
 
@@ -77,8 +104,7 @@ function syncSalesHeader(
   const lineSpec = salesLineSpec(co, seasons);
   const extSpec = salesHeaderExtSpec(co, seasons);
   return syncIncremental(pool, prisma, logger, {
-    table: PORTAFOGLIO_STATE_TABLE,
-    scope: seasons,
+    ...salesHeaderSpec(co, seasons),
     pageSize: HEADER_CHUNK,
     // A header entering the scope (moved into an active season) has lines and an extension whose own
     // rowversions may sit below their watermarks: read the page's children again, whatever their
@@ -94,6 +120,14 @@ function syncSalesHeader(
         await bulkUpsert(tx, extSpec.table, extSpec.pk, exts);
       };
     },
+  });
+}
+
+/** Orders and returns (document types 1 and 5) of `seasons`; of every season without them. */
+function salesHeaderSpec(co: string, seasons?: string[]): IncrementalSyncSpec {
+  return {
+    table: PORTAFOGLIO_STATE_TABLE,
+    scope: seasons,
     pk: ['no_'],
     rowversionColumn: 'sh.[timestamp]',
     select: `
@@ -146,12 +180,11 @@ function syncSalesHeader(
         sh.[Customer Posting Group]           AS "customerPostingGroup"
     `,
     from: `[${co}$Sales Header] sh`,
-    where: req => {
-      const inClause = bindInClause(req, 's', seasons, mssql.NVarChar(10));
-      return `sh.[Document Type] IN (1, 5)
-        AND sh.[Selling Season Code] IN (${inClause})`;
-    },
-  });
+    where: req =>
+      seasons
+        ? `${DOCUMENT_TYPES} AND sh.[Selling Season Code] IN (${bindInClause(req, 's', seasons, mssql.NVarChar(10))})`
+        : DOCUMENT_TYPES,
+  };
 }
 
 function salesLineSpec(co: string, seasons: string[]): IncrementalSyncSpec {
@@ -208,7 +241,8 @@ function salesLineSpec(co: string, seasons: string[]): IncrementalSyncSpec {
         AND sl.[Document No_] = sh.[No_]`,
     where: req => {
       const inClause = bindInClause(req, 's', seasons, mssql.NVarChar(10));
-      return `sl.[Type] IN (19, 20)
+      return `${LINE_TYPES}
+        AND ${DOCUMENT_TYPES}
         AND sh.[Selling Season Code] IN (${inClause})`;
     },
   };
@@ -235,7 +269,7 @@ function salesHeaderExtSpec(co: string, seasons: string[]): IncrementalSyncSpec 
         AND she.[Document No_] = sh.[No_]`,
     where: req => {
       const inClause = bindInClause(req, 's', seasons, mssql.NVarChar(10));
-      return `sh.[Selling Season Code] IN (${inClause})`;
+      return `${DOCUMENT_TYPES} AND sh.[Selling Season Code] IN (${inClause})`;
     },
   };
 }
@@ -290,7 +324,7 @@ function itemSpec(co: string): IncrementalSyncSpec {
         OR EXISTS (
           SELECT 1 FROM [${co}$Sales Line] sl
           WHERE sl.[No_] = i.[No_]
-            AND sl.[Type] IN (19, 20)
+            AND ${LINE_TYPES}
         )
       )`,
   };
@@ -408,7 +442,7 @@ function syncShipToAddress(
   });
 }
 
-// ─── Lookup tables (full sync every cycle) ────────────────────────────────────
+// ─── Lookup tables (read whole every cycle) ───────────────────────────────────
 
 async function syncLookup<T extends Record<string, unknown>>(
   pool: mssql.ConnectionPool,
@@ -424,36 +458,215 @@ async function syncLookup<T extends Record<string, unknown>>(
   const req = createSyncRequest(pool, NAV_LONG_QUERY_TIMEOUT_MS);
   const result = await req.query<T>(`SELECT ${selectSql} FROM [${co}$${navTable}]`);
   const rows = result.recordset as Record<string, unknown>[];
-  await bulkUpsert(prisma, pgTable, pk, rows);
   const dur = Date.now() - t0;
-  await updateSyncState(prisma, pgTable, BigInt(0), rows.length, dur);
+  // Rows and state together: a failed write leaves neither.
+  await prisma.$transaction(async tx => {
+    await bulkUpsert(tx, pgTable, pk, rows);
+    await updateSyncState(tx, pgTable, BigInt(0), rows.length, dur);
+  }, REPLICA_TX_OPTIONS);
   logger.debug({ table: pgTable, rows: rows.length, ms: dur }, 'nav-pf sync done');
   return { table: pgTable, rowsUpserted: rows.length, durationMs: dur };
 }
 
-// ─── Pre-aggregated tables (full refresh scoped to the active doc_nos) ─────────
+// ─── Reconciliation (#124 b) ──────────────────────────────────────────────────
 
-async function syncDatePrenotazione(
+/** A document's identity in the replica: its type and number (`PF_LINE_OF_HEADER`). */
+const docId = (documentType: number, documentNo: string) => `${documentType}\u0000${documentNo}`;
+const lineId = (documentType: number, documentNo: string, lineNo: number) =>
+  `${docId(documentType, documentNo)}\u0000${lineNo}`;
+
+/** What the reconciliation's transaction removed, or would remove. */
+interface RemovedCounts { headers: number; lines: number; extensions: number; aggregates: number }
+
+/** Thrown to roll the reconciliation back in `report` mode, carrying what it counted. */
+class ReportRollback extends Error {
+  constructor(readonly counts: RemovedCounts) {
+    super('nav-pf reconciliation: report mode');
+  }
+}
+
+/**
+ * The active seasons as NAV holds them, in one statement — the headers LEFT JOIN their lines — so "the
+ * header is in scope" and "this line is absent" are one observation. The LEFT JOIN keeps a header with no
+ * line left in `inScope`, so its replica lines are removed.
+ */
+async function readNavScope(pool: mssql.ConnectionPool, co: string, seasons: string[]) {
+  const req = createSyncRequest(pool, NAV_LONG_QUERY_TIMEOUT_MS);
+  const inClause = bindInClause(req, 's', seasons, mssql.NVarChar(10));
+  const nav = await req.query<{
+    headerType: number; headerNo: string; documentType: number | null; documentNo: string | null; lineNo: number | null;
+  }>(`
+    SELECT sh.[Document Type] AS "headerType", sh.[No_] AS "headerNo",
+           sl.[Document Type] AS "documentType", sl.[Document No_] AS "documentNo", sl.[Line No_] AS "lineNo"
+    FROM [${co}$Sales Header] sh
+    LEFT JOIN [${co}$Sales Line] sl
+      ON sl.[Document Type] = sh.[Document Type] AND sl.[Document No_] = sh.[No_] AND ${LINE_TYPES}
+    WHERE ${DOCUMENT_TYPES} AND sh.[Selling Season Code] IN (${inClause})`);
+  const inScope = new Set<string>();
+  const navLines = new Set<string>();
+  for (const r of nav.recordset) {
+    inScope.add(docId(r.headerType, r.headerNo));
+    // A line number comes only with a joined line, whose type and number are then set.
+    if (r.lineNo !== null) navLines.add(lineId(r.documentType!, r.documentNo!, r.lineNo));
+  }
+  return { inScope, navLines };
+}
+
+/**
+ * What the reconciliation writes: the moved headers' NAV rows and the keys to remove. Its large reads
+ * stay inside this function, released before the transaction.
+ */
+async function findRemovals(pool: mssql.ConnectionPool, co: string, prisma: PrismaClient, seasons: string[]) {
+  const [{ inScope, navLines }, headers, lines, exts] = await Promise.all([
+    readNavScope(pool, co, seasons),
+    prisma.navPfSalesHeader.findMany({ select: { no_: true, documentType: true, sellingSeasonCode: true } }),
+    prisma.navPfSalesLine.findMany({ select: { documentType: true, documentNo: true, lineNo: true } }),
+    prisma.navPfSalesHeaderExt.findMany({ select: { documentType: true, documentNo: true } }),
+  ]);
+
+  // Replica headers of the active seasons NAV does not list there: moved out of them, or gone.
+  const candidates = headers.filter(h =>
+    DOCUMENT_TYPE_CODES.some(t => t === h.documentType) &&
+    seasons.includes(h.sellingSeasonCode ?? '') &&
+    !inScope.has(docId(h.documentType, h.no_)));
+  const candidateIds = new Set(candidates.map(h => docId(h.documentType, h.no_)));
+  const rowId = (r: Record<string, unknown>) => docId(Number(r['documentType']), String(r['no_']));
+  const held = (await fetchByKeys(pool, salesHeaderSpec(co), 'sh.[No_]', candidates.map(h => h.no_), CODE_20))
+    // One number can exist under both types: only the candidate's own document counts.
+    .filter(r => candidateIds.has(rowId(r)));
+  const heldIds = new Set(held.map(rowId));
+  const goneNos = candidates.filter(h => !heldIds.has(docId(h.documentType, h.no_))).map(h => h.no_);
+  const gone = new Set(goneNos);
+  const replicaDocs = new Set(headers.filter(h => !gone.has(h.no_)).map(h => docId(h.documentType, h.no_)));
+
+  return {
+    held,
+    goneNos,
+    // A line NAV does not list for a header in scope, or left without a header.
+    doomedLines: lines.filter(l => {
+      const doc = docId(l.documentType, l.documentNo);
+      return !navLines.has(lineId(l.documentType, l.documentNo, l.lineNo)) && (inScope.has(doc) || !replicaDocs.has(doc));
+    }),
+    // An extension left without a header, whose document NAV does not list in scope either.
+    doomedExts: exts.filter(e => {
+      const doc = docId(e.documentType, e.documentNo);
+      return !replicaDocs.has(doc) && !inScope.has(doc);
+    }),
+  };
+}
+
+/**
+ * Removes from the replica the active-season documents and lines NAV no longer holds, with their
+ * extensions and pre-aggregated rows (#124 b). NAV is only read.
+ *
+ * A replica header missing from NAV's active seasons is read again by key, with no season: NAV still
+ * holding it means it moved out of the active seasons, and it is kept with NAV's row; only a header NAV no
+ * longer holds is removed. An orphan line or extension NAV still lists (its header not yet replicated)
+ * stays: the header's page brings it back next run. Rows of other seasons stay.
+ *
+ * The removals run in one transaction; in `report` mode it is rolled back once counted, so the counts are
+ * exactly what `apply` removes.
+ */
+async function reconcilePortafoglio(
+  pool: mssql.ConnectionPool,
+  co: string,
+  prisma: PrismaClient,
+  seasons: string[],
+  mode: PortafoglioPruneMode,
+  logger: Logger,
+): Promise<PortafoglioPruneCounts> {
+  const t0 = Date.now();
+  const { held, goneNos, doomedLines, doomedExts } = await findRemovals(pool, co, prisma, seasons);
+
+  // A moved document's new row is a sync update, not a removal: written in either mode, so it leaves the
+  // candidates and the active season's report at once.
+  await bulkUpsert(prisma, PORTAFOGLIO_STATE_TABLE, ['no_'], held);
+
+  const counts = await prisma.$transaction(async tx => {
+    const headers = await tx.navPfSalesHeader.deleteMany({ where: { no_: { in: goneNos } } });
+    const lines = await tx.$executeRaw(Prisma.sql`
+      DELETE FROM "nav_pf_sales_line" WHERE ("documentType", "documentNo", "lineNo") IN (
+        SELECT * FROM unnest(${doomedLines.map(l => l.documentType)}::int[], ${doomedLines.map(l => l.documentNo)}::text[],
+                             ${doomedLines.map(l => l.lineNo)}::int[]))`);
+    const extensions = await tx.$executeRaw(Prisma.sql`
+      DELETE FROM "nav_pf_sales_header_ext" WHERE ("documentType", "documentNo") IN (
+        SELECT * FROM unnest(${doomedExts.map(e => e.documentType)}::int[], ${doomedExts.map(e => e.documentNo)}::text[]))`);
+    // Aggregates carry no document type: they go with the last replica header of their number.
+    const dates = await tx.$executeRaw(Prisma.sql`
+      DELETE FROM "nav_pf_date_prenotazione" d
+      WHERE NOT EXISTS (SELECT 1 FROM "nav_pf_sales_header" h WHERE h.no_ = d."salesDocumentNo")`);
+    const picks = await tx.$executeRaw(Prisma.sql`
+      DELETE FROM "nav_pf_ddt_picking" p
+      WHERE NOT EXISTS (SELECT 1 FROM "nav_pf_sales_header" h WHERE h.no_ = p."orderNo")`);
+    const removed = { headers: headers.count, lines, extensions, aggregates: dates + picks };
+    if (mode === 'report') throw new ReportRollback(removed);
+    return removed;
+  }, REPLICA_TX_OPTIONS).catch((err: unknown) => {
+    if (err instanceof ReportRollback) return err.counts;
+    throw err;
+  });
+
+  const pruned = { headers: counts.headers, lines: counts.lines, moved: held.length, applied: mode === 'apply' };
+  logger.info({ ...pruned, extensions: counts.extensions, aggregates: counts.aggregates, mode, ms: Date.now() - t0 },
+    'nav-pf reconciliation done');
+  return pruned;
+}
+
+// ─── Pre-aggregated tables (replaced per batch of replica document numbers) ───
+
+/**
+ * Reads a pre-aggregated table from NAV per `KEY_BATCH` of document numbers and, per batch in one
+ * transaction, upserts the rows NAV returns and removes those of the batch's documents it no longer
+ * returns (L46): unchanged rows are not rewritten.
+ */
+async function replaceAggregates(
+  pool: mssql.ConnectionPool,
+  prisma: PrismaClient,
+  docNos: string[],
+  logger: Logger,
+  { table, pk, query, removeOthers }: {
+    table: string;
+    pk: readonly string[];
+    /** The NAV statement for one batch, given its bound `IN` list. */
+    query: (inClause: string) => string;
+    /** Deletes the rows of `batch`'s documents whose key is not among `rows`. */
+    removeOthers: (tx: Prisma.TransactionClient, batch: string[], rows: Record<string, unknown>[]) => Promise<unknown>;
+  },
+): Promise<TableSyncStats> {
+  const t0 = Date.now();
+  let totalRows = 0;
+
+  for (let i = 0; i < docNos.length; i += KEY_BATCH) {
+    const batch = docNos.slice(i, i + KEY_BATCH);
+    const req = createSyncRequest(pool, NAV_LONG_QUERY_TIMEOUT_MS);
+    const result = await req.query<Record<string, unknown>>(query(bindInClause(req, 'd', batch, CODE_20)));
+    const rows = result.recordset as Record<string, unknown>[];
+    await prisma.$transaction(async tx => {
+      await bulkUpsert(tx, table, pk, rows);
+      await removeOthers(tx, batch, rows);
+    }, REPLICA_TX_OPTIONS);
+    totalRows += rows.length;
+  }
+
+  const dur = Date.now() - t0;
+  logger.debug({ table, rows: totalRows, ms: dur }, 'nav-pf sync done');
+  return { table, rowsUpserted: totalRows, durationMs: dur };
+}
+
+function syncDatePrenotazione(
   pool: mssql.ConnectionPool,
   co: string,
   prisma: PrismaClient,
   docNos: string[],
   logger: Logger,
 ): Promise<TableSyncStats> {
-  const TABLE = 'nav_pf_date_prenotazione';
-  const t0 = Date.now();
-  if (!docNos.length) {
-    return { table: TABLE, rowsUpserted: 0, durationMs: 0 };
-  }
-
-  let totalRows = 0;
-
-  for (let i = 0; i < docNos.length; i += KEY_BATCH) {
-    const batch = docNos.slice(i, i + KEY_BATCH);
-    const req = createSyncRequest(pool, NAV_LONG_QUERY_TIMEOUT_MS);
-    const inClause = bindInClause(req, 'd', batch, CODE_20);
-
-    const result = await req.query<Record<string, unknown>>(`
+  return replaceAggregates(pool, prisma, docNos, logger, {
+    table: 'nav_pf_date_prenotazione',
+    pk: ['salesDocumentNo', 'salesLineNo'],
+    removeOthers: (tx, batch, rows) => tx.$executeRaw(Prisma.sql`
+      DELETE FROM "nav_pf_date_prenotazione" WHERE "salesDocumentNo" = ANY(${batch}) AND ("salesDocumentNo", "salesLineNo") NOT IN (
+        SELECT * FROM unnest(${rows.map(r => String(r['salesDocumentNo']))}::text[], ${rows.map(r => Number(r['salesLineNo']))}::int[]))`),
+    query: inClause => `
       SELECT
         ral.[Sales Document No_] AS "salesDocumentNo",
         ral.[Sales Line No_]     AS "salesLineNo",
@@ -462,41 +675,24 @@ async function syncDatePrenotazione(
       WHERE ral.[Reserv__Assign_ Type] = 1
         AND ral.[Sales Document No_] IN (${inClause})
       GROUP BY ral.[Sales Document No_], ral.[Sales Line No_]
-    `);
-
-    const rows = result.recordset as Record<string, unknown>[];
-    if (rows.length) {
-      await bulkUpsert(prisma, TABLE, ['salesDocumentNo', 'salesLineNo'], rows);
-      totalRows += rows.length;
-    }
-  }
-
-  const dur = Date.now() - t0;
-  logger.debug({ table: TABLE, rows: totalRows, ms: dur }, 'nav-pf sync done');
-  return { table: TABLE, rowsUpserted: totalRows, durationMs: dur };
+    `,
+  });
 }
 
-async function syncDdtPicking(
+function syncDdtPicking(
   pool: mssql.ConnectionPool,
   co: string,
   prisma: PrismaClient,
   docNos: string[],
   logger: Logger,
 ): Promise<TableSyncStats> {
-  const TABLE = 'nav_pf_ddt_picking';
-  const t0 = Date.now();
-  if (!docNos.length) {
-    return { table: TABLE, rowsUpserted: 0, durationMs: 0 };
-  }
-
-  let totalRows = 0;
-
-  for (let i = 0; i < docNos.length; i += KEY_BATCH) {
-    const batch = docNos.slice(i, i + KEY_BATCH);
-    const req = createSyncRequest(pool, NAV_LONG_QUERY_TIMEOUT_MS);
-    const inClause = bindInClause(req, 'd', batch, CODE_20);
-
-    const result = await req.query<Record<string, unknown>>(`
+  return replaceAggregates(pool, prisma, docNos, logger, {
+    table: 'nav_pf_ddt_picking',
+    pk: ['orderNo', 'orderLineNo'],
+    removeOthers: (tx, batch, rows) => tx.$executeRaw(Prisma.sql`
+      DELETE FROM "nav_pf_ddt_picking" WHERE "orderNo" = ANY(${batch}) AND ("orderNo", "orderLineNo") NOT IN (
+        SELECT * FROM unnest(${rows.map(r => String(r['orderNo']))}::text[], ${rows.map(r => Number(r['orderLineNo']))}::int[]))`),
+    query: inClause => `
       SELECT
         dpl.[Order No_]      AS "orderNo",
         dpl.[Order Line No_] AS "orderLineNo",
@@ -521,18 +717,8 @@ async function syncDdtPicking(
         AND dph.[Status] IN (0, 1, 41, 42, 43)
         AND dpl.[Order No_] IN (${inClause})
       GROUP BY dpl.[Order No_], dpl.[Order Line No_]
-    `);
-
-    const rows = result.recordset as Record<string, unknown>[];
-    if (rows.length) {
-      await bulkUpsert(prisma, TABLE, ['orderNo', 'orderLineNo'], rows);
-      totalRows += rows.length;
-    }
-  }
-
-  const dur = Date.now() - t0;
-  logger.debug({ table: TABLE, rows: totalRows, ms: dur }, 'nav-pf sync done');
-  return { table: TABLE, rowsUpserted: totalRows, durationMs: dur };
+    `,
+  });
 }
 
 // ─── Orchestrator ──────────────────────────────────────────────────────────────
@@ -546,14 +732,16 @@ async function syncDdtPicking(
  *
  * @param pool - Already-connected mssql connection pool.
  * @param company - Raw NAV company name (e.g. 'NewEra') — sanitized internally.
- * @returns Sync stats per table, active season codes, total duration, and an error string when the
- *   run failed as a whole or any table did.
+ * @param options.prune - The reconciliation's mode: `report` (default) counts and rolls back.
+ * @returns Sync stats per table, active season codes, the reconciliation's counts, total duration, and
+ *   an error string when the run failed as a whole or any step did.
  */
 export async function syncPortafoglioNow(
   pool: mssql.ConnectionPool,
   company: string,
   prisma: PrismaClient,
   logger: Logger,
+  { prune = 'report' }: { prune?: PortafoglioPruneMode } = {},
 ): Promise<PortafoglioSyncResult> {
   const t0 = Date.now();
   const co = sanitizeCompany(company);
@@ -595,6 +783,7 @@ export async function syncPortafoglioNow(
   // Tables that failed while the others went on (CLAUDE.md rule 2): the run still fails.
   const failures: string[] = [];
   const failed = (reason: unknown) => failures.push(toErrorMessage(reason));
+  let pruned: PortafoglioPruneCounts | undefined;
 
   try {
     // 1. Sales Header first (the others depend on the doc_nos)
@@ -639,7 +828,15 @@ export async function syncPortafoglioNow(
       failures.push(`nav_pf_item backfill: ${toErrorMessage(err)}`);
     });
 
-    // 3. Pre-aggregated (they depend on a populated nav_pf_sales_header).
+    // 3. Reconciliation, on the tables just synced; before the aggregates, which follow its headers.
+    // Only counting, it cannot fail the run: the replica is then exactly what the table syncs wrote.
+    pruned = await reconcilePortafoglio(pool, co, prisma, seasonCodes, prune, log).catch((err: unknown) => {
+      log.error({ err, mode: prune }, 'nav-pf reconciliation error');
+      if (prune === 'apply') failures.push(`reconciliation: ${toErrorMessage(err)}`);
+      return undefined;
+    });
+
+    // 4. Pre-aggregated (they depend on a populated nav_pf_sales_header).
     //    Doc numbers read once and shared between the two syncs.
     const headers = await prisma.navPfSalesHeader.findMany({ select: { no_: true } });
     const docNos = headers.map(h => h.no_);
@@ -669,15 +866,15 @@ export async function syncPortafoglioNow(
   const totalRows = stats.reduce((s, x) => s + x.rowsUpserted, 0);
   if (failures.length > 0) {
     log.error({ totalRows, ms: total, tables: stats.length, failures }, 'nav-pf sync completed with failed tables');
-    return { stats, totalDurationMs: total, seasonCodes, error: `${failures.length} tabelle non sincronizzate: ${failures.join('; ')}` };
+    return { stats, totalDurationMs: total, seasonCodes, pruned, error: `${failures.length} tabelle non sincronizzate: ${failures.join('; ')}` };
   }
   try {
     await prisma.navPfSyncState.update({ where: { tableName: PORTAFOGLIO_STATE_TABLE }, data: { completedScope: seasonCodes } });
   } catch (err) {
     log.error({ err }, 'nav-pf completed scope not recorded');
-    return { stats, totalDurationMs: total, seasonCodes, error: toErrorMessage(err) };
+    return { stats, totalDurationMs: total, seasonCodes, pruned, error: toErrorMessage(err) };
   }
   log.info({ totalRows, ms: total, tables: stats.length }, 'nav-pf sync completed');
 
-  return { stats, totalDurationMs: total, seasonCodes };
+  return { stats, totalDurationMs: total, seasonCodes, pruned };
 }

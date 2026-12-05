@@ -127,6 +127,7 @@ must_buy AS (
 base_lines AS (
   SELECT
     CASE sl."documentType" WHEN 1 THEN 'SALES' WHEN 5 THEN 'RETURNS' ELSE '' END AS "DocumentType",
+    sl."documentType"                                           AS "Document Type", -- joins only, not selected
     sl.type                                                     AS "Type",
     sl.no_                                                      AS "No_",
     sl."customerOrderRef"                                       AS "Customer Order Ref_",
@@ -489,6 +490,7 @@ agg_lines AS (
     ON bl."Sell-to Customer No_" = c.no_
   LEFT JOIN nav_pf_sales_header_ext she2
     ON bl."Document No_" = she2."documentNo"
+    AND bl."Document Type" = she2."documentType"
   LEFT JOIN nav_pf_ship_to_address sta
     ON bl."Sell-to Customer No_" = sta."customerNo"
     AND bl."Ship-to Code" = sta.code

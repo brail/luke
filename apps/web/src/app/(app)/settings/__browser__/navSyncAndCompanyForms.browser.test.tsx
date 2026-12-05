@@ -41,9 +41,16 @@ const h = vi.hoisted(() => {
     preview: {} as { data?: unknown[] },
     // What the manual sync answers: its result, or the error it failed with.
     run: {} as { result?: unknown; error?: unknown },
+    // What the portfolio's manual sync answers, and the toasts it shows.
+    portfolioRun: undefined as unknown,
+    toastSuccess: vi.fn(),
   };
 });
 
+vi.mock('sonner', async importOriginal => ({
+  ...(await importOriginal<typeof import('sonner')>()),
+  toast: { success: h.toastSuccess, error: vi.fn() },
+}));
 vi.mock('next/navigation', () => ({ useRouter: () => ({ refresh: vi.fn() }) }));
 vi.mock('next-auth/react', () => ({ useSession: () => ({ data: { accessToken: 't' }, status: 'authenticated' }) }));
 vi.mock('../../../../hooks/usePermission', () => ({ usePermission: () => ({ can: (p: string) => h.can(p) }) }));
@@ -60,7 +67,15 @@ vi.mock('../../../../lib/trpc', () => {
       me: { get: { useQuery: () => ({ data: { timezone: 'Europe/Rome' }, error: null }) } },
       sales: {
         statistics: {
-          portafoglio: { getSyncState: syncState, triggerSync: mutation },
+          portafoglio: {
+            getSyncState: syncState,
+            triggerSync: {
+              useMutation: (opts?: { onSuccess?: (data: unknown) => void }) => ({
+                mutate: () => opts?.onSuccess?.(h.portfolioRun),
+                isPending: false,
+              }),
+            },
+          },
           kimo: { getSyncState: syncState, triggerSync: mutation },
         },
       },
@@ -106,6 +121,7 @@ beforeEach(() => {
   h.can = () => true;
   h.preview = {};
   h.run = {};
+  h.toastSuccess.mockClear();
   h.getFilter.mockClear();
   h.saveSchedule.mockClear();
   h.saveFilter.mockClear();
@@ -341,4 +357,17 @@ test('NAV sync "Fornitori": a failed sync shows the failure, never a success', a
 
   await expect.element(screen.getByText(message)).toBeVisible();
   expect(screen.getByText(/record sincronizzati/).elements()).toHaveLength(0);
+});
+
+test.each([
+  [{ headers: 3, lines: 12, moved: 0, applied: false }, ' · 3 documenti e 12 righe non più in NAV (solo contati, non rimossi)'],
+  [{ headers: 1, lines: 2, moved: 0, applied: true }, ' · rimossi 1 documenti e 2 righe non più in NAV'],
+  [{ headers: 0, lines: 0, moved: 4, applied: false }, ''],
+])('NAV sync "Portafoglio Vendite": the manual sync tells what the reconciliation found (%o)', async (pruned, suffix) => {
+  h.portfolioRun = { stats: [{ table: 'nav_pf_sales_header', rowsUpserted: 5, durationMs: 0 }], totalDurationMs: 1500, seasonCodes: [], pruned };
+  const screen = await render(navSync());
+  await screen.getByRole('tab', { name: 'Portafoglio Vendite' }).click();
+  await screen.getByRole('button', { name: 'Aggiorna ora' }).click();
+
+  expect(h.toastSuccess).toHaveBeenCalledWith(`Sync completato — 5 righe in 1.5 s${suffix}`);
 });

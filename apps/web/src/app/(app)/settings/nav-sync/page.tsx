@@ -217,6 +217,13 @@ function SyncScheduleCard({
 
 // ── Portafoglio Vendite tab ────────────────────────────────────────────────────
 
+/** The reconciliation's counts in the manual portfolio sync's toast (#124 b): nothing when it removed nothing. */
+function prunedText(pruned: RouterOutputs['sales']['statistics']['portafoglio']['triggerSync']['pruned']): string {
+  if (!pruned || pruned.headers + pruned.lines === 0) return '';
+  const counts = `${pruned.headers.toLocaleString('it-IT')} documenti e ${pruned.lines.toLocaleString('it-IT')} righe non più in NAV`;
+  return pruned.applied ? ` · rimossi ${counts}` : ` · ${counts} (solo contati, non rimossi)`;
+}
+
 function PortafoglioSyncTab() {
 
   const { can } = usePermission();
@@ -234,7 +241,7 @@ function PortafoglioSyncTab() {
       void refetchSyncState();
       const secs = (result.totalDurationMs / 1000).toFixed(1);
       const totalRows = result.stats.reduce((s, x) => s + x.rowsUpserted, 0);
-      toast.success(`Sync completato — ${totalRows.toLocaleString('it-IT')} righe in ${secs} s`);
+      toast.success(`Sync completato — ${totalRows.toLocaleString('it-IT')} righe in ${secs} s${prunedText(result.pruned)}`);
     },
     onError: err => toast.error('Errore sync portafoglio', { description: getTrpcErrorMessage(err) }),
   });

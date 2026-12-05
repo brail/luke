@@ -220,4 +220,13 @@ describe('a sync that returns an error', () => {
 
     expect(notifyAdmins).toHaveBeenCalledWith(prisma, expect.objectContaining({ title: 'Portafoglio sync fallito', message: 'a table failed' }));
   });
+
+  it('portafoglio runs the reconciliation in its default mode, which only counts (#124 b)', async () => {
+    registerPortafoglioSyncScheduler(fastify, prisma);
+    await fastify.ready();
+
+    await triggerPortafoglioSyncNow();
+
+    expect(vi.mocked(syncPortafoglioNow).mock.calls.at(-1)).toHaveLength(4);
+  });
 });

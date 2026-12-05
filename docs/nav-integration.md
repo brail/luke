@@ -380,7 +380,9 @@ analytics replicas, described below.
   `sales.statistics.kimo.triggerSync`, which take the same lock and answer
   `CONFLICT` while a sync runs on any instance.
 - **Scope.** The portfolio sync reads the sales documents (header, lines,
-  header extension) of the active seasons only. KIMO has no season filter.
+  header extension) of the active seasons only, orders and returns (document
+  types 1 and 5); lines and extensions take their header's filter. KIMO has no
+  season filter.
   Each of the three records in `scope` the seasons its rowversion covers: when
   a season becomes active, the table is read again from rowversion 0, so the
   orders it already held are not left below the position. With no active
@@ -393,6 +395,25 @@ analytics replicas, described below.
   reference that the item replica lacks are fetched by number (an article
   ordered again on a new line keeps its old rowversion); an item NAV does not
   hold is asked again on the next run.
+- **Pre-aggregated tables.** `nav_pf_date_prenotazione` (reservation dates) and
+  `nav_pf_ddt_picking` (DDT quantities) are read per batch of 2 000 document
+  numbers of the replica's headers; each batch replaces its documents' rows in
+  one transaction, so a line whose aggregate NAV no longer returns loses its row.
+- **Documents NAV no longer holds (#124 b).** After the tables, each run
+  compares the active seasons with NAV, reading keys only: one statement of the
+  sales headers (types 1 and 5, active seasons) with their lines (`LEFT JOIN`).
+  A replica header missing from it is read again by number with no season
+  filter: if NAV still holds it, it moved to an inactive season and is updated
+  and kept; otherwise it is removed. Lines NAV no longer lists for a header in
+  scope, lines and extensions left without a header (other document types
+  included), and the pre-aggregated rows of removed documents go too; lines and
+  extensions NAV lists for a header the run has not copied yet stay. Everything
+  is written in one transaction; a failed NAV read removes nothing and fails the
+  run. Rows of inactive seasons stay. **Until enabled the run only counts**:
+  the transaction is rolled back, and the counts go to the log
+  (`nav-pf reconciliation done`, with `mode: report`) and to the manual sync's
+  message. Enabling it is a code change, after the counts are measured on the
+  RC and in production.
 - **Position.** Each table's last SQL Server rowversion is kept in
   `nav_pf_sync_state`, keyed by the PostgreSQL table name (`nav_pf_*` or
   `nav_kimo_*`); the portfolio's small lookup tables are re-read in full. Each
@@ -411,7 +432,8 @@ analytics replicas, described below.
   `MIN_ACTIVE_ROWVERSION()` does not see transactions still open on the primary.
   Luke reads the primary (owner decision, #107). Deleting a table's
   row there makes the next run read that table from the start; the rows already
-  replicated stay, since every write is an upsert.
+  replicated stay, since every table write is an upsert (only the
+  reconciliation above removes rows).
 - **Timeouts.** Each NAV request carries its own `requestTimeout`: 300 s for the
   replica reads and the portfolio statistics query (it takes 3–4 minutes), 60 s
   for the master-data sync and the settings previews, 15 s for the salesperson

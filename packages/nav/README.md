@@ -44,7 +44,7 @@ NAV table details and the decisions behind them: [`docs/nav-integration.md`](../
 
 | Symbol | Type | Description |
 |--------|------|-------------|
-| `syncPortafoglioNow(pool, company, prisma, logger)` | function | Refreshes the `nav_pf_*` order-portfolio replica: rowversion-incremental tables, active-season scoping on the sales documents (a season entering the scope is read from 0), full refresh for the small lookups; records the seasons of a run that completed every step in `completedScope` |
+| `syncPortafoglioNow(pool, company, prisma, logger, { prune? })` | function | Refreshes the `nav_pf_*` order-portfolio replica: rowversion-incremental tables, active-season scoping on the sales documents (a season entering the scope is read from 0), the small lookups read whole, the pre-aggregated tables replaced per batch of documents; reconciles the active seasons with NAV's keys (`prune`: `report` (default) counts and rolls back, `apply` removes) and returns the counts in `pruned`; records the seasons of a run that completed every step in `completedScope` |
 | `PORTAFOGLIO_STATE_TABLE` | constant | The `nav_pf_sync_state` row whose `completedScope` tells the API which seasons the replica serves |
 | `syncKimoNow(pool, company, prisma, logger)` | function | Refreshes the `nav_kimo_*` KIMO-FASHION replica with the same rowversion pattern and sync-state table |
 | `queryPortafoglioOrdini(pool, company, params, logger)` | function | Builds the order-portfolio dataset straight from NAV over mssql — the Excel export's fallback when the replica does not serve the season and brand (no completed run covering the season, or no order header) |

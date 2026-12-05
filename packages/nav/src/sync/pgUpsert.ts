@@ -30,17 +30,13 @@ export const SS_CHUNK = 3_000;
 export const KEY_BATCH = 2_000;
 
 /**
- * Interactive-transaction timeout for one replica page (rows, page extras and checkpoint). Prisma's
- * 5 s default is too short for a sales-header page with its lines and extensions; a page over it fails
- * the run, which resumes next time from the last committed page.
+ * Options of every replica write transaction (a page with its extras and checkpoint, a batch of
+ * pre-aggregated rows, a lookup table, the reconciliation). `timeout`: Prisma's 5 s default is too short
+ * for a sales-header page with its lines and extensions; a transaction over it fails its table, which
+ * resumes next run. `maxWait`: Prisma's 2 s default is short with the portfolio's tables syncing in
+ * parallel beside the API's own queries.
  */
-const REPLICA_PAGE_TX_TIMEOUT_MS = 120_000;
-
-/**
- * How long a page waits for a pooled connection to open its transaction. Prisma's 2 s default is short
- * with the portfolio's tables syncing in parallel beside the API's own queries; past it the table fails.
- */
-const REPLICA_PAGE_TX_MAX_WAIT_MS = 10_000;
+export const REPLICA_TX_OPTIONS = { timeout: 120_000, maxWait: 10_000 } as const;
 
 /** A client that writes the replica: the Prisma client itself, or a page transaction. */
 type ReplicaDb = PrismaClient | Prisma.TransactionClient;
@@ -259,7 +255,7 @@ export async function syncIncremental(
       await bulkUpsert(tx, table, pk, rows, bigintCols);
       await writeExtras?.(tx);
       await updateSyncState(tx, table, pageRv, written, Date.now() - t0, scope);
-    }, { timeout: REPLICA_PAGE_TX_TIMEOUT_MS, maxWait: REPLICA_PAGE_TX_MAX_WAIT_MS });
+    }, REPLICA_TX_OPTIONS);
     lastRv = pageRv;
     totalRows = written;
 

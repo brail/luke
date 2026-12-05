@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 
 import { syncKimoNow } from '../kimo.js';
+import { REPLICA_TX_OPTIONS } from '../pgUpsert.js';
 import { syncPortafoglioNow } from '../portafoglio.js';
 import { NAV_LONG_QUERY_TIMEOUT_MS } from '../utils.js';
 
@@ -16,7 +17,11 @@ const logger = { child: () => logger, info: vi.fn(), warn: vi.fn(), error: vi.fn
 const replicaPrisma = (seasons: string[] = ['FW27']) =>
   fakeReplicaPrisma(null, {
     season: { findMany: vi.fn(async () => seasons.map(code => ({ code }))) },
-    navPfSalesHeader: { findMany: vi.fn(async () => [{ no_: 'SO1' }]) },
+    navPfSalesHeader: { findMany: vi.fn(async () => [{ no_: 'SO1' }]), deleteMany: vi.fn(async () => ({ count: 0 })) },
+    navPfSalesLine: { findMany: vi.fn(async () => []) },
+    navPfSalesHeaderExt: { findMany: vi.fn(async () => []) },
+    navPfDatePrenotazione: { deleteMany: vi.fn(async () => ({ count: 0 })) },
+    navPfDdtPicking: { deleteMany: vi.fn(async () => ({ count: 0 })) },
   });
 
 const inWindow = (sql?: string) => sql?.includes('< CONVERT(binary(8), @rvMax) ORDER BY') ?? false;
@@ -40,6 +45,27 @@ describe('replica syncs', () => {
     const byKey = replicaReads().filter(r => r.inputs['k0'] === 'SO1' && r.inputs['k1'] === 'SO2');
     expect(byKey.map(r => r.sql?.match(/(sl|she)\.\[Document No_\] IN/)?.[1])).toEqual(['sl', 'she']);
     expect(byKey.every(r => !r.sql?.includes('@rv'))).toBe(true);
+  });
+
+  it('portafoglio: lines and extensions take the header\'s document types (L50)', async () => {
+    const { pool, replicaReads } = fakeNavPool();
+
+    await syncPortafoglioNow(pool, 'ACME', replicaPrisma().prisma, logger);
+
+    const table = (sql?: string) => /FROM \[ACME\$([^\]]+)\]/.exec(sql ?? '')?.[1];
+    const children = replicaReads().filter(r => inWindow(r.sql) && ['Sales Line', 'Sales Header Extension'].includes(table(r.sql) ?? ''));
+    expect(children).toHaveLength(2);
+    expect(children.every(r => r.sql?.includes('sh.[Document Type] IN (1, 5)'))).toBe(true);
+  });
+
+  it('portafoglio: every replica write transaction carries the replica options', async () => {
+    const { prisma } = replicaPrisma();
+
+    await syncPortafoglioNow(fakeNavPool().pool, 'ACME', prisma, logger);
+
+    const calls = vi.mocked(prisma.$transaction).mock.calls;
+    expect(calls.length).toBeGreaterThan(0);
+    expect(calls.every(call => call[1] === REPLICA_TX_OPTIONS)).toBe(true);
   });
 
   it('portafoglio: records the run seasons as completed only when every step succeeded', async () => {

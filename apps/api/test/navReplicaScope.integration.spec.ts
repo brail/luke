@@ -31,7 +31,19 @@ const SEASON_B = `RX${uid}`;
 const HEADER_PAGE = 1_000;
 
 interface NavLine { lineNo: number | string; item: string; rv: number }
-interface NavDoc { no: string; season: string; rv: number; extRv: number; lines: NavLine[] }
+interface NavDoc {
+  no: string;
+  season: string;
+  rv: number;
+  extRv: number;
+  lines: NavLine[];
+  /** Document type: 1 (order), 5 (return), any other outside the replica. */
+  type: number;
+  /** Whether NAV holds a reservation for each of its lines. */
+  reserved?: boolean;
+  /** Whether NAV holds a DDT picking for each of its lines. */
+  picked?: boolean;
+}
 
 /** The NAV tables the portfolio replica reads; every other table answers no row. */
 interface NavModel {
@@ -60,7 +72,8 @@ function navPool(nav: NavModel) {
           if (sql.includes('MIN_ACTIVE_ROWVERSION()')) {
             return { recordset: [{ bound: String(nextRv), dbts: String(nextRv - 1) }] };
           }
-          const table = /FROM \[[^$]+\$([^\]]+)\]/.exec(sql)?.[1] ?? '';
+          // The reconciliation's one statement (headers LEFT JOIN lines) is told apart from the header reads.
+          const table = sql.includes('"headerNo"') ? 'reconciliation' : /FROM \[[^$]+\$([^\]]+)\]/.exec(sql)?.[1] ?? '';
           const values = (prefix: string) =>
             Object.entries(inputs).filter(([k]) => new RegExp(`^${prefix}\\d+$`).test(k)).map(([, v]) => v);
           const keys = values('k');
@@ -76,13 +89,28 @@ function navPool(nav: NavModel) {
               .filter(r => (keyed ? keys.includes(key(r)) : inWindow(Number(r.navRowversion))))
               .sort((a, b) => Number(a.navRowversion) - Number(b.navRowversion))
               .slice(0, top);
-          const scoped = nav.docs.filter(d => seasons.includes(d.season));
+          // A read binding no season (the reconciliation's key re-read) reads every season.
+          const seasonal = seasons.length ? nav.docs.filter(d => seasons.includes(d.season)) : nav.docs;
+          // The replica's document filter: orders and returns.
+          const scoped = sql.includes('sh.[Document Type] IN (1, 5)') ? seasonal.filter(d => [1, 5].includes(d.type)) : seasonal;
+          const docNos = values('d');
 
           switch (table) {
+            case 'reconciliation': {
+              // Only an outer join answers a header with no line.
+              const outer = /LEFT JOIN \[[^$]+\$Sales Line\]/.test(sql);
+              return {
+                recordset: scoped.flatMap((d): Record<string, unknown>[] => {
+                  const header = { headerType: d.type, headerNo: d.no };
+                  if (d.lines.length) return d.lines.map(l => ({ ...header, documentType: d.type, documentNo: d.no, lineNo: l.lineNo }));
+                  return outer ? [{ ...header, documentType: null, documentNo: null, lineNo: null }] : [];
+                }),
+              };
+            }
             case 'Sales Header':
               return {
                 recordset: select(
-                  scoped.map(d => ({ no_: d.no, documentType: 1, sellingSeasonCode: d.season, shortcutDimension2Code: BRAND, navRowversion: String(d.rv) })),
+                  scoped.map(d => ({ no_: d.no, documentType: d.type, sellingSeasonCode: d.season, shortcutDimension2Code: BRAND, navRowversion: String(d.rv) })),
                   r => r.no_,
                 ),
               };
@@ -90,14 +118,26 @@ function navPool(nav: NavModel) {
               return {
                 recordset: select(
                   scoped.flatMap(d =>
-                    d.lines.map(l => ({ documentType: 1, documentNo: d.no, lineNo: l.lineNo, type: 19, no_: l.item, navRowversion: String(l.rv) }))
+                    d.lines.map(l => ({ documentType: d.type, documentNo: d.no, lineNo: l.lineNo, type: 19, no_: l.item, navRowversion: String(l.rv) }))
                   ),
                   r => r.documentNo,
                 ),
               };
             case 'Sales Header Extension':
               return {
-                recordset: select(scoped.map(d => ({ documentType: 1, documentNo: d.no, navRowversion: String(d.extRv) })), r => r.documentNo),
+                recordset: select(scoped.map(d => ({ documentType: d.type, documentNo: d.no, navRowversion: String(d.extRv) })), r => r.documentNo),
+              };
+            case 'DDT_Picking Line':
+              return {
+                recordset: nav.docs
+                  .filter(d => d.picked && docNos.includes(d.no))
+                  .flatMap(d => d.lines.map(l => ({ orderNo: d.no, orderLineNo: l.lineNo, qtyTotale: 1 }))),
+              };
+            case 'Reserv__Assign_ Link':
+              return {
+                recordset: nav.docs
+                  .filter(d => d.reserved && docNos.includes(d.no))
+                  .flatMap(d => d.lines.map(l => ({ salesDocumentNo: d.no, salesLineNo: l.lineNo, dateReservation: new Date('2035-01-01') }))),
               };
             case 'Item': {
               // The item filter: items some sales line references, in any season.
@@ -137,13 +177,14 @@ beforeEach(async () => {
 const doc = (no: string, season: string, items: string[] = []): NavDoc => ({
   no,
   season,
+  type: 1,
   rv: rv(),
   extRv: rv(),
   lines: items.map((item, i) => ({ lineNo: (i + 1) * 10_000, item, rv: rv() })),
 });
 const docs = (count: number, season: string) => Array.from({ length: count }, (_, i) => doc(`SO${uid}${i}`, season));
 
-const sync = (pool: NavPool) => syncPortafoglioNow(pool, 'ACME', prisma, logger);
+const sync = (pool: NavPool, prune?: 'report' | 'apply') => syncPortafoglioNow(pool, 'ACME', prisma, logger, prune && { prune });
 /** One run against `nav`: its error, if any. */
 const runError = async (nav: NavModel) => (await sync(navPool(nav).pool)).error;
 /** Gives `d` a line PostgreSQL refuses, so the page writing it fails. */
@@ -307,3 +348,209 @@ describe('replica availability (completedScope)', () => {
     expect(await readsReplica(seasonAId)).toBe(true);
   });
 });
+
+describe('reconciliation (#124 b)', () => {
+  /** One run in `prune` mode: its result. */
+  const run = (nav: NavModel, prune: 'report' | 'apply') => sync(navPool(nav).pool, prune);
+  const rows = async (no: string) => ({
+    header: await prisma.navPfSalesHeader.findUnique({ where: { no_: no }, select: { documentType: true, sellingSeasonCode: true } }),
+    lines: await prisma.navPfSalesLine.count({ where: { documentNo: no } }),
+    exts: await prisma.navPfSalesHeaderExt.count({ where: { documentNo: no } }),
+    dates: await prisma.navPfDatePrenotazione.count({ where: { salesDocumentNo: no } }),
+    picks: await prisma.navPfDdtPicking.count({ where: { orderNo: no } }),
+  });
+  /** `d` with a reservation and a DDT picking in NAV for each of its lines. */
+  const withAggregates = (d: NavDoc): NavDoc => ({ ...d, reserved: true, picked: true });
+
+  it('removes a document NAV no longer holds, with its children: counted, then applied', async () => {
+    const gone = doc(`GO${uid}`, SEASON_A, ['I1', 'I2']);
+    const kept = doc(`KE${uid}`, SEASON_A, ['I1']);
+    const nav: NavModel = { docs: [gone, kept], items: [] };
+    expect((await run(nav, 'apply')).pruned).toEqual({ headers: 0, lines: 0, moved: 0, applied: true });
+    const before = await rows(gone.no);
+
+    nav.docs = [kept];
+    const report = await run(nav, 'report');
+    expect(report.error).toBeUndefined();
+    expect(report.pruned).toEqual({ headers: 1, lines: 2, moved: 0, applied: false });
+    expect(await rows(gone.no)).toEqual(before);
+
+    const applied = await run(nav, 'apply');
+    expect(applied.pruned).toEqual({ headers: 1, lines: 2, moved: 0, applied: true });
+    expect(await rows(gone.no)).toEqual({ header: null, lines: 0, exts: 0, dates: 0, picks: 0 });
+    expect(await rows(kept.no)).toMatchObject({ lines: 1, exts: 1 });
+    expect(await readsReplica(seasonAId)).toBe(true);
+  });
+
+  it('removes the aggregates of a removed document, which no later batch reads again', async () => {
+    const gone = withAggregates(doc(`GA${uid}`, SEASON_A, ['I1']));
+    const kept = withAggregates(doc(`KA${uid}`, SEASON_A, ['I1']));
+    const nav: NavModel = { docs: [gone, kept], items: [] };
+    await run(nav, 'apply');
+    expect((await rows(gone.no)).dates).toBe(1);
+
+    nav.docs = [kept];
+    await run(nav, 'apply');
+    expect(await rows(gone.no)).toMatchObject({ dates: 0, picks: 0 });
+    expect(await rows(kept.no)).toMatchObject({ dates: 1, picks: 1 });
+  });
+
+  it('keeps a document NAV moved to an inactive season, with NAV row, lines, extension and aggregates, in either mode', async () => {
+    const moved = withAggregates(doc(`MO${uid}`, SEASON_A, ['I1']));
+    const nav: NavModel = { docs: [moved], items: [] };
+    await run(nav, 'apply');
+
+    moved.season = SEASON_B;
+    moved.rv = rv();
+    // Updating a moved document removes nothing: report mode writes it too, once.
+    const result = await run(nav, 'report');
+    expect(result.pruned).toEqual({ headers: 0, lines: 0, moved: 1, applied: false });
+    expect((await run(nav, 'report')).pruned).toMatchObject({ moved: 0 });
+    expect(await rows(moved.no)).toEqual({ header: { documentType: 1, sellingSeasonCode: SEASON_B }, lines: 1, exts: 1, dates: 1, picks: 1 });
+  });
+
+  it('removes one line NAV deleted, and the lines of a document left with none, keeping both headers', async () => {
+    const one = doc(`ON${uid}`, SEASON_A, ['I1', 'I2']);
+    const empty = doc(`EM${uid}`, SEASON_A, ['I1']);
+    const nav: NavModel = { docs: [one, empty], items: [] };
+    await run(nav, 'apply');
+
+    one.lines.pop();
+    empty.lines = [];
+    expect((await run(nav, 'apply')).pruned).toEqual({ headers: 0, lines: 2, moved: 0, applied: true });
+    expect(await rows(one.no)).toMatchObject({ header: { documentType: 1 }, lines: 1, exts: 1 });
+    expect(await rows(empty.no)).toMatchObject({ header: { documentType: 1 }, lines: 0, exts: 1 });
+  });
+
+  it('keeps the lines and extensions NAV lists for a header the run has not replicated yet', async () => {
+    const nav: NavModel = { docs: [doc(`SO${uid}`, SEASON_A)], items: [] };
+    await run(nav, 'apply');
+    // Headers below the header watermark (committed after its bound), children above theirs.
+    const lined = { ...doc(`TL${uid}`, SEASON_A, ['I1']), rv: 0 };
+    const bare = { ...doc(`TB${uid}`, SEASON_A), rv: 0 };
+    nav.docs.push(lined, bare);
+
+    expect((await run(nav, 'apply')).pruned).toEqual({ headers: 0, lines: 0, moved: 0, applied: true });
+    expect(await rows(lined.no)).toMatchObject({ header: null, lines: 1, exts: 1 });
+    expect(await rows(bare.no)).toMatchObject({ header: null, exts: 1 });
+  });
+
+  it('touches only the identity NAV lacks when one number exists under two document types', async () => {
+    const order = doc(`TW${uid}`, SEASON_A, ['I1']);
+    const nav: NavModel = { docs: [order], items: [] };
+    await run(nav, 'apply');
+    // Lines of the return with the same number, which NAV does not hold.
+    await prisma.navPfSalesLine.create({ data: { documentType: 5, documentNo: order.no, lineNo: 10_000 } });
+
+    expect((await run(nav, 'apply')).pruned).toMatchObject({ headers: 0, lines: 1 });
+    expect(await prisma.navPfSalesLine.findMany({ where: { documentNo: order.no }, select: { documentType: true } })).toEqual([
+      { documentType: 1 },
+    ]);
+  });
+
+  it('removes a header whose number NAV now holds only under the other type, out of the active seasons', async () => {
+    const order = doc(`TY${uid}`, SEASON_A, ['I1']);
+    const nav: NavModel = { docs: [order], items: [] };
+    await run(nav, 'apply');
+
+    nav.docs = [{ ...doc(order.no, SEASON_B), type: 5 }];
+    expect((await run(nav, 'apply')).pruned).toEqual({ headers: 1, lines: 1, moved: 0, applied: true });
+    expect(await rows(order.no)).toMatchObject({ header: null, lines: 0 });
+  });
+
+  it('removes lines and extensions of other document types (L50), and leaves inactive seasons alone', async () => {
+    const inactive = doc(`IN${uid}`, SEASON_B, ['I1']);
+    const nav: NavModel = { docs: [doc(`SO${uid}`, SEASON_A), inactive], items: [] };
+    await setActive(seasonBId, true);
+    await run(nav, 'apply');
+    await setActive(seasonBId, false);
+    nav.docs = nav.docs.filter(d => d !== inactive);
+    // An invoice NAV still holds in the active season, copied before lines took the header's filter.
+    nav.docs.push({ ...doc(`IV${uid}`, SEASON_A, ['I1']), type: 3 });
+    await prisma.navPfSalesLine.create({ data: { documentType: 3, documentNo: `IV${uid}`, lineNo: 10_000 } });
+    await prisma.navPfSalesHeaderExt.create({ data: { documentType: 3, documentNo: `IV${uid}` } });
+
+    expect((await run(nav, 'apply')).pruned).toMatchObject({ headers: 0, lines: 1 });
+    expect(await rows(`IV${uid}`)).toMatchObject({ lines: 0, exts: 0 });
+    expect(await rows(inactive.no)).toMatchObject({ header: { sellingSeasonCode: SEASON_B }, lines: 1, exts: 1 });
+  });
+
+  it('deletes nothing and completes nothing when its NAV read fails', async () => {
+    const gone = doc(`GF${uid}`, SEASON_A, ['I1']);
+    const nav: NavModel = { docs: [gone, doc(`SO${uid}`, SEASON_A)], items: [] };
+    await run(nav, 'apply');
+    await prisma.navPfSyncState.update({ where: { tableName: PORTAFOGLIO_STATE_TABLE }, data: { completedScope: [] } });
+
+    nav.docs = nav.docs.filter(d => d !== gone);
+    nav.fail = table => table === 'reconciliation';
+    const result = await run(nav, 'apply');
+    expect(result.error).toContain('reconciliation');
+    expect(result.pruned).toBeUndefined();
+    expect(await rows(gone.no)).toMatchObject({ header: { documentType: 1 }, lines: 1 });
+    expect((await headerState()).completedScope).toEqual([]);
+  });
+
+  it('replaces the aggregates of a document whose reservation and picking NAV dropped (L46)', async () => {
+    const d = withAggregates(doc(`RS${uid}`, SEASON_A, ['I1', 'I2']));
+    const nav: NavModel = { docs: [d], items: [] };
+    await run(nav, 'report');
+    expect((await rows(d.no)).dates).toBe(2);
+
+    d.reserved = false;
+    d.picked = false;
+    await run(nav, 'report');
+    expect(await rows(d.no)).toMatchObject({ dates: 0, picks: 0 });
+  });
+
+  it('only counts by default: a run with no mode removes nothing', async () => {
+    const gone = doc(`DF${uid}`, SEASON_A, ['I1']);
+    const nav: NavModel = { docs: [gone, doc(`SO${uid}`, SEASON_A)], items: [] };
+    await run(nav, 'apply');
+
+    nav.docs = nav.docs.filter(d => d !== gone);
+    expect((await sync(navPool(nav).pool)).pruned).toEqual({ headers: 1, lines: 1, moved: 0, applied: false });
+    expect(await rows(gone.no)).toMatchObject({ header: { documentType: 1 }, lines: 1, exts: 1 });
+  });
+
+  it('removes nothing when the key read of a candidate fails, keeping a moved document whole', async () => {
+    const moved = withAggregates(doc(`RF${uid}`, SEASON_A, ['I1']));
+    const nav: NavModel = { docs: [moved], items: [] };
+    await run(nav, 'apply');
+    await prisma.navPfSyncState.update({ where: { tableName: PORTAFOGLIO_STATE_TABLE }, data: { completedScope: [] } });
+
+    moved.season = SEASON_B;
+    moved.rv = rv();
+    nav.fail = (table, keyed) => table === 'Sales Header' && keyed;
+    const result = await run(nav, 'apply');
+    expect(result.error).toContain('reconciliation');
+    expect(result.pruned).toBeUndefined();
+    expect(await rows(moved.no)).toEqual({ header: { documentType: 1, sellingSeasonCode: SEASON_A }, lines: 1, exts: 1, dates: 1, picks: 1 });
+    expect((await headerState()).completedScope).toEqual([]);
+  });
+
+  it('fails the run only in apply mode when PostgreSQL refuses a removal, and reports no partial count', async () => {
+    const gone = doc(`PF${uid}`, SEASON_A, ['I1']);
+    const nav: NavModel = { docs: [gone, doc(`SO${uid}`, SEASON_A)], items: [] };
+    await run(nav, 'apply');
+    nav.docs = nav.docs.filter(d => d !== gone);
+    // Only the reconciliation deletes extensions: refuse that statement.
+    await prisma.$executeRawUnsafe(`CREATE OR REPLACE FUNCTION refuse_ext_delete() RETURNS trigger AS $$
+      BEGIN RAISE EXCEPTION 'extension delete refused'; END $$ LANGUAGE plpgsql`);
+    await prisma.$executeRawUnsafe(`CREATE TRIGGER refuse_ext_delete BEFORE DELETE ON nav_pf_sales_header_ext
+      FOR EACH STATEMENT EXECUTE FUNCTION refuse_ext_delete()`);
+    try {
+      const report = await run(nav, 'report');
+      expect(report.error).toBeUndefined();
+      expect(report.pruned).toBeUndefined();
+
+      const applied = await run(nav, 'apply');
+      expect(applied.error).toContain('reconciliation');
+      expect(applied.pruned).toBeUndefined();
+      expect(await rows(gone.no)).toMatchObject({ header: { documentType: 1 }, lines: 1, exts: 1 });
+    } finally {
+      await prisma.$executeRawUnsafe('DROP TRIGGER IF EXISTS refuse_ext_delete ON nav_pf_sales_header_ext');
+      await prisma.$executeRawUnsafe('DROP FUNCTION IF EXISTS refuse_ext_delete()');
+    }
+  });
+});
+

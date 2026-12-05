@@ -10,7 +10,7 @@
 model NavPfSyncState {
   /// Table name used as PK (e.g. "nav_pf_sales_header").
   tableName      String    @id
-  /// Last NAV rowversion processed. 0 for full-refresh tables (lookups, date_prenotazione, ddt_picking).
+  /// Last NAV rowversion processed. 0 for the tables read without one (lookups, read whole each run).
   lastRowversion BigInt    @default(0)
   /// Season codes `lastRowversion` covers, on the season-scoped tables (sales header, line, header extension); empty elsewhere. A run whose active seasons are not all here reads the table again from 0.
   scope          String[]  @default([])
@@ -403,7 +403,7 @@ model NavPfVendor {
   @@map("nav_pf_vendor")
 }
 
-/// Pre-aggregation of [Company$Reserv__Assign_ Link] (type 1). Stores MAX(Date Reservation) per (Sales Document No_, Sales Line No_). Full-refresh each sync cycle, scoped to document nos in nav_pf_sales_header.
+/// Pre-aggregation of [Company$Reserv__Assign_ Link] (type 1). Stores MAX(Date Reservation) per (Sales Document No_, Sales Line No_). Replaced each sync cycle per batch of the document numbers in nav_pf_sales_header: a line NAV no longer aggregates loses its row.
 model NavPfDatePrenotazione {
   /// Soft reference to NavPfSalesHeader.no_ — composite PK together with salesLineNo.
   salesDocumentNo String
@@ -416,7 +416,7 @@ model NavPfDatePrenotazione {
   @@map("nav_pf_date_prenotazione")
 }
 
-/// Pre-aggregation of [Company$DDT_Picking Line] JOIN [Company$DDT_Picking Header]. Stores SUM per status per (Order No_, Order Line No_). Full-refresh each sync cycle, scoped to document nos in nav_pf_sales_header.
+/// Pre-aggregation of [Company$DDT_Picking Line] JOIN [Company$DDT_Picking Header]. Stores SUM per status per (Order No_, Order Line No_). Replaced each sync cycle per batch of the document numbers in nav_pf_sales_header: a line NAV no longer aggregates loses its row.
 model NavPfDdtPicking {
   /// Soft reference to NavPfSalesHeader.no_ — composite PK together with orderLineNo.
   orderNo             String

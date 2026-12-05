@@ -121,3 +121,21 @@ describe('portafoglio.getFilters — salespersons', () => {
     }
   });
 });
+
+describe('portafoglio report — header extension', () => {
+  it('joins the extension of the line\'s own document type, not another document with the same number', async () => {
+    const no = `PO${uid}0`; // the season-1 sales order
+    await prisma.navPfSalesHeaderExt.createMany({
+      data: [
+        { documentType: 1, documentNo: no, specialRequests: 'A' },
+        { documentType: 5, documentNo: no, specialRequests: 'B' },
+      ],
+    });
+    try {
+      const report = await queryPortafoglioFromPg(prisma, { seasonCode: SEASON_1, trademarkCode: BRAND });
+      expect(report.filter(r => r['Document No_'] === no).map(r => r['Special Requests'])).toEqual(['A']);
+    } finally {
+      await prisma.navPfSalesHeaderExt.deleteMany({ where: { documentNo: no } });
+    }
+  });
+});

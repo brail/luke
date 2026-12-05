@@ -66,6 +66,7 @@ export function fakeReplicaPrisma(
       updateMany,
     },
     $executeRawUnsafe: vi.fn(async () => 0),
+    $executeRaw: vi.fn(async () => 0),
     $queryRaw: vi.fn(async () => []),
     ...extra,
   };
