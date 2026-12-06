@@ -167,6 +167,18 @@ while a sync runs is refused with
   visibility) are made by the pass, after re-reading the maintenance state: under
   maintenance they wait for a later pass. Each pass that removes copies logs their
   ids and writes a system audit row `GOOGLE_EVENTS_AUTO_DELETE` with their count.
+- **Many removals wait for an administrator.** A pass that would remove more than
+  10 copies from one season calendar, or at least 3 that are more than 20% of its
+  copies, removes none of them. After the next full pass (the 10-minute sweep or
+  `Sincronizza`) the administrators are told
+  (`Google Calendar: eliminazioni in attesa di conferma`), and the `Google Workspace`
+  settings page lists the set under `Eliminazioni in attesa di conferma`;
+  `Sincronizza` reports how many wait. `Conferma eliminazioni` (administrators
+  only) releases the set shown, once, and its removal runs at once; a set that
+  changed since it was shown is refused with
+  `Le eliminazioni in attesa sono cambiate: ricarica la pagina`. The confirmation is
+  audited (`GOOGLE_CLEANUP_CONFIRMED`). Held sets and confirmations live in the API
+  process: after a restart the next sweep holds the set again.
 - **An event deleted by hand on Google** comes back the next time it changes in
   Luke: Luke is the source of truth for what it publishes.
 - **One calendar** per season calendar (brand × season) and company function,

@@ -163,6 +163,9 @@ export default function CalendarPage() {
       } else {
         toast.success(`Sincronizzazione completata: ${data.synced} evento/i sincronizzati`);
       }
+      if (data.status === 'done' && data.held > 0) {
+        toast.warning(`${data.held} eliminazioni in attesa di conferma di un amministratore`);
+      }
       refetchAfterEventChange();
     },
     // A restore or maintenance refuses the sync with its own reason (`CONFLICT`).

@@ -34,3 +34,16 @@ export const googleWorkspaceConfigSchema = z.discriminatedUnion('authMode', [
   googleOauthConfigSchema,
 ]);
 export type GoogleWorkspaceConfig = z.infer<typeof googleWorkspaceConfigSchema>;
+
+/**
+ * What `integrations.google.confirmCleanup` accepts: the held deletion sets an administrator
+ * releases, each named by its season calendar and the digest of the set shown to them.
+ */
+export const googleCleanupConfirmInputSchema = z.object({
+  units: z
+    .array(z.object({ calendarId: z.uuid(), digest: z.string().regex(/^[0-9a-f]{64}$/) }))
+    .min(1)
+    .max(100)
+    .refine(units => new Set(units.map(u => u.calendarId)).size === units.length, 'Calendario ripetuto'),
+});
+export type GoogleCleanupConfirmInput = z.infer<typeof googleCleanupConfirmInputSchema>;

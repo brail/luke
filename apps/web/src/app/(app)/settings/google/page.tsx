@@ -41,6 +41,7 @@ import { usePermission } from '../../../../hooks/usePermission';
 import { trpc } from '../../../../lib/trpc';
 import { getTrpcErrorMessage } from '../../../../lib/trpcErrorMessages';
 
+import { GoogleHeldDeletions } from './GoogleHeldDeletions';
 import { GoogleSyncStatus } from './GoogleSyncStatus';
 import { useGoogleOAuthCallback } from './useGoogleOAuthCallback';
 
@@ -80,6 +81,18 @@ export default function GoogleWorkspacePage() {
   const { data: config, isPending, error, refetch } = trpc.integrations.google.getConfig.useQuery();
   // Its own query: a new `config` resets the form, a status refresh must not.
   const { data: syncStatus, error: syncStatusError } = trpc.integrations.google.getSyncStatus.useQuery();
+  const { data: heldDeletions, error: heldDeletionsError } = trpc.integrations.google.getHeldDeletions.useQuery();
+  const confirmCleanup = trpc.integrations.google.confirmCleanup.useMutation({
+    onSuccess: () => {
+      toast.success('Eliminazioni confermate: la sincronizzazione le esegue ora');
+      void utils.integrations.google.getHeldDeletions.invalidate();
+    },
+    // A set that changed since it was shown is refused (`CONFLICT`) with its own reason.
+    onError: err => {
+      toast.error(getTrpcErrorMessage(err, { CONFLICT: true }));
+      void utils.integrations.google.getHeldDeletions.invalidate();
+    },
+  });
   const hasServiceKey = config?.hasServiceKey;
   const hasOauthClientSecret = config?.hasOauthClientSecret;
   const hasOauthToken = config?.hasOauthToken;
@@ -494,6 +507,21 @@ export default function GoogleWorkspacePage() {
             </Alert>
           )}
           {syncStatus && <GoogleSyncStatus operations={syncStatus} />}
+          {heldDeletionsError && (
+            <Alert variant="destructive">
+              <AlertDescription>
+                Eliminazioni in attesa non disponibili: {getTrpcErrorMessage(heldDeletionsError)}
+              </AlertDescription>
+            </Alert>
+          )}
+          {heldDeletions && (
+            <GoogleHeldDeletions
+              held={heldDeletions}
+              canConfirm={can('*:*')}
+              onConfirm={unit => confirmCleanup.mutate({ units: [unit] })}
+              isPending={confirmCleanup.isPending}
+            />
+          )}
 
           {/* Test */}
           <div className="flex justify-end space-x-2 pt-2">

@@ -69,7 +69,9 @@ What 3.1 changes for the operator so far:
 - **Google Calendar sync catches up by itself.** A sweep every 10 minutes publishes what a change's
   own sync missed, creating at most 5 new Google calendars per sweep, and removes the copies of
   events unpublished or taken off a function, with an audit row (`GOOGLE_EVENTS_AUTO_DELETE`). A
-  restore asked for while a sync runs is refused: retry it a few minutes later.
+  set of removals too large for one calendar waits for an administrator's `Conferma eliminazioni`
+  on the `Google Workspace` settings page. A restore asked for while a sync runs is refused: retry
+  it a few minutes later.
 
 ## 1. Shell variables
 

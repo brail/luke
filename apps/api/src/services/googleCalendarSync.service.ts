@@ -1,5 +1,5 @@
 
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 
 import { TRPCError } from '@trpc/server';
 import pLimit from 'p-limit';
@@ -39,7 +39,7 @@ import { GOOGLE_SYNC_RUNNING, tryClaimBackupWork } from '../lib/backup/exclusion
 import { getConfig, getConfigOrDefault, prepareConfigWrite } from '../lib/configManager.js';
 import { FOREIGN_KEYS, isForeignKeyViolation } from '../lib/error.js';
 import { isMaintenanceActiveNow } from '../lib/maintenanceMode.js';
-import { notifyAdmins, notifyDeduped, SYSTEM_FAILURE_DEDUP_MS } from '../lib/notifications.js';
+import { brandSeasonLabel, notifyAdmins, notifyDeduped, SYSTEM_FAILURE_DEDUP_MS } from '../lib/notifications.js';
 import { withSchedulerLock } from '../lib/schedulerLock.js';
 
 import { teamGrantsFunctionAndBrand } from './calendarAudience.service.js';
@@ -533,12 +533,16 @@ async function prepareRun(prisma: PrismaClient, logger: SyncLogger): Promise<Syn
   return { ownerTag: await failureRecorded(prisma, logger, 'events', () => ensureGoogleOwnerTag(prisma, logger)) };
 }
 
-/** What a pass did: events written, copies deleted, events failed, events left for a later run (calendar budget). */
+/**
+ * What a pass did: events written, copies deleted, events failed, events left for a later run
+ * (calendar budget), copies whose deletion waits for an administrator (the brake).
+ */
 export interface PassResult {
   written: number;
   deleted: number;
   failed: number;
   deferred: number;
+  held: number;
 }
 
 /** The events of each calendar that failed in its previous pass: tried last, so one bad event cannot starve the rest. */
@@ -586,7 +590,7 @@ async function syncCalendarPass(
   const toWrite = milestones.filter(m => needsWrite(m, mappingsOf(m.id), bound));
   const toDelete = milestones.flatMap(m => undesiredMappings(m, mappingsOf(m.id)));
 
-  const result: PassResult = { written: 0, deleted: 0, failed: 0, deferred: 0 };
+  const result: PassResult = { written: 0, deleted: 0, failed: 0, deferred: 0, held: 0 };
   const failures: unknown[] = [];
   let calledGoogle = false;
   let outage = false;
@@ -628,36 +632,93 @@ async function syncCalendarPass(
     }
   }
   if (!outage) {
-    const deletion = await deleteDecided(prisma, logger, calendarId, toDelete);
+    const deletion = await deleteDecided(prisma, logger, calendarId, toDelete, scope === 'all');
     result.deleted = deletion.deleted;
+    result.held = deletion.held;
     failures.push(...deletion.failures);
     if (deletion.calledGoogle) calledGoogle = true;
   }
 
   if (failed.size > 0) failedLastPass.set(calendarId, failed);
   else failedLastPass.delete(calendarId);
-  if (calledGoogle || failures.length > 0 || result.deferred > 0) logger.info({ calendarId, ...result }, 'Google Calendar: pass completed');
+  if (calledGoogle || failures.length > 0 || result.deferred > 0 || result.held > 0) logger.info({ calendarId, ...result }, 'Google Calendar: pass completed');
   await recordGoogleOutcome(prisma, logger, 'events', outcomeOf(failures, calledGoogle));
   return result;
+}
+
+/** Deletions a pass decides beyond which it holds them for an administrator (ADR-054, #110). */
+const BRAKE_MAX_COPIES = 10;
+const BRAKE_MIN_COPIES = 3;
+const BRAKE_MAX_SHARE = 0.2;
+
+/**
+ * A calendar's deletion set waiting for an administrator: the set's digest, its size, since when,
+ * and whether an administrator confirmed it (then the next full pass deletes it, if unchanged).
+ */
+interface HeldDeletion {
+  digest: string;
+  count: number;
+  heldAt: Date;
+  confirmed: boolean;
+}
+
+// ponytail: per process, one API replica (ADR-011): a restart forgets it, and the next full pass holds again.
+/** Per season calendar, the deletion set the last full pass held. */
+const heldDeletions = new Map<string, HeldDeletion>();
+
+type DecidedCopy = Pick<GoogleEventMappingRecord, 'eventId' | 'companyFunctionId' | 'googleCalendarId' | 'googleEventId'>;
+
+/** The digest naming a deletion set, whatever its order: what an administrator confirms. */
+function digestOf(copies: DecidedCopy[]): string {
+  const keys = copies.map(c => `${c.eventId}:${c.companyFunctionId}:${c.googleEventId}`).sort();
+  return createHash('sha256').update(keys.join('\n')).digest('hex');
+}
+
+/** Whether the brake holds `count` deletions: more than 10, or at least 3 and more than 20 % of the calendar's copies. */
+async function overBrake(prisma: PrismaClient, calendarId: string, count: number): Promise<boolean> {
+  if (count > BRAKE_MAX_COPIES) return true;
+  if (count < BRAKE_MIN_COPIES) return false;
+  // The calendar's copies, not the pass's: a change's own pass reads only its events' mappings.
+  const copies = await prisma.googleEventMapping.count({ where: { event: { calendarId } } });
+  return count > BRAKE_MAX_SHARE * copies;
 }
 
 /**
  * The one way a deletion decided by comparing Luke with Google reaches Google (ADR-054): copies no
  * calendar should show any more. Explicit deletes (an event deleted, a purge) keep their own path.
  * Re-reads maintenance past its cache right before deleting: maintenance, or a state that cannot be
- * read, deletes nothing now (a later pass does). Each deletion is logged with its ids and audited
- * per calendar run; a copy Google does not confirm deleted keeps its mapping, for the next pass.
+ * read, deletes nothing now (a later pass does). A set over the brake is deleted whole only once an
+ * administrator confirmed its digest, otherwise held whole; a full pass (`full`) records the set it
+ * holds, and drops a held set once its deletions fall under the brake. Each deletion is logged with
+ * its ids and audited per calendar run; a copy Google does not confirm deleted keeps its mapping,
+ * for the next pass.
  */
 async function deleteDecided(
   prisma: PrismaClient,
   logger: SyncLogger,
   calendarId: string,
-  copies: Pick<GoogleEventMappingRecord, 'eventId' | 'companyFunctionId' | 'googleCalendarId' | 'googleEventId'>[]
-): Promise<{ deleted: number; failures: unknown[]; calledGoogle: boolean }> {
-  if (copies.length === 0) return { deleted: 0, failures: [], calledGoogle: false };
+  copies: DecidedCopy[],
+  full: boolean
+): Promise<{ deleted: number; held: number; failures: unknown[]; calledGoogle: boolean }> {
+  // A full pass replaces the held set whatever it finds: a confirmation releases only that set, now.
+  const before = full ? heldDeletions.get(calendarId) : undefined;
+  if (copies.length === 0) {
+    if (full) heldDeletions.delete(calendarId);
+    return { deleted: 0, held: 0, failures: [], calledGoogle: false };
+  }
   if (await isMaintenanceActiveNow(prisma)) {
     logger.info({ calendarId, count: copies.length }, 'Google Calendar: deletions left for after maintenance');
-    return { deleted: 0, failures: [], calledGoogle: false };
+    return { deleted: 0, held: 0, failures: [], calledGoogle: false };
+  }
+  if (full) heldDeletions.delete(calendarId);
+  if (await overBrake(prisma, calendarId, copies.length)) {
+    const digest = digestOf(copies);
+    if (!(before?.confirmed && before.digest === digest)) {
+      logger.warn({ calendarId, count: copies.length }, 'Google Calendar: deletions held for an administrator');
+      const heldAt = before?.digest === digest ? before.heldAt : new Date();
+      if (full) await holdDeletions(prisma, logger, calendarId, { digest, count: copies.length, heldAt, confirmed: false });
+      return { deleted: 0, held: copies.length, failures: [], calledGoogle: false };
+    }
   }
   const results = await deleteAllOnGoogle(copies, c => deleteEvent(c.googleCalendarId, c.googleEventId));
   const done = copies.filter((_, i) => results[i].status === 'fulfilled');
@@ -671,7 +732,74 @@ async function deleteDecided(
       metadata: { count: done.length, reason: 'no-longer-published' },
     });
   }
-  return { deleted: done.length, failures: rejectionsOf(results), calledGoogle: true };
+  return { deleted: done.length, held: 0, failures: rejectionsOf(results), calledGoogle: true };
+}
+
+/** Records a held set and tells the admins, once per window. */
+async function holdDeletions(prisma: PrismaClient, logger: SyncLogger, calendarId: string, held: HeldDeletion) {
+  heldDeletions.set(calendarId, held);
+  const { count } = held;
+  // The notice is a courtesy: its failure must not fail the pass, which held the set already.
+  await notifyDeduped(prisma, `google-sync:held-deletions:${calendarId}`, SYSTEM_FAILURE_DEDUP_MS, async () => {
+    const calendar = await prisma.seasonCalendar.findUniqueOrThrow({
+      where: { id: calendarId },
+      select: { brand: { select: { name: true } }, season: { select: { name: true } } },
+    });
+    return notifyAdmins(prisma, {
+      category: 'SYSTEM',
+      title: 'Google Calendar: eliminazioni in attesa di conferma',
+      message: `${brandSeasonLabel(calendar)}: ${count} copie di eventi da eliminare da Google Calendar attendono la conferma di un amministratore.`,
+      link: '/settings/google',
+    });
+  }).catch((err: unknown) => logger.error({ err, calendarId }, 'Google Calendar: held-deletions notice not sent'));
+}
+
+/** The held deletion sets not yet confirmed, labelled by brand and season, for the Google settings page. */
+export async function listHeldDeletions(prisma: PrismaClient) {
+  const waiting = [...heldDeletions].filter(([, held]) => !held.confirmed);
+  if (waiting.length === 0) return [];
+  const calendars = await prisma.seasonCalendar.findMany({
+    where: { id: { in: waiting.map(([calendarId]) => calendarId) } },
+    select: { id: true, brand: { select: { name: true } }, season: { select: { name: true } } },
+  });
+  const labels = new Map(calendars.map(calendar => [calendar.id, brandSeasonLabel(calendar)]));
+  // A calendar purged meanwhile has no label, and nothing left to confirm.
+  return waiting.flatMap(([calendarId, { count, digest, heldAt }]) => {
+    const label = labels.get(calendarId);
+    return label ? [{ calendarId, label, count, digest, heldAt }] : [];
+  });
+}
+
+/** A confirmation naming a set that is no longer the one held. */
+const HELD_DELETIONS_CHANGED = 'Le eliminazioni in attesa sono cambiate: ricarica la pagina';
+
+/**
+ * Releases held deletion sets (ADR-054, #110): each unit must name the digest held now, or nothing is
+ * recorded. `audit` records each release first: a release that cannot be audited does not happen.
+ * Then the sets leave the held list, and the pass asked for here over each calendar deletes its
+ * set once (a set that changed meanwhile is held again).
+ *
+ * @throws {TRPCError} CONFLICT `HELD_DELETIONS_CHANGED` when a unit's set changed or is gone.
+ */
+export async function confirmHeldDeletions(
+  prisma: PrismaClient,
+  logger: SyncLogger,
+  units: { calendarId: string; digest: string }[],
+  audit: (unit: { calendarId: string; count: number }) => Promise<void>
+): Promise<number> {
+  const confirmed = units.map(unit => {
+    const held = heldDeletions.get(unit.calendarId);
+    if (!held || held.confirmed || held.digest !== unit.digest) {
+      throw new TRPCError({ code: 'CONFLICT', message: HELD_DELETIONS_CHANGED });
+    }
+    return { calendarId: unit.calendarId, count: held.count, held };
+  });
+  for (const { calendarId, count } of confirmed) await audit({ calendarId, count });
+  for (const { calendarId, held } of confirmed) {
+    held.confirmed = true;
+    void requestGoogleSync(prisma, logger, calendarId, 'all');
+  }
+  return confirmed.length;
 }
 
 /** A run that did not start, and why, in the words the person who asked for it reads. */
@@ -796,15 +924,15 @@ export async function syncCalendarNow(
   prisma: PrismaClient,
   logger: SyncLogger,
   calendarId: string
-): Promise<{ status: 'done'; synced: number; errors: number } | { status: 'queued' }> {
+): Promise<{ status: 'done'; synced: number; errors: number; held: number } | { status: 'queued' }> {
   const outcome = await runPass(prisma, logger, calendarId, 'all');
   if (outcome === 'busy') {
     void requestGoogleSync(prisma, logger, calendarId, 'all');
     return { status: 'queued' };
   }
-  if (outcome === null) return { status: 'done', synced: 0, errors: 0 };
+  if (outcome === null) return { status: 'done', synced: 0, errors: 0, held: 0 };
   if ('refused' in outcome) throw new TRPCError({ code: 'CONFLICT', message: outcome.refused });
-  return { status: 'done', synced: outcome.written, errors: outcome.failed };
+  return { status: 'done', synced: outcome.written, errors: outcome.failed, held: outcome.held };
 }
 
 // ─── Reader reconcile ─────────────────────────────────────────────────────────

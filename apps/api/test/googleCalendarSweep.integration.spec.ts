@@ -15,6 +15,7 @@ import type { PrismaClient } from '@luke/db';
 import { claimRestore, GOOGLE_SYNC_RUNNING, RESTORE_RUNNING } from '../src/lib/backup/exclusion';
 import { saveConfig, saveConfigs } from '../src/lib/configManager';
 import { DEFAULT_STATE, isMaintenanceActive, MAINTENANCE_STATE_KEY, writeMaintenanceState } from '../src/lib/maintenanceMode';
+import { appRouter } from '../src/routers/index';
 import {
   ensureGoogleOwnerTag,
   GOOGLE_SYNC_MAINTENANCE,
@@ -23,7 +24,7 @@ import {
   syncCalendarNow,
 } from '../src/services/googleCalendarSync.service';
 
-import { createCallerAs, createTestUser, setupTestDb } from './helpers';
+import { createCallerAs, createTestContext, createTestUser, grantEditor, setupTestDb } from './helpers';
 import { createCalendarFixture, createTestEvent, grantBrandAccess, type CalendarFixture } from './helpers/calendarFixture';
 import { createFakeGoogle, testServiceAccountKey, type FakeGoogle } from './helpers/fakeGoogle';
 
@@ -147,7 +148,7 @@ describe('a pass that meets failures', () => {
     const b = await newEvent();
     google.fail('POST', /\/events$/, { status: 400, reason: 'invalid' });
 
-    expect(await syncCalendarNow(prisma, logger, place.calendarId)).toEqual({ status: 'done', synced: 1, errors: 1 });
+    expect(await syncCalendarNow(prisma, logger, place.calendarId)).toEqual({ status: 'done', synced: 1, errors: 1, held: 0 });
 
     expect(liveIds()).toEqual([await idOf(b.id)]);
     expect(await prisma.integrationStatus.findUnique({ where: { integration: 'google-calendar:events' } }))
@@ -161,7 +162,7 @@ describe('a pass that meets failures', () => {
     const b = await newEvent();
     google.fail('POST', /\/events$/, { status: 503, times: 3 });
 
-    expect(await syncCalendarNow(prisma, logger, place.calendarId)).toEqual({ status: 'done', synced: 0, errors: 1 });
+    expect(await syncCalendarNow(prisma, logger, place.calendarId)).toEqual({ status: 'done', synced: 0, errors: 1, held: 0 });
     // `a`'s three attempts, and nothing for `b`: Google is down.
     expect(eventInserts()).toBe(3);
 
@@ -179,7 +180,7 @@ describe('a pass that meets failures', () => {
     for (let n = 0; n < GOOGLE_EVENT_ID_GENERATIONS; n++) google.purgeEvent(calendar.id, await idOf(stuck.id, fnId, n));
     const fresh = await newEvent();
 
-    expect(await syncCalendarNow(prisma, logger, place.calendarId)).toEqual({ status: 'done', synced: 1, errors: 1 });
+    expect(await syncCalendarNow(prisma, logger, place.calendarId)).toEqual({ status: 'done', synced: 1, errors: 1, held: 0 });
 
     expect(liveIds()).toEqual([await idOf(fresh.id)]);
   });
@@ -293,7 +294,7 @@ describe('Sincronizza (triggerSync)', () => {
     google.fail('POST', /\/events$/, { status: 400, reason: 'invalid' });
     const admin = await createCallerAs('admin');
 
-    expect(await admin.seasonCalendar.triggerSync({ calendarId: place.calendarId })).toEqual({ status: 'done', synced: 0, errors: 1 });
+    expect(await admin.seasonCalendar.triggerSync({ calendarId: place.calendarId })).toEqual({ status: 'done', synced: 0, errors: 1, held: 0 });
 
     const row = await prisma.auditLog.findFirst({ where: { action: 'SEASON_CALENDAR_SYNC_TRIGGERED' } });
     expect(row).toMatchObject({ result: 'FAILURE', metadata: expect.objectContaining({ errors: 1 }) });
@@ -314,6 +315,181 @@ describe('Sincronizza (triggerSync)', () => {
 
     await expect(admin.seasonCalendar.triggerSync({ calendarId: place.calendarId }))
       .rejects.toMatchObject({ code: 'CONFLICT', message: GOOGLE_SYNC_MAINTENANCE });
+  });
+});
+
+describe('the deletion brake (ADR-054, #110)', () => {
+  const HELD_TITLE = 'Google Calendar: eliminazioni in attesa di conferma';
+
+  /** `hide + keep` events published, then `hide` of them unpublished: the next pass plans `hide` deletions. */
+  async function published(hide: number, keep = 0) {
+    const events = [];
+    for (let i = 0; i < hide + keep; i++) events.push(await newEvent());
+    await kick('all');
+    const hidden = events.slice(0, hide).map(e => e.id);
+    await prisma.calendarEvent.updateMany({ where: { id: { in: hidden } }, data: { publishExternally: false } });
+    return hidden;
+  }
+
+  async function adminCaller() {
+    const { user, session } = await createTestUser('admin');
+    return { admin: appRouter.createCaller(createTestContext(session)), adminId: user.id as string };
+  }
+
+  it('holds more than 10 deletions: none deleted, the set listed, the admins told once', async () => {
+    const { admin } = await adminCaller();
+    await published(11);
+
+    await kick('all');
+    await kick('all');
+
+    expect(liveIds()).toHaveLength(11);
+    expect(await prisma.googleEventMapping.count()).toBe(11);
+    expect(await admin.integrations.google.getHeldDeletions()).toEqual([
+      { calendarId: place.calendarId, label: expect.any(String), count: 11, digest: expect.stringMatching(/^[0-9a-f]{64}$/), heldAt: expect.any(Date) },
+    ]);
+    expect(await prisma.notification.count({ where: { title: HELD_TITLE } })).toBe(1);
+  });
+
+  it('holds 3 deletions out of 10 copies', async () => {
+    await published(3, 7);
+
+    await kick('all');
+
+    expect(liveIds()).toHaveLength(10);
+  });
+
+  it('deletes 3 out of 20 copies, the share counted over the calendar, not the pass', async () => {
+    const hidden = await published(3, 17);
+
+    await kick(hidden);
+
+    expect(liveIds()).toHaveLength(17);
+    expect(await prisma.auditLog.count({ where: { action: 'GOOGLE_EVENTS_AUTO_DELETE' } })).toBe(1);
+  });
+
+  it('refuses a confirmation of another set, which stays held', async () => {
+    const { admin } = await adminCaller();
+    await published(11);
+    await kick('all');
+
+    await expect(admin.integrations.google.confirmCleanup({ units: [{ calendarId: place.calendarId, digest: 'f'.repeat(64) }] }))
+      .rejects.toMatchObject({ code: 'CONFLICT' });
+
+    await kick('all');
+    expect(liveIds()).toHaveLength(11);
+    expect(await prisma.auditLog.count({ where: { action: 'GOOGLE_CLEANUP_CONFIRMED' } })).toBe(0);
+  });
+
+  it('deletes exactly the confirmed set, once, audited with the administrator', async () => {
+    const { admin, adminId } = await adminCaller();
+    const hidden = await published(11);
+    await kick('all');
+    const [held] = await admin.integrations.google.getHeldDeletions();
+
+    expect(await admin.integrations.google.confirmCleanup({ units: [{ calendarId: held.calendarId, digest: held.digest }] }))
+      .toEqual({ confirmed: 1 });
+    expect(await admin.integrations.google.getHeldDeletions()).toEqual([]);
+    await kick([]);
+
+    expect(liveIds()).toEqual([]);
+    expect(await admin.integrations.google.getHeldDeletions()).toEqual([]);
+    expect(await prisma.auditLog.findFirst({ where: { action: 'GOOGLE_CLEANUP_CONFIRMED' } }))
+      .toMatchObject({ actorId: adminId, targetId: place.calendarId, metadata: expect.objectContaining({ count: 11 }) });
+    expect(await prisma.auditLog.findFirst({ where: { action: 'GOOGLE_EVENTS_AUTO_DELETE' } }))
+      .toMatchObject({ actorId: null, metadata: expect.objectContaining({ count: 11 }) });
+
+    // The same copies planned again: the spent confirmation does not release them.
+    await prisma.calendarEvent.updateMany({ where: { id: { in: hidden } }, data: { publishExternally: true } });
+    await kick('all');
+    await prisma.calendarEvent.updateMany({ where: { id: { in: hidden } }, data: { publishExternally: false } });
+    await kick('all');
+    expect(liveIds()).toHaveLength(11);
+  });
+
+  it('holds again a set that changed after its confirmation', async () => {
+    const { admin } = await adminCaller();
+    const hidden = await published(11, 1);
+    await kick('all');
+    const [held] = await admin.integrations.google.getHeldDeletions();
+    // Another instance runs the calendar: the confirmation's own pass waits for the next one.
+    await prisma.schedulerLock.create({
+      data: { name: `google-sync:${place.calendarId}`, heldBy: 'another-instance', expiresAt: new Date(Date.now() + 60_000) },
+    });
+    await admin.integrations.google.confirmCleanup({ units: [{ calendarId: held.calendarId, digest: held.digest }] });
+    await kick([]);
+    // Confirmed, not yet deleted: the set has left the list already.
+    expect(await admin.integrations.google.getHeldDeletions()).toEqual([]);
+    await prisma.calendarEvent.updateMany({ where: { calendarId: place.calendarId }, data: { publishExternally: false } });
+    await prisma.schedulerLock.deleteMany();
+
+    await kick('all');
+
+    expect(liveIds()).toHaveLength(12);
+    expect(await admin.integrations.google.getHeldDeletions()).toEqual([expect.objectContaining({ count: 12 })]);
+
+    // Back to the very set once confirmed: that confirmation was spent, it releases nothing.
+    await prisma.calendarEvent.updateMany({ where: { id: { notIn: hidden } }, data: { publishExternally: true } });
+    await kick('all');
+    expect(liveIds()).toHaveLength(12);
+  });
+
+  it('drops a held set once a full pass has nothing left to delete', async () => {
+    const { admin } = await adminCaller();
+    const hidden = await published(11);
+    await kick('all');
+
+    await prisma.calendarEvent.updateMany({ where: { id: { in: hidden } }, data: { publishExternally: true } });
+    await kick('all');
+
+    expect(await admin.integrations.google.getHeldDeletions()).toEqual([]);
+  });
+
+  it('drops a held set once its deletions fall under the brake, deleting them', async () => {
+    const { admin } = await adminCaller();
+    const hidden = await published(11, 20);
+    await kick('all');
+
+    await prisma.calendarEvent.updateMany({ where: { id: { in: hidden.slice(2) } }, data: { publishExternally: true } });
+    await kick('all');
+
+    expect(liveIds()).toHaveLength(29);
+    expect(await admin.integrations.google.getHeldDeletions()).toEqual([]);
+  });
+
+  it('refuses a confirmation that names a calendar twice, and one whose audit row cannot be written', async () => {
+    const { admin } = await adminCaller();
+    await published(11);
+    await kick('all');
+    const [held] = await admin.integrations.google.getHeldDeletions();
+    const unit = { calendarId: held.calendarId, digest: held.digest };
+
+    await expect(admin.integrations.google.confirmCleanup({ units: [unit, unit] })).rejects.toMatchObject({ code: 'BAD_REQUEST' });
+    vi.spyOn(prisma.auditLog, 'create').mockRejectedValueOnce(new Error('database unreachable'));
+    await expect(admin.integrations.google.confirmCleanup({ units: [unit] })).rejects.toThrow();
+    vi.restoreAllMocks();
+
+    await kick('all');
+    expect(liveIds()).toHaveLength(11);
+    expect(await admin.integrations.google.getHeldDeletions()).toEqual([expect.objectContaining({ digest: held.digest })]);
+  });
+
+  it('lets only an administrator confirm', async () => {
+    grantEditor('config:update');
+    const editor = await createCallerAs('editor');
+    const viewer = await createCallerAs('viewer');
+    const unit = { calendarId: place.calendarId, digest: 'f'.repeat(64) };
+
+    await expect(editor.integrations.google.confirmCleanup({ units: [unit] })).rejects.toMatchObject({ code: 'FORBIDDEN' });
+    await expect(viewer.integrations.google.confirmCleanup({ units: [unit] })).rejects.toMatchObject({ code: 'FORBIDDEN' });
+  });
+
+  it('tells Sincronizza how many deletions wait', async () => {
+    const { admin } = await adminCaller();
+    await published(11);
+
+    expect(await admin.seasonCalendar.triggerSync({ calendarId: place.calendarId }))
+      .toEqual({ status: 'done', synced: 0, errors: 0, held: 11 });
   });
 });
 

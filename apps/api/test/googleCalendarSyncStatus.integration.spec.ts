@@ -178,7 +178,7 @@ describe('Sincronizza (syncCalendarNow)', () => {
     await newEvent();
     vi.spyOn(calendar, 'syncMilestone').mockResolvedValueOnce(true).mockRejectedValueOnce(refused());
 
-    expect(await syncCalendarNow(prisma, logger, fixture.calendarId)).toEqual({ status: 'done', synced: 1, errors: 1 });
+    expect(await syncCalendarNow(prisma, logger, fixture.calendarId)).toEqual({ status: 'done', synced: 1, errors: 1, held: 0 });
 
     expect(await status('events')).toMatchObject(failedWith('unauthorized_client'));
   });

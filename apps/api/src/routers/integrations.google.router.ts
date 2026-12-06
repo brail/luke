@@ -10,7 +10,7 @@ import {
   MissingRefreshTokenError,
   type CalendarConfig,
 } from '@luke/calendar';
-import { type AppConfigKey, googleWorkspaceConfigSchema, httpUrl } from '@luke/core';
+import { type AppConfigKey, googleCleanupConfirmInputSchema, googleWorkspaceConfigSchema, httpUrl } from '@luke/core';
 
 import { logAudit } from '../lib/auditLog';
 import { getConfig, getConfigForForm, getConfigOrDefault, rethrowUnreadable, saveConfigs } from '../lib/configManager';
@@ -18,7 +18,12 @@ import { externalCheckFailed } from '../lib/error';
 import { requirePermission } from '../lib/permissions';
 import { withRateLimit } from '../lib/ratelimit';
 import { router, protectedProcedure } from '../lib/trpc';
-import { getGoogleSyncStatus, toGoogleCalendarConfig } from '../services/googleCalendarSync.service';
+import {
+  confirmHeldDeletions,
+  getGoogleSyncStatus,
+  listHeldDeletions,
+  toGoogleCalendarConfig,
+} from '../services/googleCalendarSync.service';
 
 const OAUTH_STATE_TTL_MS = 10 * 60 * 1000;
 
@@ -364,4 +369,40 @@ export const googleRouter = router({
   getSyncStatus: protectedProcedure
     .use(requirePermission('config:read'))
     .query(({ ctx }) => getGoogleSyncStatus(ctx.prisma)),
+
+  /**
+   * The deletion sets the brake holds, per season calendar, for the settings page (ADR-054, #110): a status
+   * every settings reader sees; releasing one is `confirmCleanup`'s.
+   *
+   * @auth {config:read}
+   * @input {none}
+   * @output {{ calendarId, label, count, digest, heldAt }[]}
+   */
+  getHeldDeletions: protectedProcedure
+    .use(requirePermission('config:read'))
+    .query(({ ctx }) => listHeldDeletions(ctx.prisma)),
+
+  /**
+   * `Conferma eliminazioni` (ADR-054, #110): releases held deletion sets, each by the digest shown, and asks
+   * for a pass that deletes them. Deleting from Google what Luke decided alone is an
+   * administrator's call (ADR-029, ADR-042): `*:*`.
+   *
+   * @auth {*:*}
+   * @input {{ units: { calendarId, digest }[] }}
+   * @output {{ confirmed: number }}
+   * @throws {TRPCError} CONFLICT when a set changed since it was shown; nothing is confirmed.
+   */
+  confirmCleanup: protectedProcedure
+    .use(requirePermission('*:*'))
+    .use(withRateLimit('configMutations'))
+    .input(googleCleanupConfirmInputSchema)
+    .mutation(async ({ input, ctx }) => {
+      const confirmed = await confirmHeldDeletions(ctx.prisma, ctx.logger, input.units, ({ calendarId, count }) =>
+        logAudit(ctx, {
+          action: 'GOOGLE_CLEANUP_CONFIRMED', targetType: 'SeasonCalendar', targetId: calendarId, result: 'SUCCESS',
+          metadata: { count },
+        }, { required: true })
+      );
+      return { confirmed };
+    }),
 });
