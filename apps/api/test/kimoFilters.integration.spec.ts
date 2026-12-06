@@ -11,7 +11,7 @@ import { randomInt, randomUUID } from 'crypto';
 import { beforeAll, describe, expect, it } from 'vitest';
 
 import type { PrismaClient } from '@luke/db';
-import { PORTAFOGLIO_STATE_TABLE, queryKimoFromPg } from '@luke/nav';
+import { KIMO_STATE_TABLE, PORTAFOGLIO_STATE_TABLE, queryKimoFromPg } from '@luke/nav';
 
 import { createCallerAs, setupTestDb } from './helpers';
 
@@ -95,7 +95,13 @@ beforeAll(async () => {
   await prisma.navPfSalesperson.createMany({
     data: [...baskets, ...orders].filter(r => r.sp).map(r => ({ code: r.sp, name: `Agent ${r.sp}` })),
   });
-  await prisma.navPfSyncState.create({ data: { tableName: PORTAFOGLIO_STATE_TABLE, completedScope: [SEASON_1, SEASON_2] } });
+  // Both halves completed a run: the report is served (L45, L58).
+  await prisma.navPfSyncState.createMany({
+    data: [
+      { tableName: PORTAFOGLIO_STATE_TABLE, completedScope: [SEASON_1, SEASON_2], completedAt: new Date() },
+      { tableName: KIMO_STATE_TABLE, completedAt: new Date() },
+    ],
+  });
 });
 
 const filterCodes = async (seasonId: string) =>

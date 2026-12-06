@@ -583,7 +583,7 @@ values in the environment table below, and no configuration file is read. Ration
 <!-- luke-docs:start:internal-deps -->
 - `@luke/core` — Zod schemas, RBAC permissions and section access (`hasPermission`; the `requirePermission` middleware itself lives in `src/lib/permissions.ts`), `AppConfigRegistry` and `APP_CONFIG_DEFAULTS`, URL and storage utilities, server-only crypto (`@luke/core/server`)
 - `@luke/db` — Prisma schema, migrations, generated client and `createPrismaClient`; every Prisma type is imported from here, never from `@prisma/client`
-- `@luke/nav` — NAV sync layer: `runNavSync`, `testNavConnection`, plus the dedicated Portafoglio and KIMO sync/query entry points (`syncPortafoglioNow`, `syncKimoNow`, `portafoglioSeasonState`, `queryPortafoglioFromPg`, `queryKimoFromPg`)
+- `@luke/nav` — NAV sync layer: `runNavSync`, `testNavConnection`, plus the dedicated Portafoglio and KIMO sync/query entry points (`syncPortafoglioNow`, `syncKimoNow`, `PORTAFOGLIO_STATE_TABLE`, `KIMO_STATE_TABLE`, `queryPortafoglioFromPg`, `queryKimoFromPg`); `lib/replicaAvailability.ts` composes from their state rows what the sales reports and the weekly-sales widget answer (#319)
 - `@luke/calendar` — Google Calendar sync and iCal feed generation
 <!-- luke-docs:end:internal-deps -->
 

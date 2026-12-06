@@ -16,7 +16,7 @@ import { z } from 'zod';
 import { versionLabel } from '@luke/core';
 import type { Role } from '@luke/core';
 import type { PrismaClient } from '@luke/db';
-import { portafoglioSeasonState, queryPortafoglioFromPg, queryPortafoglioSalespersonCodes, queryKimoFromPg, queryKimoSalespersonCodes, type PortafoglioSeasonState } from '@luke/nav';
+import { queryPortafoglioFromPg, queryPortafoglioSalespersonCodes, queryKimoFromPg, queryKimoSalespersonCodes } from '@luke/nav';
 
 import { appVersion } from '../lib/appVersion';
 import { exportTimestamp } from '../lib/export/xlsxStreaming';
@@ -31,6 +31,7 @@ import {
   isPortafoglioSyncRunning,
 } from '../lib/portafoglioSyncScheduler';
 import { withRateLimit } from '../lib/ratelimit';
+import { kimoBasketAvailability, portafoglioAvailability, type ReplicaAvailability, type ReplicaState } from '../lib/replicaAvailability';
 import { router, protectedProcedure } from '../lib/trpc';
 import { getUserTimeZone, resolveUserTimeZone } from '../lib/userTimeZone';
 import { getUserAllowedBrandIds } from '../services/context.service';
@@ -72,37 +73,83 @@ async function salespersonOptions(prisma: PrismaClient, codes: string[]): Promis
 const REPLICA_TABLE_PREFIX = { portafoglio: 'nav_pf_', kimo: 'nav_kimo_' } as const;
 
 /**
- * Why the replica cannot serve a season's sales reports yet, with the text the user reads. Exported
- * only because the router's emitted declarations name it.
+ * Why the replicas cannot serve a season's sales report yet, with the text the user reads. Exported only
+ * because the router's emitted declarations name it.
  */
 export interface ReportUnavailable {
-  reason: Exclude<PortafoglioSeasonState, 'ready'>;
+  reason: Exclude<ReplicaState, 'ready'>;
   message: string;
+}
+
+/**
+ * When one half of a served report last completed a sync, and whether a later run failed (#319, owner
+ * #128 b): informative only, the report stays served. `completedAt` is null on a row covered before it was
+ * recorded. Exported only because the router's emitted declarations name it.
+ */
+export interface ReportFreshness {
+  source: 'orders' | 'basket';
+  completedAt: Date | null;
+  behind: boolean;
 }
 
 type ReportSeason = { code: string; name: string; isActive: boolean };
 
-const UNAVAILABLE_TEXT: Record<ReportUnavailable['reason'], (seasonName: string) => string> = {
-  inactive: name => `La stagione ${name} non è attiva: il portafoglio si sincronizza solo per le stagioni attive.`,
-  pending: name =>
-    `I dati di ${name} non sono ancora sincronizzati. Riprova al termine della sincronizzazione ` +
-    'del portafoglio, oppure chiedi a un amministratore di avviarla da Sincronizzazione NAV › Aggiorna ora.',
-};
+const UNAVAILABLE_TEXT = {
+  inactive: (name: string) => `La stagione ${name} non è attiva: il portafoglio si sincronizza solo per le stagioni attive.`,
+  pending: {
+    orders: (name: string) =>
+      `I dati di ${name} non sono ancora sincronizzati. Riprova al termine della sincronizzazione ` +
+      'del portafoglio, oppure chiedi a un amministratore di avviarla da Sincronizzazione NAV › Aggiorna ora.',
+    basket: () =>
+      'I dati KIMO non sono ancora sincronizzati. Riprova al termine della sincronizzazione KIMO, ' +
+      'oppure chiedi a un amministratore di avviarla da Sincronizzazione NAV › Aggiorna ora.',
+  },
+  failing: {
+    orders: (name: string) =>
+      `I dati di ${name} non sono disponibili: la sincronizzazione del portafoglio non si sta completando. ` +
+      'Contatta un amministratore.',
+    basket: () =>
+      'I dati KIMO non sono disponibili: la sincronizzazione KIMO non si sta completando. Contatta un amministratore.',
+  },
+} as const satisfies Record<ReportUnavailable['reason'], unknown>;
 
-/** Whether the sales reports can be served for a season, from the replica only (#253, owner #47 a). */
-async function reportUnavailable(prisma: PrismaClient, season: ReportSeason): Promise<ReportUnavailable | null> {
-  const state = await portafoglioSeasonState(prisma, season);
-  return state === 'ready' ? null : { reason: state, message: UNAVAILABLE_TEXT[state](season.name) };
+/** The worst half decides a refused report's text: an inactive season, then a failing sync, then a pending one. */
+const UNAVAILABLE_RANK: Record<ReportUnavailable['reason'], number> = { inactive: 3, failing: 2, pending: 1 };
+
+/**
+ * Whether a season's sales report can be served from the replicas (#253, #319, owner #47 a): the portfolio
+ * alone, or for KIMO its orders half (the portfolio replica, L45) and its basket half (L58). Served only when
+ * every half is ready, with each half's last completion; otherwise refused with the worst half's text.
+ */
+async function reportAvailability(
+  prisma: PrismaClient,
+  season: ReportSeason,
+  report: keyof typeof REPLICA_TABLE_PREFIX,
+): Promise<{ unavailable: ReportUnavailable | null; freshness: ReportFreshness[] }> {
+  const halves: [ReportFreshness['source'], ReplicaAvailability][] = [['orders', await portafoglioAvailability(prisma, season)]];
+  if (report === 'kimo') halves.push(['basket', await kimoBasketAvailability(prisma)]);
+  let unavailable: ReportUnavailable | null = null;
+  const freshness: ReportFreshness[] = [];
+  for (const [source, half] of halves) {
+    if (half.state === 'ready') {
+      freshness.push({ source, completedAt: half.completedAt, behind: half.behind });
+    } else if (!unavailable || UNAVAILABLE_RANK[half.state] > UNAVAILABLE_RANK[unavailable.reason]) {
+      const message = half.state === 'inactive' ? UNAVAILABLE_TEXT.inactive(season.name) : UNAVAILABLE_TEXT[half.state][source](season.name);
+      unavailable = { reason: half.state, message };
+    }
+  }
+  return unavailable ? { unavailable, freshness: [] } : { unavailable: null, freshness };
 }
 
 /**
  * What every sales report and filter reads first: the brand, if the caller may read it, the season,
- * and whether the replica serves it yet. A download refuses an unavailable season with its text; a
- * filter returns it.
+ * and whether the replicas serve the report yet. A download refuses an unavailable season with its text; a
+ * filter returns it, or the halves' last completions.
  */
 async function reportContext(
   ctx: { prisma: PrismaClient; session: { user: { id: string; role: string } } },
   input: { brandId: string; seasonId: string },
+  report: keyof typeof REPLICA_TABLE_PREFIX,
 ) {
   const [allowedBrands, brand, season] = await Promise.all([
     getUserAllowedBrandIds(ctx.session.user.id, ctx.prisma, ctx.session.user.role as Role),
@@ -115,7 +162,7 @@ async function reportContext(
   if (!brand || !season) {
     throw new TRPCError({ code: 'NOT_FOUND', message: 'Brand o stagione non trovati' });
   }
-  return { brand, season, unavailable: await reportUnavailable(ctx.prisma, season) };
+  return { brand, season, ...(await reportAvailability(ctx.prisma, season, report)) };
 }
 
 /**
@@ -125,7 +172,8 @@ async function reportContext(
 async function replicaSyncState(prisma: PrismaClient, entity: keyof typeof REPLICA_TABLE_PREFIX, isRunning: boolean) {
   const [rows, schedule] = await Promise.all([
     prisma.navPfSyncState.findMany({
-      where: { tableName: { startsWith: REPLICA_TABLE_PREFIX[entity] } },
+      // Only tables that synced: a failed first run creates its header row with no sync (`recordReplicaFailure`).
+      where: { tableName: { startsWith: REPLICA_TABLE_PREFIX[entity] }, lastSyncedAt: { not: null } },
       orderBy: { tableName: 'asc' },
     }),
     prisma.navSyncFilter.findUnique({
@@ -150,17 +198,17 @@ const portafoglioRouter = router({
   /**
    * Returns available filter options (salespersons) for the order portfolio of a brand+season: exactly
    * the salespersons the report can return (`queryPortafoglioSalespersonCodes`, #240), or none with
-   * `unavailable` while the replica cannot serve the season (#253).
+   * `unavailable` while the replica cannot serve the season (#253), else the last completed run (#319).
    *
    * @auth {sales:read}
    * @input {{ brandId: string (UUID), seasonId: string (UUID) }}
-   * @output {{ brand, season, salespersons: { code, name }[], unavailable: { reason: 'inactive' | 'pending', message } | null }}
+   * @output {{ brand, season, salespersons: { code, name }[], unavailable: { reason: 'inactive' | 'pending' | 'failing', message } | null, freshness: { source: 'orders', completedAt: Date | null, behind: boolean }[] }}
    */
   getFilters: protectedProcedure
     .use(requirePermission('sales:read'))
     .input(portafoglioBaseInput)
     .query(async ({ input, ctx }) => {
-      const { brand, season, unavailable } = await reportContext(ctx, input);
+      const { brand, season, unavailable, freshness } = await reportContext(ctx, input, 'portafoglio');
       // With the report's own conditions, so no salesperson is offered for an empty report (#240).
       const salespersonCodes = unavailable
         ? []
@@ -170,6 +218,7 @@ const portafoglioRouter = router({
         season: { code: season.code, name: season.name },
         salespersons: await salespersonOptions(ctx.prisma, salespersonCodes),
         unavailable,
+        freshness,
       };
     }),
 
@@ -222,7 +271,7 @@ const portafoglioRouter = router({
 
   /**
    * Generates and returns the order portfolio XLSX for a brand+season (base64-encoded) from the PG replica;
-   * PRECONDITION_FAILED while the replica cannot serve the season (#253).
+   * PRECONDITION_FAILED while the replica cannot serve the season (#253, #319).
    *
    * @auth {sales:read}
    * @input {{ brandId, seasonId, salespersonCode?, customerCode? }}
@@ -233,7 +282,7 @@ const portafoglioRouter = router({
     .use(withRateLimit('exportGeneration'))
     .input(portafoglioDownloadInput)
     .mutation(async ({ input, ctx }) => {
-      const { brand, season, unavailable } = await reportContext(ctx, input);
+      const { brand, season, unavailable } = await reportContext(ctx, input, 'portafoglio');
       if (unavailable) throw new TRPCError({ code: 'PRECONDITION_FAILED', message: unavailable.message });
 
       ctx.logger.info(
@@ -293,17 +342,18 @@ const kimoRouter = router({
   /**
    * Returns available filter options (salespersons) for the Kimo sales+basket report: exactly the
    * salespersons the report can return for the brand and season (`queryKimoSalespersonCodes`), or none
-   * with `unavailable` while the portfolio replica cannot serve the season (#253, L45).
+   * with `unavailable` while either replica cannot serve the season (#253, L45, L58), else the last completed
+   * run of each half (#319).
    *
    * @auth {sales:read}
    * @input {{ brandId: string (UUID), seasonId: string (UUID) }}
-   * @output {{ brand, season, salespersons: { code, name }[], unavailable: { reason: 'inactive' | 'pending', message } | null }}
+   * @output {{ brand, season, salespersons: { code, name }[], unavailable: { reason: 'inactive' | 'pending' | 'failing', message } | null, freshness: { source: 'orders' | 'basket', completedAt: Date | null, behind: boolean }[] }}
    */
   getFilters: protectedProcedure
     .use(requirePermission('sales:read'))
     .input(portafoglioBaseInput)
     .query(async ({ input, ctx }) => {
-      const { brand, season, unavailable } = await reportContext(ctx, input);
+      const { brand, season, unavailable, freshness } = await reportContext(ctx, input, 'kimo');
       // Read with the report's own conditions, so no salesperson is offered for an empty report (#233).
       const allCodes = unavailable
         ? []
@@ -314,6 +364,7 @@ const kimoRouter = router({
         season: { code: season.code, name: season.name },
         salespersons: await salespersonOptions(ctx.prisma, allCodes),
         unavailable,
+        freshness,
       };
     }),
 
@@ -364,7 +415,8 @@ const kimoRouter = router({
     }),
 
   /**
-   * Generates and returns the Kimo sales+basket XLSX (UNION of nav_pf_* orders and nav_kimo_* baskets) for a brand+season.
+   * Generates and returns the Kimo sales+basket XLSX (UNION of nav_pf_* orders and nav_kimo_* baskets) for a brand+season;
+   * PRECONDITION_FAILED while either replica cannot serve the season (L45, L58).
    *
    * @auth {sales:read}
    * @input {{ brandId, seasonId, salespersonCode?, customerCode? }}
@@ -375,8 +427,7 @@ const kimoRouter = router({
     .use(withRateLimit('exportGeneration'))
     .input(portafoglioDownloadInput)
     .mutation(async ({ input, ctx }) => {
-      const { brand, season, unavailable } = await reportContext(ctx, input);
-      // KIMO's orders half reads the portfolio replica: served on the portfolio's completion (L45).
+      const { brand, season, unavailable } = await reportContext(ctx, input, 'kimo');
       if (unavailable) throw new TRPCError({ code: 'PRECONDITION_FAILED', message: unavailable.message });
 
       ctx.logger.info(

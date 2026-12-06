@@ -16,7 +16,7 @@
 
 import { NAV_SYNC_DEFAULT_INTERVAL_MINUTES } from '@luke/core';
 import type { PrismaClient } from '@luke/db';
-import { getNavDbConfig, getPool, syncPortafoglioNow, type PortafoglioSyncResult } from '@luke/nav';
+import { getNavDbConfig, getPool, PORTAFOGLIO_STATE_TABLE, syncPortafoglioNow, type PortafoglioSyncResult } from '@luke/nav';
 
 import { getConfig } from './configManager';
 import { toErrorMessage } from './error';
@@ -24,6 +24,7 @@ import { navLogger } from './logger';
 import { guardMaintenance } from './maintenanceMode';
 import { runOnNavPool } from './navPoolGate';
 import { notifyAdmins, notifyDeduped, SYSTEM_FAILURE_DEDUP_MS } from './notifications';
+import { recordReplicaFailure } from './replicaAvailability';
 import { runManually, withSchedulerLock } from './schedulerLock';
 import { sseStore } from './sseStore';
 
@@ -68,11 +69,13 @@ async function _runSync(): Promise<PortafoglioSyncResult | null> {
     // A failed table comes back as a value, not a throw: it is a failed run all the same.
     if (result.error) {
       log.error({ error: result.error }, 'Portafoglio sync scheduler: sync failed');
+      await recordReplicaFailure(prisma, PORTAFOGLIO_STATE_TABLE, log);
       await notifyFailure(prisma, log, result.error);
     }
     return result;
   } catch (err) {
     log.error({ err }, 'Portafoglio sync scheduler: sync failed');
+    await recordReplicaFailure(prisma, PORTAFOGLIO_STATE_TABLE, log);
     await notifyFailure(prisma, log, err);
     return null;
   } finally {

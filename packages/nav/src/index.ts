@@ -20,10 +20,10 @@ export type { PortafoglioParams, PortafoglioRow } from './queries/portafoglioPg.
 export { queryKimoFromPg, queryKimoSalespersonCodes } from './queries/kimoPg.js';
 export type { KimoParams, KimoRow } from './queries/kimoPg.js';
 
-export { PORTAFOGLIO_STATE_TABLE, portafoglioSeasonState, syncPortafoglioNow } from './sync/portafoglio.js';
-export type { PortafoglioPruneCounts, PortafoglioPruneMode, PortafoglioSeasonState, PortafoglioSyncResult } from './sync/portafoglio.js';
+export { PORTAFOGLIO_STATE_TABLE, syncPortafoglioNow } from './sync/portafoglio.js';
+export type { PortafoglioPruneCounts, PortafoglioPruneMode, PortafoglioSyncResult } from './sync/portafoglio.js';
 
-export { syncKimoNow } from './sync/kimo.js';
+export { KIMO_STATE_TABLE, syncKimoNow } from './sync/kimo.js';
 export type { KimoSyncResult } from './sync/kimo.js';
 
 export type { TableSyncStats } from './sync/pgUpsert.js';

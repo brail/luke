@@ -7,6 +7,7 @@ import { NAV_LONG_QUERY_TIMEOUT_MS } from '../utils.js';
 
 import { fakeNavPool, fakeReplicaPrisma, timeoutOf } from './fixtures.js';
 
+import type mssql from 'mssql';
 import type { Logger } from 'pino';
 
 // Every replica read runs with the long timeout, and every incremental table reads inside its
@@ -68,10 +69,13 @@ describe('replica syncs', () => {
     expect(calls.every(call => call[1] === REPLICA_TX_OPTIONS)).toBe(true);
   });
 
-  it('portafoglio: records the run seasons as completed only when every step succeeded', async () => {
+  it('portafoglio: records the run seasons as completed, dated in the same write, only when every step succeeded', async () => {
     const ok = replicaPrisma(['FW27', 'SS28']);
     await syncPortafoglioNow(fakeNavPool().pool, 'ACME', ok.prisma, logger);
-    expect(ok.update).toHaveBeenCalledWith({ where: { tableName: 'nav_pf_sales_header' }, data: { completedScope: ['FW27', 'SS28'] } });
+    expect(ok.update).toHaveBeenCalledWith({
+      where: { tableName: 'nav_pf_sales_header' },
+      data: { completedScope: ['FW27', 'SS28'], completedAt: expect.any(Date), failedAt: null },
+    });
 
     const failing = replicaPrisma();
     vi.mocked(failing.prisma.$queryRaw).mockRejectedValueOnce(new Error('backfill failed'));
@@ -102,5 +106,50 @@ describe('replica syncs', () => {
     expect(result.error).toBeUndefined();
     expect(replicaReads().filter(r => inWindow(r.sql))).toHaveLength(2);
     expect(replicaReads().every(r => timeoutOf(r) === NAV_LONG_QUERY_TIMEOUT_MS)).toBe(true);
+  });
+
+  /** The KIMO completion marker: `completedAt` on the header row (#319, L58). */
+  const kimoCompletion = {
+    where: { tableName: 'nav_kimo_sales_header' },
+    create: { tableName: 'nav_kimo_sales_header', completedAt: expect.any(Date) },
+    update: { completedAt: expect.any(Date), failedAt: null },
+  };
+
+  it('kimo: records its completion once both tables synced', async () => {
+    const ok = replicaPrisma();
+    expect((await syncKimoNow(fakeNavPool().pool, 'ACME', ok.prisma, logger)).error).toBeUndefined();
+    expect(ok.upsert).toHaveBeenCalledWith(kimoCompletion);
+    // After the tables' own state writes: the marker comes last.
+    expect(ok.upsert.mock.calls.at(-1)?.[0]).toEqual(kimoCompletion);
+  });
+
+  it('kimo: records no completion when the lines fail after the header table committed', async () => {
+    const { pool } = fakeNavPool();
+    const request = pool.request.bind(pool);
+    // NAV refuses the lines read only: the header table has already synced.
+    // The fake pool is a plain object: its `request` is replaced in place.
+    (pool as { request: typeof pool.request }).request = (conf?: mssql.config) => {
+      const req = request(conf);
+      const query = req.query.bind(req);
+      return Object.assign(req, {
+        query: (sql: string) => (sql.includes('Sales Order Line]') ? Promise.reject(new Error('lines failed')) : query(sql)),
+      });
+    };
+    const partial = replicaPrisma();
+    const result = await syncKimoNow(pool, 'ACME', partial.prisma, logger);
+    expect(result.error).toContain('lines failed');
+    expect(result.stats).toHaveLength(1);
+    expect(partial.upsert).not.toHaveBeenCalledWith(kimoCompletion);
+  });
+
+  it('kimo: fails the run when its completion cannot be recorded', async () => {
+    const broken = replicaPrisma();
+    // Only the completion write fails: the tables' state writes carry no `completedAt`.
+    broken.upsert.mockImplementation(async (args: unknown) => {
+      const update = typeof args === 'object' && args !== null && 'update' in args ? args.update : undefined;
+      if (typeof update === 'object' && update !== null && 'completedAt' in update) throw new Error('state down');
+      return {};
+    });
+    expect((await syncKimoNow(fakeNavPool().pool, 'ACME', broken.prisma, logger)).error).toBe('state down');
   });
 });

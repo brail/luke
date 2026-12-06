@@ -8,15 +8,20 @@ import { WeeklySalesWidget } from '../widgets/WeeklySalesWidget';
  * The dashboard reads today in the profile zone (ADR-035), whatever zone the browser runs in (Rome
  * locally, UTC in CI): the header's greeting, date and ISO week, and which weekly-sales bar — the
  * business zone's days — is "Oggi". The weekly-sales widget also says when the season's sales are
- * not synced yet, asking again every minute, or when the season is inactive (#253).
+ * not synced yet or the sync is failing, asking again every minute, or when the season is inactive
+ * (#253, #319); served, it shows the last completed sync and, after a failed run, that the data may be
+ * partly behind (owner #128 b).
  */
 
 // The business zone's last seven days, ending on Sunday 4 January.
 const WEEK = {
   state: 'ready' as const,
   days: ['2025-12-29', '2025-12-30', '2025-12-31', '2026-01-01', '2026-01-02', '2026-01-03', '2026-01-04'].map(date => ({ date, count: 1 })),
+  completedAt: null as string | null,
+  behind: false,
 };
-type Weekly = typeof WEEK | { state: 'pending' } | { state: 'inactive' };
+type Weekly = typeof WEEK | { state: 'pending' } | { state: 'failing' } | { state: 'inactive' };
+const BEHIND = "L'ultima sincronizzazione non è riuscita: i dati potrebbero essere in parte non aggiornati.";
 type WeeklyOptions = { refetchInterval?: (query: { state: { data?: Weekly } }) => number | false };
 
 const h = vi.hoisted(() => ({
@@ -76,6 +81,7 @@ test.each([
 
 test.each([
   ['pending', 'Dati in aggiornamento: la sincronizzazione della stagione non è ancora completa.'],
+  ['failing', 'Sincronizzazione non riuscita: contatta un amministratore.'],
   ['inactive', 'La stagione non è attiva: nessun dato di vendita.'],
 ] as const)('a %s season shows its notice instead of bars', async (state, text) => {
   h.weekly = { state };
@@ -94,14 +100,32 @@ test('a failed read says so, not that there is no data', async () => {
   expect(screen.getByText('Nessun dato disponibile per il contesto corrente.').elements()).toHaveLength(0);
 });
 
-test('asks again every minute only while the season is pending, from the query it is given', async () => {
+test('asks again every minute only while the season is pending or failing, from the query it is given', async () => {
   // Called here as React Query calls it, with the query and no rerender: a form that closed over the
   // call's own result would read it before it exists.
   await render(<WeeklySalesWidget />);
   const { refetchInterval } = h.options as WeeklyOptions;
 
   expect(refetchInterval?.({ state: { data: { state: 'pending' } } })).toBe(60_000);
+  expect(refetchInterval?.({ state: { data: { state: 'failing' } } })).toBe(60_000);
   expect(refetchInterval?.({ state: { data: { state: 'inactive' } } })).toBe(false);
   expect(refetchInterval?.({ state: { data: WEEK } })).toBe(false);
   expect(refetchInterval?.({ state: { data: undefined } })).toBe(false);
+});
+
+test('served, shows the last completed sync and, after a failed run, that the data may be behind', async () => {
+  h.weekly = { ...WEEK, completedAt: '2026-01-04T08:00:00Z', behind: true };
+  const screen = await render(<WeeklySalesWidget />);
+
+  await expect.element(screen.getByText(/^Ultima sincronizzazione completa: /)).toBeVisible();
+  await expect.element(screen.getByText(BEHIND, { exact: true })).toBeVisible();
+  await expect.element(screen.getByText('sab')).toBeVisible();
+});
+
+test('served with no date and nothing behind, adds no line under the bars', async () => {
+  const screen = await render(<WeeklySalesWidget />);
+
+  await expect.element(screen.getByText('sab')).toBeVisible();
+  expect(screen.getByText(/Ultima sincronizzazione completa/).elements()).toHaveLength(0);
+  expect(screen.getByText(BEHIND).elements()).toHaveLength(0);
 });

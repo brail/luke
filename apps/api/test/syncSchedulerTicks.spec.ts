@@ -2,8 +2,10 @@
  * The NAV, KIMO and portafoglio sync schedulers log a tick or a sync that cannot start — the
  * maintenance check or the scheduler lock failing because the database is down — and keep
  * ticking: an unhandled rejection would stop the process (#87). A KIMO or portafoglio sync that
- * returns an error, rather than throwing one, reaches the admins too (#147). While a NAV settings
- * change holds the pool gate, a tick starts no sync and takes no lock (#107).
+ * returns an error, rather than throwing one, reaches the admins too (#147), and either failure is
+ * recorded on the replica's state row for the readers (#319); a completed run and a run that never
+ * started record nothing. While a NAV settings change holds the pool gate, a tick starts no sync and
+ * takes no lock (#107).
  *
  * Mocked: the maintenance guard and the scheduler lock, each with a check the test can fail;
  * configuration; the NAV package (the sync itself); the admin notification.
@@ -13,7 +15,7 @@ import Fastify from 'fastify';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { PrismaClient } from '@luke/db';
-import { runNavSync, syncKimoNow, syncPortafoglioNow } from '@luke/nav';
+import { getPool, runNavSync, syncKimoNow, syncPortafoglioNow } from '@luke/nav';
 
 import { registerKimoSyncScheduler, triggerKimoSyncNow } from '../src/lib/kimoSyncScheduler';
 import { pauseNavPool, resumeNavPool } from '../src/lib/navPoolGate';
@@ -24,7 +26,8 @@ const { maintenanceCheck, lockCheck, notifyAdmins, syncEnabled, InvalidStoredCon
   syncEnabled: vi.fn(async (): Promise<boolean> => true),
   InvalidStoredConfigError: class InvalidStoredConfigError extends Error {},
   maintenanceCheck: vi.fn(async () => false),
-  lockCheck: vi.fn(async () => {}),
+  // Resolves `'busy'` for a lock another run holds: the manual trigger then never reaches the run.
+  lockCheck: vi.fn(async (): Promise<unknown> => undefined),
   notifyAdmins: vi.fn(async () => {}),
 }));
 
@@ -45,10 +48,8 @@ vi.mock('../src/lib/schedulerLock', () => ({
     await lockCheck();
     return run();
   },
-  runManually: async (_prisma: unknown, _name: string, run: () => Promise<unknown>) => {
-    await lockCheck();
-    return run();
-  },
+  runManually: async (_prisma: unknown, _name: string, run: () => Promise<unknown>) =>
+    (await lockCheck()) === 'busy' ? 'busy' : run(),
 }));
 vi.mock('../src/lib/configManager', () => ({
   getConfig: vi.fn(async () => 'nav.example'),
@@ -60,6 +61,8 @@ vi.mock('@luke/nav', () => ({
   closePool: vi.fn(),
   getNavDbConfig: vi.fn(async () => ({ company: 'C' })),
   getPool: vi.fn(async () => ({})),
+  KIMO_STATE_TABLE: 'nav_kimo_sales_header',
+  PORTAFOGLIO_STATE_TABLE: 'nav_pf_sales_header',
   runNavSync: vi.fn(async () => ({ result: { skipped: true }, startedAt: new Date(), completedAt: new Date() })),
   syncKimoNow: vi.fn(async () => ({})),
   syncPortafoglioNow: vi.fn(async () => ({})),
@@ -170,7 +173,8 @@ describe('NAV sync scheduler with the global switch off', () => {
 
 describe('a sync that returns an error', () => {
   // No automatic sync: the first tick finds no schedule, so only the manual trigger runs one.
-  const prisma = { navSyncFilter: { findUnique: async () => null } } as unknown as PrismaClient;
+  const upsert = vi.fn(async (_args: unknown) => ({}));
+  const prisma = { navSyncFilter: { findUnique: async () => null }, navPfSyncState: { upsert } } as unknown as PrismaClient;
   let fastify: ReturnType<typeof Fastify>;
   beforeEach(() => {
     vi.clearAllMocks();
@@ -178,6 +182,63 @@ describe('a sync that returns an error', () => {
   });
   afterEach(async () => {
     await fastify.close();
+  });
+
+  /** The failure recorded on a state row: its table and a `failedAt`, nothing else. */
+  const failureRecorded = (tableName: string) =>
+    expect(upsert).toHaveBeenCalledWith({
+      where: { tableName },
+      create: { tableName, failedAt: expect.any(Date) },
+      update: { failedAt: expect.any(Date) },
+    });
+
+  const REPLICAS = [
+    {
+      name: 'KIMO', table: 'nav_kimo_sales_header', register: registerKimoSyncScheduler, trigger: triggerKimoSyncNow,
+      returnsError: () => vi.mocked(syncKimoNow).mockResolvedValueOnce({ stats: [], totalDurationMs: 1, error: 'a table failed' }),
+    },
+    {
+      name: 'portafoglio', table: 'nav_pf_sales_header', register: registerPortafoglioSyncScheduler, trigger: triggerPortafoglioSyncNow,
+      returnsError: () => vi.mocked(syncPortafoglioNow).mockResolvedValueOnce({ stats: [], totalDurationMs: 1, seasonCodes: [], error: 'a table failed' }),
+    },
+  ] as const;
+
+  describe.each(REPLICAS)('$name run outcome (#319)', ({ table, register, trigger, returnsError }) => {
+    beforeEach(async () => {
+      register(fastify, prisma);
+      await fastify.ready();
+    });
+
+    it('records a returned error', async () => {
+      returnsError();
+      await trigger();
+      failureRecorded(table);
+    });
+
+    it('records a throw before the sync (NAV unreachable)', async () => {
+      vi.mocked(getPool).mockRejectedValueOnce(new Error('ECONNREFUSED'));
+      await trigger();
+      failureRecorded(table);
+      expect(notifyAdmins).toHaveBeenCalledWith(prisma, expect.objectContaining({ message: 'ECONNREFUSED' }));
+    });
+
+    it('still notifies the admins when the failure cannot be recorded', async () => {
+      upsert.mockRejectedValueOnce(new Error('database down'));
+      returnsError();
+      expect(await trigger()).toMatchObject({ error: 'a table failed' });
+      expect(notifyAdmins).toHaveBeenCalledWith(prisma, expect.objectContaining({ message: 'a table failed' }));
+    });
+
+    it('records nothing for a run with no error', async () => {
+      await trigger();
+      expect(upsert).not.toHaveBeenCalled();
+    });
+
+    it('records nothing for a run that never started (lock busy)', async () => {
+      lockCheck.mockResolvedValueOnce('busy');
+      expect(await trigger()).toBe('busy');
+      expect(upsert).not.toHaveBeenCalled();
+    });
   });
 
   it('KIMO notifies the admins', async () => {

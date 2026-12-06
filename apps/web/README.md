@@ -253,7 +253,7 @@ through `dashboard.saveConfig`.
 | `season-progress` | Collection layout KPIs | No |
 | `clocks` | `Intl.DateTimeFormat`, no API | Yes — IANA time zones |
 | `forex` | `api.frankfurter.app` (ECB rates, no API key) | Yes — currency pairs |
-| `weekly-sales` | NAV replica (`nav_pf_sales_header`) | No |
+| `weekly-sales` | NAV replica (`nav_pf_sales_header`, sync state `nav_pf_sync_state`) | No |
 | `tasks` | `DashboardTask` | No |
 
 To add a widget:

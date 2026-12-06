@@ -11,7 +11,7 @@
 
 import { NAV_SYNC_DEFAULT_INTERVAL_MINUTES } from '@luke/core';
 import type { PrismaClient } from '@luke/db';
-import { getNavDbConfig, getPool, syncKimoNow, type KimoSyncResult } from '@luke/nav';
+import { getNavDbConfig, getPool, KIMO_STATE_TABLE, syncKimoNow, type KimoSyncResult } from '@luke/nav';
 
 import { getConfig } from './configManager';
 import { toErrorMessage } from './error';
@@ -19,6 +19,7 @@ import { navLogger } from './logger';
 import { guardMaintenance } from './maintenanceMode';
 import { runOnNavPool } from './navPoolGate';
 import { notifyAdmins, notifyDeduped, SYSTEM_FAILURE_DEDUP_MS } from './notifications';
+import { recordReplicaFailure } from './replicaAvailability';
 import { runManually, withSchedulerLock } from './schedulerLock';
 import { sseStore } from './sseStore';
 
@@ -63,11 +64,13 @@ async function _runSync(): Promise<KimoSyncResult | null> {
     // A failed table comes back as a value, not a throw: it is a failed run all the same.
     if (result.error) {
       log.error({ error: result.error }, 'Kimo sync scheduler: sync failed');
+      await recordReplicaFailure(prisma, KIMO_STATE_TABLE, log);
       await notifyFailure(prisma, log, result.error);
     }
     return result;
   } catch (err) {
     log.error({ err }, 'Kimo sync scheduler: sync failed');
+    await recordReplicaFailure(prisma, KIMO_STATE_TABLE, log);
     await notifyFailure(prisma, log, err);
     return null;
   } finally {

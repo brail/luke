@@ -92,7 +92,8 @@ describe('getSyncState carries the replica schedule', () => {
 // Both replicas record their tables in the same sync-state table, told apart by prefix.
 it('each replica reports only its own tables', async () => {
   await prisma.navPfSyncState.createMany({
-    data: [{ tableName: 'nav_pf_sales_header' }, { tableName: 'nav_kimo_sales_header' }],
+    // Synced tables: a row that never synced is not listed (#319).
+    data: ['nav_pf_sales_header', 'nav_kimo_sales_header'].map(tableName => ({ tableName, lastSyncedAt: new Date() })),
   });
   const statistics = (await createCallerAs('editor')).sales.statistics;
 

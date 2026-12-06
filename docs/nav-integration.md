@@ -438,14 +438,21 @@ analytics replicas, described below.
 - **Reads.** Statistics, the portfolio and KIMO Excel exports, their salesperson
   filters and the dashboard's weekly sales read only the replicas, never NAV
   (#253). They serve a season once the last portfolio run that completed every
-  step covered it (`completedScope` on the `nav_pf_sales_header` row,
-  `portafoglioSeasonState`); a brand with no order in such a season is an
-  empty report. Before that the exports refuse with a text saying the data is not
-  synced yet, the filters show it and offer no salesperson, and the widget says
-  the data is being updated; the page and the widget ask again every minute. An
+  step covered it (`completedScope` on the `nav_pf_sales_header` row, dated by
+  `completedAt` in the same write); a brand with no order in such a season is an
+  empty report. The KIMO report also needs a completed KIMO run (`completedAt`
+  on the `nav_kimo_sales_header` row): its baskets have no season. Before that the
+  exports refuse with a text saying the data is not synced yet, the filters show
+  it and offer no salesperson, and the widget says the data is being updated; when
+  the last run failed instead (`failedAt`, set by the scheduler for a step's
+  error or a throw, cleared by the next completed run), the text says the sync is not completing and to contact an
+  administrator. The page and the widget ask again every minute in both cases. An
   inactive season is refused with its own text: the sync covers only active
-  seasons. KIMO's baskets have no completion record of their own: the gate
-  covers its orders half.
+  seasons. A served season stays served after a failed run (owner #128 b): the
+  page and the widget show when the last completed run ended and, when a later
+  run failed, that the data may be partly behind; downloads stay on. The API
+  composes these answers (`apps/api/src/lib/replicaAvailability.ts`); no error
+  text is stored for the readers.
 - **Which lines the portfolio reads.** As NAV's own report: a line counts only
   when its colour exists in the line's variant group, its item exists with the
   colour in the item's variant group, and a SKU (configurator relation 3) of the

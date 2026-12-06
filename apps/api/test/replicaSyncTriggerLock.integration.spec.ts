@@ -3,7 +3,8 @@
  * sync's lock, so it never overlaps a run on another API instance (#107, owner #123 b).
  *
  * Before, only the scheduler's tick took `withSchedulerLock`; the manual trigger called the
- * runner directly, guarded by an in-process flag alone.
+ * runner directly, guarded by an in-process flag alone. A lock that cannot be released after a run is
+ * not the run's outcome: it neither erases a recorded completion nor records a failure (#319).
  */
 
 import Fastify from 'fastify';
@@ -31,6 +32,7 @@ const REPLICAS = [
   {
     name: 'portafoglio',
     lock: 'portafoglio-sync',
+    table: 'nav_pf_sales_header',
     register: registerPortafoglioSyncScheduler,
     spySync: (hold = Promise.resolve()) =>
       vi.spyOn(nav, 'syncPortafoglioNow').mockImplementation(async () => {
@@ -42,6 +44,7 @@ const REPLICAS = [
   {
     name: 'KIMO',
     lock: 'kimo-sync',
+    table: 'nav_kimo_sales_header',
     register: registerKimoSyncScheduler,
     spySync: (hold = Promise.resolve()) =>
       vi.spyOn(nav, 'syncKimoNow').mockImplementation(async () => {
@@ -52,7 +55,7 @@ const REPLICAS = [
   },
 ] as const;
 
-describe.each(REPLICAS)('$name manual sync', ({ lock, register, spySync, trigger }) => {
+describe.each(REPLICAS)('$name manual sync', ({ lock, table, register, spySync, trigger }) => {
   let fastify: ReturnType<typeof Fastify>;
   beforeEach(() => {
     // The runner reads its client from registration; the instance is never made ready, so no
@@ -94,6 +97,17 @@ describe.each(REPLICAS)('$name manual sync', ({ lock, register, spySync, trigger
 
     await expect(trigger()).rejects.toMatchObject({ code: 'PRECONDITION_FAILED' });
     expect(sync).not.toHaveBeenCalled();
+  });
+
+  it('keeps a recorded completion, and records no failure, when the lock cannot be released', async () => {
+    const completedAt = new Date('2026-12-01T10:00:00Z');
+    await prisma.navPfSyncState.create({ data: { tableName: table, completedAt } });
+    const sync = spySync();
+    vi.spyOn(prisma, '$executeRaw').mockRejectedValueOnce(new Error('database unreachable')); // the release
+
+    await expect(trigger()).rejects.toMatchObject({ code: 'PRECONDITION_FAILED' });
+    expect(sync).toHaveBeenCalledOnce();
+    expect(await prisma.navPfSyncState.findUnique({ where: { tableName: table } })).toMatchObject({ completedAt, failedAt: null });
   });
 
   it('syncs and releases the lock when it is free', async () => {

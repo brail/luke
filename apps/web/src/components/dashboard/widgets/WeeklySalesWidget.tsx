@@ -4,6 +4,7 @@ import { formatCalendarDate } from '@luke/core';
 
 import { useAppContext } from '../../../contexts/AppContextProvider';
 import { useFormatDate } from '../../../hooks/useFormatDate';
+import { SYNC_BEHIND_TEXT } from '../../../lib/navSyncStatus';
 import { trpc } from '../../../lib/trpc';
 import { getTrpcErrorMessage } from '../../../lib/trpcErrorMessages';
 import { cn } from '../../../lib/utils';
@@ -14,9 +15,10 @@ import { Skeleton } from '../../ui/skeleton';
  * Dashboard widget showing a 7-day bar chart of order counts for the active brand/season context.
  *
  * Today's bar is highlighted with `bg-foreground`. Renders a placeholder when the context is
- * not active or no data is available, and a notice while the season's sales sync has not completed
- * (asked again every minute) or for an inactive season, which never syncs. Fetches from
- * `dashboard.getWeeklySales`.
+ * not active or no data is available, and a notice while the season's sales sync has not completed or is
+ * failing (asked again every minute) or for an inactive season, which never syncs. Served, it shows the
+ * last completed sync and, after a failed run, that the data may be partly behind (#319, owner #128 b).
+ * Fetches from `dashboard.getWeeklySales`.
  */
 export function WeeklySalesWidget() {
   const { brand, season } = useAppContext();
@@ -24,13 +26,19 @@ export function WeeklySalesWidget() {
   const { data: weekly, isLoading, error } = trpc.dashboard.getWeeklySales.useQuery(
     { brandId: brand?.id ?? '', seasonId: season?.id ?? '' },
     // The query argument, never this call's own `data`, which does not exist yet when this is read.
-    { enabled, refetchInterval: query => (query.state.data?.state === 'pending' ? 60_000 : false) },
+    {
+      enabled,
+      refetchInterval: query => {
+        const state = query.state.data?.state;
+        return state === 'pending' || state === 'failing' ? 60_000 : false;
+      },
+    },
   );
   const data = weekly?.state === 'ready' ? weekly.days : undefined;
 
   // The bars are the business zone's last seven days; "Oggi" marks the one that is today for the
   // reader, in the profile zone the dashboard header uses — none, while the two zones disagree.
-  const { today } = useFormatDate();
+  const { today, dateTime } = useFormatDate();
   const isToday = (i: number) => data?.[i]?.date === today;
   const maxCount = data && data.length > 0 ? Math.max(...data.map(d => d.count), 1) : 1;
 
@@ -54,6 +62,8 @@ export function WeeklySalesWidget() {
           <p className="text-sm text-muted-foreground">
             Dati in aggiornamento: la sincronizzazione della stagione non è ancora completa.
           </p>
+        ) : weekly?.state === 'failing' ? (
+          <p className="text-sm text-destructive">Sincronizzazione non riuscita: contatta un amministratore.</p>
         ) : weekly?.state === 'inactive' ? (
           <p className="text-sm text-muted-foreground">La stagione non è attiva: nessun dato di vendita.</p>
         ) : !data || data.length === 0 ? (
@@ -89,6 +99,12 @@ export function WeeklySalesWidget() {
                 );
               })}
             </div>
+          </div>
+        )}
+        {weekly?.state === 'ready' && (weekly.completedAt || weekly.behind) && (
+          <div className="mt-2 space-y-0.5 text-xs text-muted-foreground">
+            {weekly.completedAt && <p>Ultima sincronizzazione completa: {dateTime(new Date(weekly.completedAt))}</p>}
+            {weekly.behind && <p>{SYNC_BEHIND_TEXT}</p>}
           </div>
         )}
       </CardContent>

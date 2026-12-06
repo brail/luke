@@ -16,6 +16,10 @@ model NavPfSyncState {
   scope          String[]  @default([])
   /// Season codes of the last portfolio run that completed every step without error; meaningful on the sales-header row only. The portfolio report reads the replica for a season only when it is here.
   completedScope String[]  @default([])
+  /// End of the last run that completed every step, on the two sales-header rows (nav_pf_sales_header, written with `completedScope`; nav_kimo_sales_header, KIMO's completion marker); null elsewhere and before the first such run.
+  completedAt    DateTime?
+  /// When the last run failed (a step's error or a throw), on the two sales-header rows; cleared by the next completed run, in the same write as `completedAt`. Set on a covered season, the replica may be partly behind (#319).
+  failedAt       DateTime?
   lastSyncedAt   DateTime?
   /// Number of rows written by the last sync.
   rowCount       Int       @default(0)

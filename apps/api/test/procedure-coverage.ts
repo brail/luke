@@ -110,7 +110,7 @@ export const UNCOVERED_NAMESPACES: Record<string, UncoveredDeclaration> = {
   },
   dashboard: {
     reason:
-      '`getSeasonProgress` and `getKpiStats` from the brand-scope spec (`getSeasonProgress` also from the season-progress spec), `upsertTask` from the dashboard-tasks spec, `getForexRates` (with Frankfurter stubbed) from the forex spec, `getWeeklySales` (a viewer refused) from the sales-sync permission spec and its availability gate (#253) from the portfolio-filters spec; config and the other task procedures remain',
+      '`getSeasonProgress` and `getKpiStats` from the brand-scope spec (`getSeasonProgress` also from the season-progress spec), `upsertTask` from the dashboard-tasks spec, `getForexRates` (with Frankfurter stubbed) from the forex spec, `getWeeklySales` (a viewer refused) from the sales-sync permission spec and its availability gate and last completion (#253, #319) from the portfolio-filters spec; config and the other task procedures remain',
     uncovered: 4,
   },
   season: {

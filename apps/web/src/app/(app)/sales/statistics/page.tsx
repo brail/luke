@@ -24,7 +24,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '../../../../components
 import { useAppContext } from '../../../../contexts/AppContextProvider';
 import { useFormatDate } from '../../../../hooks/useFormatDate';
 import { triggerDownload } from '../../../../lib/download';
-import { syncStatusInfo } from '../../../../lib/navSyncStatus';
+import { nextSyncLabel, SYNC_BEHIND_TEXT } from '../../../../lib/navSyncStatus';
 import { trpc } from '../../../../lib/trpc';
 import { getTrpcErrorMessage } from '../../../../lib/trpcErrorMessages';
 
@@ -39,6 +39,39 @@ const EMPTY_FILTERS: Filters = { salespersonCode: '', customerCode: '' };
 
 /** Why the replica cannot serve the season yet; the KIMO filters answer the same shape. */
 type ReportUnavailable = RouterOutputs['sales']['statistics']['portafoglio']['getFilters']['unavailable'];
+/** When one half of a served report last completed a sync, and whether a later run failed (#319). */
+type ReportFreshness = RouterOutputs['sales']['statistics']['kimo']['getFilters']['freshness'][number];
+
+/**
+ * A failed filters read leaves the season's availability unknown: the download stays off and says why, rather
+ * than looking available until the server refuses it.
+ */
+function syncStateUnknown(error: unknown): string | null {
+  return error ? getTrpcErrorMessage(error, { default: 'Impossibile verificare lo stato della sincronizzazione' }) : null;
+}
+
+const SOURCE_LABEL: Record<ReportFreshness['source'], string> = { orders: 'Ordini', basket: 'Carrelli' };
+
+/**
+ * The last completed sync of each half (no date for a half covered before it was recorded) and a notice for
+ * each half whose later run failed: informative only, the download stays on (owner #128 b). A one-half report
+ * names no source.
+ */
+function freshnessText(
+  freshness: ReportFreshness[],
+  fmt: Pick<ReturnType<typeof useFormatDate>, 'dateTime' | 'relative'>,
+): { completed: string | null; behind: string[] } {
+  const prefix = (f: ReportFreshness) => (freshness.length > 1 ? `${SOURCE_LABEL[f.source]}: ` : '');
+  const dates = freshness.flatMap(f => {
+    if (!f.completedAt) return [];
+    const at = new Date(f.completedAt);
+    return [`${prefix(f)}${fmt.dateTime(at)} (${fmt.relative(at)})`];
+  });
+  return {
+    completed: dates.length ? `Ultima sincronizzazione completa: ${dates.join(' · ')}` : null,
+    behind: freshness.filter(f => f.behind).map(f => `${prefix(f)}${SYNC_BEHIND_TEXT}`),
+  };
+}
 
 // ─── Progress bar hook ────────────────────────────────────────────────────────
 
@@ -178,7 +211,7 @@ interface DownloadSectionProps {
   label: string;
   /** Why the season cannot be exported yet, as the server words it; the download stays off. */
   unavailable: string | null;
-  lastSyncLabel: string | null;
+  freshness: { completed: string | null; behind: string[] };
   nextSyncLabel: string | null;
   enabled: boolean;
   isDownloading: boolean;
@@ -193,7 +226,7 @@ interface DownloadSectionProps {
 function DownloadSection({
   label,
   unavailable,
-  lastSyncLabel,
+  freshness,
   nextSyncLabel,
   enabled,
   isDownloading,
@@ -209,20 +242,28 @@ function DownloadSection({
       title="Download Excel"
       description={`Genera il file xlsx con ${label} per il contesto corrente.`}
     >
-      {(unavailable || !lastSyncLabel) && (
+      {unavailable && (
         <Alert variant="destructive" className="mb-4">
           <AlertCircle className="h-4 w-4" />
           <AlertTitle>Sync non disponibile</AlertTitle>
+          <AlertDescription>{unavailable}</AlertDescription>
+        </Alert>
+      )}
+
+      {freshness.behind.length > 0 && (
+        <Alert className="mb-4">
+          <AlertCircle className="h-4 w-4" />
           <AlertDescription>
-            {unavailable ?? <>I dati non sono stati sincronizzati. Contatta l&apos;amministratore.</>}
+            {freshness.behind.map(line => <p key={line}>{line}</p>)}
           </AlertDescription>
         </Alert>
       )}
 
-      {lastSyncLabel && (
+      {(freshness.completed || nextSyncLabel) && (
         <p className="mb-3 text-xs text-muted-foreground">
-          Ultimo aggiornamento: {lastSyncLabel}
-          {nextSyncLabel && <> · prossimo sync {nextSyncLabel}</>}
+          {freshness.completed}
+          {freshness.completed && nextSyncLabel && ' · '}
+          {nextSyncLabel && <>prossimo sync {nextSyncLabel}</>}
         </p>
       )}
 
@@ -281,11 +322,13 @@ export default function StatisticsPage() {
   const kimoProgress = useProgressBar();
 
   const enabled = !!brand?.id && !!season?.id;
-  // While the replica has not yet served a season, ask again every minute until its sync completes. The
-  // query argument, never this call's own `data` (read before it exists); an inactive season never
-  // syncs, so it is not polled.
-  const pollWhilePending = (query: { state: { data?: { unavailable: ReportUnavailable } } }) =>
-    query.state.data?.unavailable?.reason === 'pending' ? 60_000 : false;
+  // While the replica has not yet served a season, ask again every minute until a sync completes, also while
+  // it is failing, so an administrator's fix shows without navigation. The query argument, never this
+  // call's own `data` (read before it exists); an inactive season never syncs, so it is not polled.
+  const pollWhilePending = (query: { state: { data?: { unavailable: ReportUnavailable } } }) => {
+    const reason = query.state.data?.unavailable?.reason;
+    return reason === 'pending' || reason === 'failing' ? 60_000 : false;
+  };
   // A download refused because the season became unavailable shows its reason on the page too.
   const utils = trpc.useUtils();
 
@@ -328,7 +371,7 @@ export default function StatisticsPage() {
   };
 
   // Portafoglio sync state
-  const pfSyncStatusInfo = syncStatusInfo(pfSyncState, 'nav_pf_sales_header', fmt);
+  const pfNextSync = nextSyncLabel(pfSyncState, 'nav_pf_sales_header', fmt);
 
   // ── Kimo ─────────────────────────────────────────────────────────────────────
 
@@ -369,7 +412,7 @@ export default function StatisticsPage() {
   };
 
   // Kimo sync state
-  const kimoSyncStatusInfo = syncStatusInfo(kimoSyncState, 'nav_kimo_sales_header', fmt);
+  const kimoNextSync = nextSyncLabel(kimoSyncState, 'nav_kimo_sales_header', fmt);
 
   // ── Render ───────────────────────────────────────────────────────────────────
 
@@ -415,9 +458,9 @@ export default function StatisticsPage() {
           />
           <DownloadSection
             label="il portafoglio ordini completo"
-            unavailable={pfFiltersData?.unavailable?.message ?? null}
-            lastSyncLabel={pfSyncStatusInfo?.lastSyncLabel ?? null}
-            nextSyncLabel={pfSyncStatusInfo?.nextSyncLabel ?? null}
+            unavailable={pfFiltersData?.unavailable?.message ?? syncStateUnknown(pfFiltersError)}
+            freshness={freshnessText(pfFiltersData?.freshness ?? [], fmt)}
+            nextSyncLabel={pfNextSync}
             enabled={enabled}
             isDownloading={pfDownloadMutation.isPending}
             progress={pfProgress.progress}
@@ -445,9 +488,9 @@ export default function StatisticsPage() {
           />
           <DownloadSection
             label="le vendite SO e i basket KIMO-FASHION non assegnati"
-            unavailable={kimoFiltersData?.unavailable?.message ?? null}
-            lastSyncLabel={kimoSyncStatusInfo?.lastSyncLabel ?? null}
-            nextSyncLabel={kimoSyncStatusInfo?.nextSyncLabel ?? null}
+            unavailable={kimoFiltersData?.unavailable?.message ?? syncStateUnknown(kimoFiltersError)}
+            freshness={freshnessText(kimoFiltersData?.freshness ?? [], fmt)}
+            nextSyncLabel={kimoNextSync}
             enabled={enabled}
             isDownloading={kimoDownloadMutation.isPending}
             progress={kimoProgress.progress}

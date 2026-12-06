@@ -56,6 +56,13 @@ What 3.1 changes for the operator so far:
   say the data is being updated: Luke no longer reads NAV directly for them (#253). With the
   portfolio's automatic sync off, press `Aggiorna ora` in `Sincronizzazione NAV` ›
   `Portafoglio Vendite` after the update; nothing else to run.
+- **The KIMO report waits for a completed KIMO sync.** Its basket tables, already populated by 3.0,
+  carry no completion record yet: the KIMO Excel export and its salesperson filter say the KIMO data
+  is not synced yet until the first KIMO sync after the update completes (#319). With KIMO's
+  automatic sync off, press `Aggiorna ora` in `Sincronizzazione NAV` › `KIMO-FASHION` after the
+  update. When a replica sync keeps failing, the reports say so and ask to contact an
+  administrator; a season already served stays served, with the time of its last completed sync and
+  a notice that the data may be partly behind.
 - **Google Calendar sync failures are visible.** The `Google Workspace` settings page shows each
   sync operation's last success and last failure, and a failure notifies the administrators. In
   production, step 5 moves the sync to a dedicated mailbox.

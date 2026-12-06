@@ -30,6 +30,13 @@ export interface KimoSyncResult {
 
 // ─── Constants ────────────────────────────────────────────────────────────────
 
+/**
+ * The sync-state row that records the KIMO run's outcome: `completedAt`, end of the last run that synced both
+ * tables (KIMO's completion marker, #319), written with `failedAt` cleared; `failedAt`, set by the scheduler when a
+ * run fails.
+ */
+export const KIMO_STATE_TABLE = 'nav_kimo_sales_header';
+
 /** Kimo tables have BIGINT PK plus rowversion. */
 const KIMO_BIGINT_COLS = ['navRowversion', 'entryNo', 'headerEntryNo'] as const;
 
@@ -42,7 +49,7 @@ function syncKimoSalesHeader(
   logger: Logger,
 ): Promise<TableSyncStats> {
   return syncIncremental(pool, prisma, logger, {
-    table: 'nav_kimo_sales_header',
+    table: KIMO_STATE_TABLE,
     pk: ['entryNo'],
     rowversionColumn: 'kh.[timestamp]',
     bigintCols: KIMO_BIGINT_COLS,
@@ -93,6 +100,7 @@ function syncKimoSalesLines(
 /**
  * Runs a full NAV → PostgreSQL sync cycle for all KIMO-FASHION tables.
  * Syncs header table first (lines depend on it for logical integrity), then lines.
+ * Only a run whose two tables both succeed records `completedAt`; a failed write of it fails the run.
  *
  * @param pool - Already-connected mssql connection pool.
  * @param company - Raw NAV company name (e.g. 'NewEra') — sanitized internally.
@@ -117,6 +125,13 @@ export async function syncKimoNow(
 
     // Lines
     stats.push(await syncKimoSalesLines(pool, co, prisma, log));
+
+    const completedAt = new Date();
+    await prisma.navPfSyncState.upsert({
+      where: { tableName: KIMO_STATE_TABLE },
+      create: { tableName: KIMO_STATE_TABLE, completedAt },
+      update: { completedAt, failedAt: null },
+    });
   } catch (err) {
     const msg = toErrorMessage(err);
     log.error({ err }, 'nav-kimo sync fatal error');

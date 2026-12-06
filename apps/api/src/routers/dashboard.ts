@@ -18,13 +18,13 @@ import {
   type WidgetConfigItem,
 } from '@luke/core';
 import { type Prisma } from '@luke/db';
-import { portafoglioSeasonState, type PortafoglioSeasonState } from '@luke/nav';
 
 import { APPROVED_USER_WHERE } from '../lib/approvedUsers';
 import { logAudit } from '../lib/auditLog';
 import { getConfigOrDefault } from '../lib/configManager';
 import { withIdempotency } from '../lib/idempotencyTrpc';
 import { requirePermission } from '../lib/permissions';
+import { portafoglioAvailability, type ReplicaAvailability } from '../lib/replicaAvailability';
 import { protectedProcedure, router, selfProcedure } from '../lib/trpc';
 import { allowedBrandIds } from '../services/brandScope.service';
 import { assertBrandAccess } from '../services/context.service';
@@ -40,12 +40,13 @@ const DEFAULT_WIDGETS: WidgetConfigItem[] = [
 ];
 
 /**
- * `dashboard.getWeeklySales`: the week's order counts once the replica serves the season, or why not.
- * Exported only because the router's emitted declarations name it.
+ * `dashboard.getWeeklySales`: the week's order counts once the replica serves the season, with its last
+ * completed run and whether a later one failed (#319), or why not. Exported only because the router's
+ * emitted declarations name it.
  */
 export type WeeklySales =
-  | { state: 'ready'; days: { date: CalendarDate; count: number }[] }
-  | { state: Exclude<PortafoglioSeasonState, 'ready'> };
+  | (Extract<ReplicaAvailability, { state: 'ready' }> & { days: { date: CalendarDate; count: number }[] })
+  | Exclude<ReplicaAvailability, { state: 'ready' }>;
 
 export const dashboardRouter = router({
   /**
@@ -277,11 +278,12 @@ export const dashboardRouter = router({
   /**
    * Returns daily sales order counts for the 7 days ending today in the business time zone
    * (`app.defaultTimezone`) for a brand/season, read from the portfolio replica once a completed run
-   * covers the season (#253, L45): `pending` before that, `inactive` for a season the sync skips.
+   * covers the season (#253, L45), with that run's end and whether a later run failed (#319): `pending`
+   * before that, `failing` when the last run failed, `inactive` for a season the sync skips.
    *
    * @auth {sales:read}
    * @input {{ brandId: string, seasonId: string }}
-   * @output {{ state: 'ready', days: Array<{ date: CalendarDate, count: number }> } | { state: 'pending' } | { state: 'inactive' }}
+   * @output {{ state: 'ready', days: Array<{ date: CalendarDate, count: number }>, completedAt: Date | null, behind: boolean } | { state: 'pending' | 'failing' | 'inactive' }}
    *   — `days` holds 7 entries, one per day; none for an unknown brand or season.
    */
   getWeeklySales: protectedProcedure
@@ -295,9 +297,9 @@ export const dashboardRouter = router({
       ctx.prisma.season.findUnique({ where: { id: input.seasonId }, select: { code: true, isActive: true } }),
       getConfigOrDefault(ctx.prisma, 'app.defaultTimezone'),
     ]);
-    if (!brand || !season) return { state: 'ready', days: [] };
-    const state = await portafoglioSeasonState(ctx.prisma, season);
-    if (state !== 'ready') return { state };
+    if (!brand || !season) return { state: 'ready', days: [], completedAt: null, behind: false };
+    const availability = await portafoglioAvailability(ctx.prisma, season);
+    if (availability.state !== 'ready') return { state: availability.state };
 
     const today = calendarDateIn(new Date(), timeZone);
     const result: { date: CalendarDate; count: number }[] = Array.from({ length: 7 }, (_, i) => ({
@@ -322,7 +324,7 @@ export const dashboardRouter = router({
       if (slot) slot.count++;
     }
 
-    return { state: 'ready', days: result };
+    return { state: 'ready', days: result, completedAt: availability.completedAt, behind: availability.behind };
   }),
 
   /**

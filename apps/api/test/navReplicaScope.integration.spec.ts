@@ -3,7 +3,8 @@
  * read from rowversion 0; a header moved into scope brings lines and extensions below their own
  * watermarks; an item first referenced by a line is fetched by key; each header page commits with its
  * children and checkpoint in one transaction; and the report serves a season only once a run covering
- * it has completed every step (`completedScope`), pending until then (#253).
+ * it has completed every step (`completedScope`, dated by `completedAt` in the same write), pending until
+ * then (#253); a later failed run leaves it served, marked behind (#319, owner #128 b).
  *
  * NAV is an in-memory model answering the replica's queries by table, rowversion window and key list;
  * PostgreSQL is the real test database.
@@ -15,7 +16,9 @@ import pino from 'pino';
 import { beforeEach, describe, expect, it } from 'vitest';
 
 import type { PrismaClient } from '@luke/db';
-import { PORTAFOGLIO_STATE_TABLE, syncPortafoglioNow, type PortafoglioSeasonState } from '@luke/nav';
+import { PORTAFOGLIO_STATE_TABLE, syncPortafoglioNow } from '@luke/nav';
+
+import { recordReplicaFailure, type ReplicaState } from '../src/lib/replicaAvailability';
 
 import { createCallerAs, setupTestDb } from './helpers';
 
@@ -197,7 +200,7 @@ const headerState = () => prisma.navPfSyncState.findUniqueOrThrow({ where: { tab
 const headerStart = (sent: SentRead[]) => sent.find(r => r.table === 'Sales Header' && !r.keyed)?.inputs['rv'];
 
 /** What the salesperson filter answers for a season: served from the replica, or why not. */
-async function availability(seasonId: string): Promise<PortafoglioSeasonState> {
+async function availability(seasonId: string): Promise<ReplicaState> {
   const caller = (await createCallerAs('admin')).sales.statistics.portafoglio;
   return (await caller.getFilters({ brandId, seasonId })).unavailable?.reason ?? 'ready';
 }
@@ -278,12 +281,14 @@ describe('season scope', () => {
     const nav: NavModel = { docs: [doc(`SO${uid}`, SEASON_A)], items: [] };
     expect(await runError(nav)).toBeUndefined();
     expect(await availability(seasonAId)).toBe('ready');
+    const { completedAt } = await headerState();
 
     await setActive(seasonAId, false);
     const empty = navPool(nav);
     expect((await sync(empty.pool)).error).toBeUndefined();
     expect(empty.sent).toEqual([]);
-    expect(await headerState()).toMatchObject({ scope: [], completedScope: [] });
+    // Nothing synced is no completion: the last one keeps its date.
+    expect(await headerState()).toMatchObject({ scope: [], completedScope: [], completedAt, failedAt: null });
     expect(await availability(seasonAId)).toBe('inactive');
 
     await setActive(seasonAId, true);
@@ -340,6 +345,54 @@ describe('replica availability (completedScope)', () => {
     await setActive(seasonBId, true);
     expect(await runError(nav)).toBeDefined();
     expect(await availability(seasonBId)).toBe('pending');
+    expect(await availability(seasonAId)).toBe('ready');
+  });
+});
+
+describe('run outcome (#319, owner #128 b)', () => {
+  it('dates a completion in the same write as its scope, and keeps both through a run that fails after writing', async () => {
+    const nav: NavModel = { docs: [doc(`SA${uid}`, SEASON_A)], items: [] };
+    const before = new Date();
+    expect(await runError(nav)).toBeUndefined();
+    const { completedAt } = await headerState();
+    expect(completedAt!.getTime()).toBeGreaterThanOrEqual(before.getTime());
+
+    // A later run writes headers, then fails; the scheduler records the failure.
+    nav.docs.push(doc(`SN${uid}`, SEASON_A));
+    nav.fail = table => table === 'Customer';
+    expect(await runError(nav)).toBeDefined();
+    expect(await prisma.navPfSalesHeader.count({ where: { no_: `SN${uid}` } })).toBe(1);
+    await recordReplicaFailure(prisma, PORTAFOGLIO_STATE_TABLE, logger);
+
+    expect(await headerState()).toMatchObject({ completedScope: [SEASON_A], completedAt });
+    const filters = await (await createCallerAs('admin')).sales.statistics.portafoglio.getFilters({ brandId, seasonId: seasonAId });
+    expect(filters.unavailable).toBeNull();
+    expect(filters.freshness).toEqual([{ source: 'orders', completedAt, behind: true }]);
+
+    // The next completed run clears the failure, and with it the notice.
+    nav.fail = undefined;
+    expect(await runError(nav)).toBeUndefined();
+    expect((await headerState()).failedAt).toBeNull();
+    expect((await (await createCallerAs('admin')).sales.statistics.portafoglio.getFilters({ brandId, seasonId: seasonAId })).freshness)
+      .toMatchObject([{ behind: false }]);
+  });
+
+  it('a failed first run creates a row that never looks synced, and keeps its failure until a run completes', async () => {
+    const nav: NavModel = { docs: [doc(`SA${uid}`, SEASON_A)], items: [] };
+    await recordReplicaFailure(prisma, PORTAFOGLIO_STATE_TABLE, logger);
+    const { failedAt } = await headerState();
+    expect(await headerState()).toMatchObject({ lastSyncedAt: null, rowCount: 0, completedAt: null, failedAt: expect.any(Date) });
+    expect(await availability(seasonAId)).toBe('failing');
+    expect((await (await createCallerAs('admin')).sales.statistics.portafoglio.getSyncState()).tables).toEqual([]);
+
+    // A run that writes pages, then fails: the pages' state writes keep the failure.
+    nav.fail = table => table === 'Customer';
+    expect(await runError(nav)).toBeDefined();
+    expect(await headerState()).toMatchObject({ failedAt, completedAt: null });
+
+    nav.fail = undefined;
+    expect(await runError(nav)).toBeUndefined();
+    expect(await headerState()).toMatchObject({ failedAt: null, completedAt: expect.any(Date) });
     expect(await availability(seasonAId)).toBe('ready');
   });
 });
