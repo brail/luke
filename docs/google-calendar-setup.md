@@ -150,9 +150,11 @@ event of the brand and season selected in the header.
 - **One calendar** per season calendar (brand × season) and company function,
   named `Luke • {brandCode} • {seasonCode} • {function name}`.
 - **Idempotent sync**: a content hash comparison prevents redundant API calls.
-- **Retry**: up to three attempts with exponential backoff (500 ms, then 1 s) on
-  network errors, 5xx, 429 and rate-limit 403 responses; other 4xx responses are
-  not retried.
+- **Retry**: each Google request times out after 30 s. Sync, reader reconcile,
+  connection test and deletions retry up to three attempts with exponential
+  backoff (500 ms, then 1 s) on network errors, timeouts, 408, 5xx, 429 and
+  rate-limit 403 responses; other 4xx responses are not retried. Deletions run at
+  most five at a time.
 
 ## Troubleshooting
 

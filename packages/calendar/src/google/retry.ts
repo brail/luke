@@ -23,9 +23,13 @@ export function isGoneError(err: unknown): boolean {
   return status === 404 || status === 410;
 }
 
-function isRetryable(err: unknown): boolean {
+/**
+ * Whether a retry can change the answer: a network error or timeout (no status), 408, 429, 5xx, or
+ * a 403 whose reason is a rate limit. Any other 4xx is a refusal.
+ */
+function isRetryableGoogleError(err: unknown): boolean {
   const status = googleErrorStatus(err);
-  if (status === undefined || status === 429 || status >= 500) return true;
+  if (status === undefined || status === 408 || status === 429 || status >= 500) return true;
   if (status !== 403) return false;
   // The body Google sends with an error (AIP-193): only the reasons are read.
   const errors = (err as { response?: { data?: { error?: { errors?: { reason?: unknown }[] } } } })
@@ -35,8 +39,9 @@ function isRetryable(err: unknown): boolean {
 
 /**
  * Runs a Google API call up to `maxAttempts` times with exponential back-off (500 ms, 1 s, ...).
- * Retries network errors, 5xx, 429 and a 403 whose reason is a rate limit; any other 4xx is a
- * refusal that a retry cannot change, so it is thrown at once.
+ * Retries what `isRetryableGoogleError` accepts; any other 4xx is a refusal that a retry cannot
+ * change, so it is thrown at once. The Google clients do not retry on their own (`client.ts`): this
+ * is the only retry layer.
  */
 export async function withRetry<T>(fn: () => Promise<T>, maxAttempts = 3): Promise<T> {
   let lastErr: unknown;
@@ -44,7 +49,7 @@ export async function withRetry<T>(fn: () => Promise<T>, maxAttempts = 3): Promi
     try {
       return await fn();
     } catch (err: unknown) {
-      if (!isRetryable(err)) throw err;
+      if (!isRetryableGoogleError(err)) throw err;
       lastErr = err;
       if (attempt < maxAttempts - 1) {
         await new Promise(r => setTimeout(r, calcBackoffDelay(attempt, 500)));

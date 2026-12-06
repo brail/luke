@@ -1,4 +1,6 @@
 
+import pLimit from 'p-limit';
+
 import {
   createGoogleCalendarClient,
   syncMilestone,
@@ -8,6 +10,7 @@ import {
   deleteCalendar,
   syncCalendarAcl,
   googleErrorStatus,
+  withRetry,
   type CalendarConfig,
   type MilestoneForSync,
   type SyncContext,
@@ -307,7 +310,7 @@ export async function buildSyncContext(
       } catch (err) {
         // No binding will point at it: delete it rather than leave it with the org's default
         // sharing, out of every reconcile. Best effort: the sync's own error is the one reported.
-        await deleteCalendar(googleCalendarId).catch(() => undefined);
+        await withRetry(() => deleteCalendar(googleCalendarId)).catch(() => undefined);
         throw err;
       }
 
@@ -364,6 +367,18 @@ export async function syncOneMilestone(
 }
 
 /**
+ * Google deletes in flight at once in one fan-out: a purge of a large calendar stays under Google's
+ * per-user rate limit instead of failing most of its requests at once.
+ */
+const GOOGLE_DELETE_CONCURRENCY = 5;
+
+/** Runs `remove` on every item, `GOOGLE_DELETE_CONCURRENCY` at a time, each through `withRetry`. */
+function deleteAllOnGoogle<T>(items: T[], remove: (item: T) => Promise<void>) {
+  const limit = pLimit(GOOGLE_DELETE_CONCURRENCY);
+  return Promise.allSettled(items.map(item => limit(() => withRetry(() => remove(item)))));
+}
+
+/**
  * Deletes the Google Calendar copies of events already deleted from Luke — the mappings went with
  * them (cascade), so the caller reads `copies` before its delete (`deleteEvents`). Best effort: a
  * copy Google refuses to delete is logged, recorded and stays in Google. No-ops if the integration
@@ -377,9 +392,7 @@ export async function deleteGoogleCopies(
   if (copies.length === 0) return;
   if (!(await googleClientFor(prisma, logger, 'delete'))) return;
 
-  const results = await Promise.allSettled(
-    copies.map(c => deleteEvent(c.googleCalendarId, c.googleEventId))
-  );
+  const results = await deleteAllOnGoogle(copies, c => deleteEvent(c.googleCalendarId, c.googleEventId));
   const failures = rejectionsOf(results);
   if (failures.length > 0) {
     logger.warn({ failed: failures.length, total: copies.length }, 'Some Google Calendar copies of deleted events were not deleted');
@@ -402,7 +415,7 @@ export async function deleteGoogleCalendars(
   if (googleCalendarIds.length === 0) return;
   if (!(await googleClientFor(prisma, logger, 'delete', { requireSyncEnabled: false }))) return;
 
-  const results = await Promise.allSettled(googleCalendarIds.map(id => deleteCalendar(id)));
+  const results = await deleteAllOnGoogle(googleCalendarIds, deleteCalendar);
   const failedIds = googleCalendarIds.filter((_, i) => results[i].status === 'rejected');
   if (failedIds.length > 0) {
     logger.warn({ failedIds, total: googleCalendarIds.length }, 'Some provisioned Google calendars were not deleted');

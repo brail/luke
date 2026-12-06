@@ -1,4 +1,8 @@
+import { isDeepStrictEqual } from 'node:util';
+
 import { google } from 'googleapis';
+
+import { withRetry } from './retry.js';
 
 import type { calendar_v3 } from 'googleapis';
 
@@ -30,43 +34,84 @@ export type GoogleCalendarClient = calendar_v3.Calendar;
 
 let _client: GoogleCalendarClient | null = null;
 let _config: CalendarConfig | null = null;
+/** Test seam (`setGoogleFetchImplementation`): the fetch every Google request goes through. */
+let _fetchImplementation: typeof fetch | undefined;
 
 const CALENDAR_SCOPE = 'https://www.googleapis.com/auth/calendar';
+
+/**
+ * Upper bound of one Google request, token requests included: a request that hangs fails and
+ * `withRetry` decides what follows, instead of holding its caller forever.
+ */
+const GOOGLE_REQUEST_TIMEOUT_MS = 30_000;
+
+/**
+ * Transport options of the auth clients: bounded, and no retry of their own — `withRetry` is the
+ * only retry layer, so one call's attempts stay countable. They cover every request, not only the
+ * token ones: googleapis sends each API request through its auth client's transporter
+ * (`authClient.request`), whose defaults these are.
+ */
+function authTransporterOptions() {
+  return {
+    timeout: GOOGLE_REQUEST_TIMEOUT_MS,
+    retryConfig: { retry: 0 },
+    fetchImplementation: _fetchImplementation,
+  };
+}
 
 function normalizeKey(key: string): string {
   return key.replace(/\\n/g, '\n');
 }
 
-function buildCalendarClientFromConfig(config: CalendarConfig): GoogleCalendarClient {
+function newOAuth2Client(clientId: string, clientSecret: string, redirectUri?: string) {
+  return new google.auth.OAuth2({ clientId, clientSecret, redirectUri, transporterOptions: authTransporterOptions() });
+}
+
+function authFor(config: CalendarConfig) {
   if (config.mode === 'service_account') {
-    const auth = new google.auth.GoogleAuth({
+    return new google.auth.GoogleAuth({
       credentials: {
         client_email: config.serviceAccountEmail,
         private_key: normalizeKey(config.serviceAccountPrivateKey),
       },
       scopes: [CALENDAR_SCOPE],
-      clientOptions: config.impersonateEmail ? { subject: config.impersonateEmail } : undefined,
+      clientOptions: { subject: config.impersonateEmail, transporterOptions: authTransporterOptions() },
     });
-    return google.calendar({ version: 'v3', auth });
-  } else {
-    const oauth2Client = new google.auth.OAuth2(config.clientId, config.clientSecret);
-    oauth2Client.setCredentials({ refresh_token: config.refreshToken });
-    return google.calendar({ version: 'v3', auth: oauth2Client });
   }
+  const oauth2Client = newOAuth2Client(config.clientId, config.clientSecret);
+  oauth2Client.setCredentials({ refresh_token: config.refreshToken });
+  return oauth2Client;
+}
+
+function buildCalendarClientFromConfig(config: CalendarConfig): GoogleCalendarClient {
+  return google.calendar({ version: 'v3', auth: authFor(config) });
 }
 
 /**
  * Initialises the singleton Google Calendar client with the given configuration.
  * Must be called before any other function in this module that invokes `getClient()`.
  *
- * Calling this again with a new config replaces the active client.
+ * The active client is kept while the configuration is unchanged, so its access token is reused
+ * across syncs; a different configuration replaces it.
  *
- * @returns The newly created `GoogleCalendarClient` instance
+ * @returns The active `GoogleCalendarClient` instance
  */
 export function createGoogleCalendarClient(config: CalendarConfig): GoogleCalendarClient {
-  _config = config;
-  _client = null;
+  if (!_config || !isDeepStrictEqual(_config, config)) {
+    _config = config;
+    _client = null;
+  }
   return getClient();
+}
+
+/**
+ * Test seam: routes every Google request — API and token — through `fetchImplementation`, or back
+ * through the default transport with `undefined`. The request bounds stay as in production. The
+ * next `getClient()` builds a new client.
+ */
+export function setGoogleFetchImplementation(fetchImplementation: typeof fetch | undefined): void {
+  _fetchImplementation = fetchImplementation;
+  _client = null;
 }
 
 /**
@@ -99,7 +144,7 @@ export function getWorkspaceDomain(): string {
  * @returns The URL to redirect the user to for Google authorization
  */
 export function generateOAuthUrl(clientId: string, clientSecret: string, redirectUri: string, state: string): string {
-  const oauth2Client = new google.auth.OAuth2(clientId, clientSecret, redirectUri);
+  const oauth2Client = newOAuth2Client(clientId, clientSecret, redirectUri);
   return oauth2Client.generateAuthUrl({
     access_type: 'offline',
     scope: [CALENDAR_SCOPE],
@@ -125,7 +170,7 @@ export async function exchangeOAuthCode(
   redirectUri: string,
   code: string
 ): Promise<{ refreshToken: string; userEmail: string | null }> {
-  const oauth2Client = new google.auth.OAuth2(clientId, clientSecret, redirectUri);
+  const oauth2Client = newOAuth2Client(clientId, clientSecret, redirectUri);
   const { tokens } = await oauth2Client.getToken(code);
   if (!tokens.refresh_token) {
     throw new MissingRefreshTokenError('No refresh_token received — prompt=consent must be enabled');
@@ -144,5 +189,5 @@ export async function exchangeOAuthCode(
  */
 export async function testGoogleConnection(config: CalendarConfig): Promise<void> {
   const cal = buildCalendarClientFromConfig(config);
-  await cal.calendarList.list({ maxResults: 1 });
+  await withRetry(() => cal.calendarList.list({ maxResults: 1 }));
 }

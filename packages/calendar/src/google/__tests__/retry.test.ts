@@ -4,7 +4,7 @@ import { googleErrorStatus, withRetry } from '../retry.js';
 
 /**
  * Google answers a rate limit with a 429 or with a 403 whose reason names the limit. Both are
- * worth another try; any other 4xx (a refused email, a missing calendar) never succeeds on a retry.
+ * worth another try, as are a 408, a 5xx, a network error and a request the transport timed out; any other 4xx (a refused email, a missing calendar) never succeeds on a retry.
  */
 
 /** A Google API error as gaxios builds it: the HTTP status in `code`, the reasons in the body. */
@@ -36,8 +36,10 @@ describe('withRetry', () => {
     ['429', googleError(429)],
     ['403 rateLimitExceeded', googleError(403, 'rateLimitExceeded')],
     ['403 userRateLimitExceeded', googleError(403, 'userRateLimitExceeded')],
+    ['408', googleError(408)],
     ['500', googleError(500)],
     ['a network error', Object.assign(new Error('reset'), { code: 'ECONNRESET' })],
+    ['a timed-out request', Object.assign(new Error('The operation was aborted due to timeout'), { code: 'TimeoutError' })],
   ])('retries %s', async (_label, err) => {
     const fn = vi.fn().mockRejectedValueOnce(err).mockResolvedValueOnce('ok');
 

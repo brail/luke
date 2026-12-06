@@ -22,7 +22,7 @@ function milestoneStatusToGoogle(cancelled: boolean): 'confirmed' | 'cancelled' 
  * - Otherwise: provisions the binding if needed, creates the event, and stores the mapping.
  *
  * Also removes mappings for company functions that are no longer in the visibility list.
- * All Google API calls go through `withRetry` (network errors, 5xx and rate limits).
+ * All Google API calls go through `withRetry` (network errors and timeouts, 408, 5xx and rate limits).
  *
  * @param milestone - Milestone data and its target function ids
  * @param ctx - Database I/O context (bindings, mappings, brand/season metadata)
