@@ -210,6 +210,9 @@ export const AppConfigRegistry = {
   'integrations.google.oauth.clientSecret':    z.string().min(1),
   'integrations.google.oauth.refreshToken':    z.string().min(1),
   'integrations.google.oauth.userEmail':       z.email(),
+  // This instance's owner tag in Google (ADR-054): minted once by `ensureGoogleOwnerTag`, its only
+  // writer; no default. An identifier, not a secret — every calendar reader can see it.
+  'integrations.google.ownerTag':              z.uuid(),
 
   // ── Feedback ──────────────────────────────────────────────────────────────
   'integrations.github.feedbackToken':          z.string().min(1),   // GitHub PAT (encrypted)
@@ -507,8 +510,9 @@ export const CONFIG_ROUTER_KEY_REGEX = new RegExp(
  * Keys `config.delete` refuses, because deleting one succeeds but breaks something: boot
  * (`CRITICAL_CONFIG_KEYS`), every LDAP login while LDAP is enabled (the three fields `ldapAuth.ts`
  * requires), or, silently, every link in outgoing email (`app.baseUrl` falls back to
- * `http://localhost:3000`). `auth.ldap.enabled` changes only through the LDAP settings save, which
- * refuses turning LDAP off under `ldap-only` (#246). `auth.nextAuthSecret` is a legacy key the seed
+ * `http://localhost:3000`), or Google ownership (`integrations.google.ownerTag`: a new tag would
+ * make Luke's own calendars and events strangers to it, ADR-054). `auth.ldap.enabled` changes
+ * only through the LDAP settings save, which refuses turning LDAP off under `ldap-only` (#246). `auth.nextAuthSecret` is a legacy key the seed
  * still writes. Deleting any other key under `CONFIG_ROUTER_PREFIXES` resets it to its default or
  * leaves it unconfigured, which an update can do as well.
  */
@@ -520,6 +524,7 @@ export const UNDELETABLE_CONFIG_KEYS = [
   'auth.ldap.searchBase',
   'auth.ldap.searchFilter',
   'app.baseUrl',
+  'integrations.google.ownerTag',
 ] as const satisfies readonly AppConfigKey[];
 
 const UNDELETABLE_CONFIG_KEY_SET = new Set<string>(UNDELETABLE_CONFIG_KEYS);

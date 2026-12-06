@@ -149,7 +149,20 @@ event of the brand and season selected in the header.
   Luke: Luke is the source of truth for what it publishes.
 - **One calendar** per season calendar (brand × season) and company function,
   named `Luke • {brandCode} • {seasonCode} • {function name}`.
-- **Idempotent sync**: a content hash comparison prevents redundant API calls.
+- **Idempotent sync** ([ADR-054](decisions/054-google-calendar-sync-owned-labelled-and-convergent.md)):
+  a content hash comparison prevents redundant API calls. Each event Luke writes
+  has an id derived from the instance's owner tag, the event and the function, and
+  carries private properties naming them, so a lost answer or two syncs at once
+  end in one event. Each calendar Luke creates carries
+  `Gestito da Luke — non modificare · luke:<tag>:<calendar>:<function>` in its
+  description: do not edit it, or Luke no longer recognises the calendar as its
+  own. A calendar counts as Luke's only when Google also reports Luke's identity
+  as its owner.
+- **Owner tag**: `integrations.google.ownerTag` is created by the first sync after
+  the update that introduces it; the administrators are told once
+  (`Google Calendar: nuovo identificativo di istanza`). The same notice at any
+  other time means the tag was lost, for example by a restore, and is worth a
+  look. The tag cannot be edited or deleted from the settings.
 - **Retry**: each Google request times out after 30 s. Sync, reader reconcile,
   connection test and deletions retry up to three attempts with exponential
   backoff (500 ms, then 1 s) on network errors, timeouts, 408, 5xx, 429 and

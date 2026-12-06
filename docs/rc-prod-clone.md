@@ -112,9 +112,10 @@ history.
 ## Known limitations
 
 - On an RC with `LUKE_INSTANCE_ROLE=non-production` the restore removes the mail,
-  NAV, Google, GitHub and LDAP settings and keeps the RC's own storage, base URL
-  and NextAuth secret, so nothing encrypted with **prod's** master key is left to
-  fail; set mail, NAV, Google, GitHub and LDAP for RC again before relying on
+  NAV, Google, GitHub and LDAP settings and keeps the RC's own storage, base URL,
+  NextAuth secret and Google owner tag, so nothing encrypted with **prod's** master
+  key is left to fail and the RC never writes to Google as production (an RC
+  without a tag mints its own, ADR-054); set mail, NAV, Google, GitHub and LDAP for RC again before relying on
   them. Without the variable, every encrypted `AppConfig` value stays encrypted
   at column level with prod's master key (independent of the backup's DEK, see
   `apps/api/src/lib/configManager.ts`) and throws at the point of use, not at

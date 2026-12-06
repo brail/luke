@@ -2,7 +2,7 @@
 
 > Current guidance, kept up to date; not a decision record. The ADRs linked here decide: where this page and an Accepted ADR disagree, the ADR holds.
 
-_Last reviewed: 2026-11-22_
+_Last reviewed: 2026-12-06_
 
 ## Rules in force
 
@@ -30,6 +30,9 @@ _Last reviewed: 2026-11-22_
 - The holiday warning before a freeze holds the entries the caller can read plus `hiddenCount`, given to every holder of `season_calendar:read`, while the freeze itself snapshots every event of the group. [ADR-040](../040-calendar-events-access-by-id-and-masking-outside-the-calendar.md)
 - These stay visible by design: a row's `state`, `band`, `reached`, `late` and `completedDay`, a hidden event's `phaseId` and `nextPhase.reached`, phase labels in `completionPreview` and the `rows.setCompleted` conflict, `seasonPhaseOrder`, a masked revision's `createdAt`, `cause` and `revisionTypeValue`, the `listTemplates` catalog for holders of `milestone_template:read`, and counts or refusals that name no hidden event. [ADR-040](../040-calendar-events-access-by-id-and-masking-outside-the-calendar.md)
 - The deadline scheduler and notifications read every event and send only to the audience `resolveEventAudience` resolves under ADR-041's predicate, and `rows.setCompleted` reads every event but answers with phase labels only. [ADR-040](../040-calendar-events-access-by-id-and-masking-outside-the-calendar.md#errata), [ADR-041](../041-calendar-visibility-function-and-brand-from-one-team.md)
+- Every Google event Luke writes has an id from its pair's series, `googleEventIdFor(ownerTag, eventId, functionId, n)` with n from 0 to 7, and carries the private properties `lukeOwner`, `lukeEvent`, `lukeFunction` and `lukeHash`. A write inserts under `id(n)`, updates on 409 `duplicate`, and moves to `n + 1` when the id is refused but gone; past 7 it fails permanently. A cancelled event with no mapping is not written. [ADR-054](../054-google-calendar-sync-owned-labelled-and-convergent.md)
+- A mapping in another calendar than its pair's binding is moved to the bound calendar whatever its hash, its old copy deleted best effort; a copy written for an event deleted meanwhile (the mapping's foreign key refuses it) is deleted. [ADR-054](../054-google-calendar-sync-owned-labelled-and-convergent.md)
+- A calendar is Luke's only when its description token `luke:<ownerTag>:<seasonCalendarId>:<functionId>` carries this instance's tag and Google reports Luke's identity (`getGoogleIdentity`) as its `dataOwner` (`ownedByLuke`); an unresolved identity adopts nothing. Provisioning adopts the lowest such calendar for the pair or creates one, retrying lookup and insert together, then binds insert-if-absent: a runner whose bind lost deletes the calendar it created, never an adopted one. [ADR-054](../054-google-calendar-sync-owned-labelled-and-convergent.md)
 - A new field in `criticalityForRow`'s masked answers fails `apps/api/test/eventMasking.integration.spec.ts`, which asserts them whole, until someone decides it; the other masked answers are asserted by field. [ADR-040](../040-calendar-events-access-by-id-and-masking-outside-the-calendar.md)
 
 ## Records
@@ -40,3 +43,4 @@ _Last reviewed: 2026-11-22_
 | [040](../040-calendar-events-access-by-id-and-masking-outside-the-calendar.md) ([errata](../040-calendar-events-access-by-id-and-masking-outside-the-calendar.md#errata)) | in force |
 | [014](../014-calendar-visibility-single-predicate.md) | carried by 041 |
 | [044](../044-pending-user-approval-in-one-transaction.md) | related — in force under Sessions and accounts |
+| [054](../054-google-calendar-sync-owned-labelled-and-convergent.md) | in force |

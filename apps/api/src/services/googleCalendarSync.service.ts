@@ -1,13 +1,21 @@
 
+import { randomUUID } from 'node:crypto';
+
 import pLimit from 'p-limit';
+import { z } from 'zod';
 
 import {
   createGoogleCalendarClient,
   syncMilestone,
   deleteEvent,
   buildCalendarSummary,
+  calendarToken,
   createCalendar,
   deleteCalendar,
+  getGoogleIdentity,
+  listOwnedCalendars,
+  ownedByLuke,
+  parseCalendarToken,
   syncCalendarAcl,
   googleErrorStatus,
   withRetry,
@@ -19,7 +27,9 @@ import { planningGroupName, toErrorMessage, type Role } from '@luke/core';
 import type { PrismaClient } from '@luke/db';
 
 import { APPROVED_USER_WHERE } from '../lib/approvedUsers.js';
-import { getConfig, getConfigOrDefault } from '../lib/configManager.js';
+import { logAudit } from '../lib/auditLog.js';
+import { getConfig, getConfigOrDefault, prepareConfigWrite } from '../lib/configManager.js';
+import { FOREIGN_KEYS, isForeignKeyViolation } from '../lib/error.js';
 import { notifyAdmins, notifyDeduped, SYSTEM_FAILURE_DEDUP_MS } from '../lib/notifications.js';
 
 import { teamGrantsFunctionAndBrand } from './calendarAudience.service.js';
@@ -210,6 +220,54 @@ export async function getGoogleSyncStatus(prisma: PrismaClient) {
   });
 }
 
+// ─── Owner tag (ADR-054) ──────────────────────────────────────────────────────
+
+const OWNER_TAG_KEY = 'integrations.google.ownerTag';
+
+/**
+ * This instance's owner tag in Google, minted on first use. Concurrent first uses keep one tag:
+ * the insert skips an existing row and every caller reads the stored one back. A mint writes a
+ * system audit row and, when provisioned bindings already exist, tells the admins — expected once,
+ * after the update that introduces the tag; otherwise the tag was lost. A stored value that is not
+ * a UUID fails the caller and is never replaced: replacing it would disown Luke's calendars.
+ */
+export async function ensureGoogleOwnerTag(prisma: PrismaClient, logger: SyncLogger): Promise<string> {
+  let stored = await getConfig(prisma, OWNER_TAG_KEY);
+  if (stored === null) {
+    const { key, value, encrypt } = prepareConfigWrite({ key: OWNER_TAG_KEY, value: randomUUID(), encrypt: false });
+    // The tag and its audit row commit together; a concurrent first use inserts nothing.
+    const minted = await prisma.$transaction(async tx => {
+      const { count } = await tx.appConfig.createMany({ data: [{ key, value, isEncrypted: encrypt }], skipDuplicates: true });
+      if (count === 0) return false;
+      await logAudit({ prisma, logger }, {
+        action: 'CONFIG_UPSERT', targetType: 'Config', targetId: OWNER_TAG_KEY, result: 'SUCCESS',
+        metadata: { key: OWNER_TAG_KEY, isEncrypted: encrypt },
+      }, { tx });
+      return true;
+    });
+    if (minted) await ownerTagMinted(prisma, logger);
+    stored = await getConfig(prisma, OWNER_TAG_KEY);
+  }
+  const parsed = z.uuid().safeParse(stored);
+  if (!parsed.success) throw new Error(`${OWNER_TAG_KEY} is stored but is not a UUID; it is not replaced`);
+  return parsed.data;
+}
+
+/** Tells the admins of a tag minted while provisioned calendars exist: expected once, after the update that introduces it. */
+async function ownerTagMinted(prisma: PrismaClient, logger: SyncLogger): Promise<void> {
+  if ((await prisma.googleCalendarBinding.count({ where: { isProvisioned: true } })) === 0) return;
+  logger.warn({}, 'Google Calendar: owner tag minted while provisioned calendars exist');
+  await notifyDeduped(prisma, 'google-owner-tag:minted', SYSTEM_FAILURE_DEDUP_MS, () => notifyAdmins(prisma, {
+    category: 'SYSTEM',
+    title: 'Google Calendar: nuovo identificativo di istanza',
+    message: 'Luke ha creato un nuovo identificativo per i calendari Google mentre esistono calendari già collegati. '
+      + "È previsto una sola volta, dopo l'aggiornamento che lo introduce; in seguito significa che quello precedente "
+      + 'è andato perso, ad esempio con un ripristino.',
+    link: '/settings/google',
+    data: { type: 'google_owner_tag_minted' },
+  })).catch(err => logger.error({ err }, 'Google Calendar: admins not told of a new owner tag'));
+}
+
 // ─── Milestone mapping ────────────────────────────────────────────────────────
 
 type MilestoneRow = {
@@ -267,13 +325,15 @@ export async function getCalendarReaderEmails(
 
 /**
  * Builds the SyncContext for a season calendar, wiring up the DB-backed callbacks
- * (getOrCreateBinding, getMappings, upsertMapping, deleteMapping) used by @luke/calendar sync.
+ * (getOrCreateBinding, getMappings, upsertMapping, deleteMapping) used by @luke/calendar sync, and
+ * the instance's owner tag (`ensureGoogleOwnerTag`).
  *
  * @returns A fully configured SyncContext ready to be passed to syncMilestone.
  */
 export async function buildSyncContext(
   calendarId: string,
-  prisma: PrismaClient
+  prisma: PrismaClient,
+  logger: SyncLogger
 ): Promise<SyncContext> {
   const cal = await prisma.seasonCalendar.findUniqueOrThrow({
     where: { id: calendarId },
@@ -285,16 +345,18 @@ export async function buildSyncContext(
 
   const brandCode = cal.brand.code;
   const seasonCode = cal.season.code;
+  const ownerTag = await ensureGoogleOwnerTag(prisma, logger);
 
   return {
     seasonCalendarId: calendarId,
     brandCode,
     seasonCode,
+    ownerTag,
+    logger,
 
     getOrCreateBinding: async (companyFunctionId) => {
-      const existing = await prisma.googleCalendarBinding.findUnique({
-        where: { seasonCalendarId_companyFunctionId: { seasonCalendarId: calendarId, companyFunctionId } },
-      });
+      const pair = { seasonCalendarId: calendarId, companyFunctionId };
+      const existing = await prisma.googleCalendarBinding.findUnique({ where: { seasonCalendarId_companyFunctionId: pair } });
       if (existing?.isProvisioned) return existing;
 
       const fn = await prisma.companyFunction.findUnique({
@@ -302,34 +364,55 @@ export async function buildSyncContext(
         select: { name: true },
       });
       const summary = buildCalendarSummary(brandCode, seasonCode, fn?.name ?? companyFunctionId);
-      const { id: googleCalendarId } = await createCalendar(summary);
+      const { googleCalendarId, created } = await findOrCreateCalendar(
+        { ownerTag, seasonCalendarId: calendarId, functionId: companyFunctionId },
+        summary
+      );
       try {
         // A refused reader change is retried by the next `reconcileGoogleReaders` pass; a calendar
         // whose ACL could not be read or whose domain rule could not be pinned is not bound.
         await syncCalendarAcl(googleCalendarId, await getCalendarReaderEmails(companyFunctionId, cal.brandId, prisma));
       } catch (err) {
         // No binding will point at it: delete it rather than leave it with the org's default
-        // sharing, out of every reconcile. Best effort: the sync's own error is the one reported.
-        await withRetry(() => deleteCalendar(googleCalendarId)).catch(() => undefined);
+        // sharing, out of every reconcile — only one this call created; an adopted one may be
+        // another runner's. Best effort: the sync's own error is the one reported.
+        if (created) {
+          await withRetry(() => deleteCalendar(googleCalendarId)).catch((deleteErr: unknown) =>
+            logger.warn({ err: deleteErr, googleCalendarId }, 'Google Calendar: a calendar left unshared was not deleted'));
+        }
         throw err;
       }
 
-      return prisma.googleCalendarBinding.upsert({
-        where: { seasonCalendarId_companyFunctionId: { seasonCalendarId: calendarId, companyFunctionId } },
-        create: { seasonCalendarId: calendarId, companyFunctionId, googleCalendarId, isProvisioned: true },
-        update: { googleCalendarId, isProvisioned: true },
+      // Insert if absent: of two concurrent provisioners, the first bind wins and the other uses it.
+      await prisma.googleCalendarBinding.createMany({
+        data: [{ ...pair, googleCalendarId, isProvisioned: true }],
+        skipDuplicates: true,
       });
+      const bound = await prisma.googleCalendarBinding.findUniqueOrThrow({ where: { seasonCalendarId_companyFunctionId: pair } });
+      if (bound.googleCalendarId !== googleCalendarId && created) {
+        await withRetry(() => deleteCalendar(googleCalendarId)).catch(err =>
+          logger.warn({ err, googleCalendarId }, 'Google Calendar: a calendar that lost its bind was not deleted'));
+      }
+      return bound;
     },
 
     getMappings: (eventId) =>
       prisma.googleEventMapping.findMany({ where: { eventId } }),
 
-    upsertMapping: async (mapping) => {
-      await prisma.googleEventMapping.upsert({
-        where: { eventId_companyFunctionId: { eventId: mapping.eventId, companyFunctionId: mapping.companyFunctionId } },
-        create: { eventId: mapping.eventId, companyFunctionId: mapping.companyFunctionId, googleEventId: mapping.googleEventId, googleCalendarId: mapping.googleCalendarId, contentHash: mapping.contentHash, lastSyncedAt: new Date() },
-        update: { googleEventId: mapping.googleEventId, googleCalendarId: mapping.googleCalendarId, contentHash: mapping.contentHash, lastSyncedAt: new Date() },
-      });
+    upsertMapping: async ({ eventId, companyFunctionId, googleEventId, googleCalendarId, contentHash }) => {
+      const data = { googleEventId, googleCalendarId, contentHash, lastSyncedAt: new Date() };
+      try {
+        await prisma.googleEventMapping.upsert({
+          where: { eventId_companyFunctionId: { eventId, companyFunctionId } },
+          create: { eventId, companyFunctionId, ...data },
+          update: data,
+        });
+        return true;
+      } catch (err) {
+        // The event was deleted after the sync read it: the caller removes the copy.
+        if (isForeignKeyViolation(err, FOREIGN_KEYS.googleMappingEvent)) return false;
+        throw err;
+      }
     },
 
     deleteMapping: async (milestoneId, companyFunctionId) => {
@@ -338,6 +421,33 @@ export async function buildSyncContext(
       });
     },
   };
+}
+
+/**
+ * The Google calendar for one pair: Luke's own calendar carrying the pair's token, lowest id first
+ * when there are several (`ownedByLuke`: our tag and our identity as data owner), or a new one.
+ * The lookup and the insert are retried together, never the insert alone: an insert whose answer
+ * was lost is found by the lookup of the next attempt instead of being made twice. An unresolved
+ * identity fails the provisioning: nothing is adopted on a guess.
+ */
+async function findOrCreateCalendar(
+  token: { ownerTag: string; seasonCalendarId: string; functionId: string },
+  summary: string
+): Promise<{ googleCalendarId: string; created: boolean }> {
+  const identity = await getGoogleIdentity();
+  return withRetry(async () => {
+    const adoptable = (await listOwnedCalendars())
+      .filter(entry => {
+        const found = parseCalendarToken(entry.description);
+        return ownedByLuke(entry, identity, token.ownerTag)
+          && found?.seasonCalendarId === token.seasonCalendarId && found.functionId === token.functionId;
+      })
+      .flatMap(entry => (entry.id ? [entry.id] : []))
+      .sort();
+    if (adoptable[0]) return { googleCalendarId: adoptable[0], created: false };
+    const { id } = await createCalendar(summary, calendarToken(token));
+    return { googleCalendarId: id, created: true };
+  });
 }
 
 // ─── Sync operations ─────────────────────────────────────────────────────────
@@ -360,7 +470,7 @@ export async function syncOneMilestone(
   // Deleted since the change that started this sync: nothing left to sync.
   if (!m) return;
 
-  const ctx = await buildSyncContext(m.calendarId, prisma);
+  const ctx = await failureRecorded(prisma, logger, 'events', () => buildSyncContext(m.calendarId, prisma, logger));
   const calledGoogle = await failureRecorded(prisma, logger, 'events', () => syncMilestone(mapMilestone(m), ctx));
   await recordGoogleOutcome(prisma, logger, 'events', calledGoogle ? 'success' : 'none');
   logger.info({ milestoneId }, 'Google Calendar sync completed');
@@ -446,7 +556,7 @@ export async function reconcileCalendar(
 
   if (milestones.length === 0) return { synced: 0, errors: 0 };
 
-  const ctx = await buildSyncContext(calendarId, prisma);
+  const ctx = await failureRecorded(prisma, logger, 'events', () => buildSyncContext(calendarId, prisma, logger));
 
   let synced = 0;
   let calledGoogle = false;

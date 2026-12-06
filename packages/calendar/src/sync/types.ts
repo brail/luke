@@ -50,8 +50,12 @@ export interface SyncContext {
   seasonCalendarId: string;
   brandCode: string;
   seasonCode: string;
+  /** This instance's owner tag (`integrations.google.ownerTag`): part of every event id and label. */
+  ownerTag: string;
+  logger: { warn(obj: unknown, msg?: string): void };
   getOrCreateBinding: (companyFunctionId: string) => Promise<GoogleCalendarBindingRecord>;
   getMappings: (milestoneId: string) => Promise<GoogleEventMappingRecord[]>;
-  upsertMapping: (mapping: Omit<GoogleEventMappingRecord, 'lastSyncedAt'>) => Promise<void>;
+  /** Stores the mapping; `false` when the Luke event no longer exists (deleted meanwhile). */
+  upsertMapping: (mapping: Omit<GoogleEventMappingRecord, 'lastSyncedAt'>) => Promise<boolean>;
   deleteMapping: (milestoneId: string, companyFunctionId: string) => Promise<void>;
 }

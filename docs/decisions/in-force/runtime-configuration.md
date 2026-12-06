@@ -2,7 +2,7 @@
 
 > Current guidance, kept up to date; not a decision record. The ADRs linked here decide: where this page and an Accepted ADR disagree, the ADR holds.
 
-_Last reviewed: 2026-11-24_
+_Last reviewed: 2026-12-06_
 
 ## Rules in force
 
@@ -27,6 +27,7 @@ _Last reviewed: 2026-11-24_
 - Every writer — `prepareConfigWrite` behind `saveConfig` and `saveConfigs`, and the seed — stores a key of `SECRET_CONFIG_KEYS` encrypted and a key of `PLAINTEXT_CONFIG_KEYS` in plaintext whatever the caller asks, the audit rows, responses and import preview report the stored state, and `db:encrypt-secret-config` encrypts a credential row an earlier release stored in plaintext. [ADR-018](../018-runtime-configuration-and-bootstrap-environment.md#errata)
 - For every other key an explicit `encrypt` flag decides, and an omitted one in `saveConfig`, `config.set`, `config.update` and `config.setMultiple` keeps a stored key's choice and stores a new key in plaintext, decided by `saveConfigs` under the AppConfig write lock that `deleteConfig` and `saveSectionsDisabled` also take; `config.importJson` still reads an absent flag as plaintext. [ADR-018](../018-runtime-configuration-and-bootstrap-environment.md#errata)
 - `auth.strategy` and `auth.ldap.enabled` are written only by `saveAuthConfig` (`apps/api/src/services/authConfig.service.ts`), reached through `integrations.auth.saveStrategy` and `integrations.auth.saveLdapConfig`, in one transaction that takes the last-admin lock and then the AppConfig write lock and refuses `ldap-only` without LDAP on or without a break-glass administrator; `config.set`, `config.update`, `config.setMultiple` and `config.importJson` (per item) refuse every key with a dedicated writer except `app.sections.disabled`, and `auth.ldap.enabled` cannot be deleted. [ADR-018](../018-runtime-configuration-and-bootstrap-environment.md#errata)
+- `integrations.google.ownerTag` is written only by `ensureGoogleOwnerTag`, which mints a UUID at first use (insert skipping an existing row, then read back), records a system `CONFIG_UPSERT` row, and tells the admins when provisioned bindings already exist; a stored value that is not a UUID fails the sync and is never replaced. The generic writers refuse the key, `config.delete` keeps it, and a non-production restore keeps the instance's own (`INSTANCE_CONFIG_KEYS`). [ADR-054](../054-google-calendar-sync-owned-labelled-and-convergent.md)
 - Three writes bypass `saveAuthConfig`: the seed's `auth.strategy`; a full restore, which on a production instance leaves both keys as the backup holds them and on a `LUKE_INSTANCE_ROLE=non-production` instance removes `auth.ldap.*` and turns `ldap-only` into `local-only` in a staging copy, then reports without correcting a sign-in configuration that can keep administrators out (`signInProblemsAfterRestore`); and `scripts/refresh-rc-db.sh`, which deletes `auth.ldap.enabled` with SQL. [ADR-018](../018-runtime-configuration-and-bootstrap-environment.md#errata)
 - Every AppConfig mutation records an audit row when it succeeds — the `config.*` writers, the integration, storage and maintenance settings procedures, `phaseAlert.updateThresholds` and `sectionAccess.setRoleDefaults` — except the maintenance scheduler's state writes (`markActivated`, `recordWarningsSent`), an open gap, and the seeds and scripts under `apps/api/prisma` and `apps/api/scripts`, which run outside the API. [ADR-018](../018-runtime-configuration-and-bootstrap-environment.md#errata)
 - `CRITICAL_CONFIG_KEYS` names the keys apps/api cannot start without: the API exits when it cannot reach the database and, in production only, when a critical key is missing or invalid; elsewhere it warns. [ADR-018](../018-runtime-configuration-and-bootstrap-environment.md)
@@ -43,4 +44,5 @@ _Last reviewed: 2026-11-24_
 | [045](../045-bootstrap-guard-refuses-tls-verification-switched-off.md) ([errata](../045-bootstrap-guard-refuses-tls-verification-switched-off.md#errata)) | in force |
 | [046](../046-web-server-refuses-tls-verification-switched-off.md) | in force |
 | [051](../051-request-limits-per-user-and-per-address-in-three-lanes.md) | in force |
+| [054](../054-google-calendar-sync-owned-labelled-and-convergent.md) | related — in force under Calendar |
 | [034](../034-outbound-boundary-for-sensitive-data-and-masked-configuration-reads.md) ([errata](../034-outbound-boundary-for-sensitive-data-and-masked-configuration-reads.md#errata)) | related — carried by 050 under Secrets and sensitive data |

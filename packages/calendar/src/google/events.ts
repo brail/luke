@@ -1,3 +1,5 @@
+import { createHash } from 'node:crypto';
+
 import { addCalendarDays, calendarDateOf } from '@luke/core';
 
 import { getClient } from './client.js';
@@ -5,6 +7,28 @@ import { googleErrorStatus } from './retry.js';
 
 import type { calendar_v3 } from 'googleapis';
 
+/**
+ * How many ids one (event, function) pair can take on Google (`googleEventIdFor`). A generation is
+ * spent only when Google has forgotten a deleted event yet still refuses its id.
+ */
+export const GOOGLE_EVENT_ID_GENERATIONS = 8;
+
+/**
+ * The Google event id of a Luke event's copy for one function, generation `generation`: hex
+ * SHA-256, inside Google's id alphabet (base32hex). The same inputs give the same id on every run,
+ * so a create whose answer was lost is found again by its id instead of making a second event.
+ */
+export function googleEventIdFor(ownerTag: string, eventId: string, functionId: string, generation: number): string {
+  return createHash('sha256').update(`${ownerTag}:${eventId}:${functionId}:${generation}`).digest('hex');
+}
+
+/** Private extended properties every event Luke writes carries: whose it is, and what it copies. */
+export type EventLabels = {
+  lukeOwner: string;
+  lukeEvent: string;
+  lukeFunction: string;
+  lukeHash: string;
+};
 
 /**
  * Properties required to create or update a Google Calendar event.
@@ -16,6 +40,7 @@ export interface EventInput {
   endAt?: Date;
   allDay: boolean;
   status: 'confirmed' | 'cancelled';
+  labels: EventLabels;
 }
 
 /** Google's exclusive `end.date` for an all-day event's last day (see `dayAfter`). */
@@ -38,26 +63,23 @@ function buildEventBody(input: EventInput): calendar_v3.Schema$Event {
     start,
     end,
     status: input.status,
+    extendedProperties: { private: input.labels },
   };
 }
 
 /**
- * Creates a new event on a Google Calendar.
- *
- * @throws {Error} When the Google API returns no event id
- * @returns The newly created Google event id
+ * Creates an event with the id the caller chose (`googleEventIdFor`). Google answers 409
+ * `duplicate` when the id is taken, a deleted event's included.
  */
 export async function createEvent(
   googleCalendarId: string,
+  googleEventId: string,
   input: EventInput
-): Promise<string> {
-  const client = getClient();
-  const res = await client.events.insert({
+): Promise<void> {
+  await getClient().events.insert({
     calendarId: googleCalendarId,
-    requestBody: buildEventBody(input),
+    requestBody: { ...buildEventBody(input), id: googleEventId },
   });
-  if (!res.data.id) throw new Error('Google Calendar event creation returned no id');
-  return res.data.id;
 }
 
 /**

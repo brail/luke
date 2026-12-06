@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 
-import { createEvent, deleteEvent, updateEvent } from '../events.js';
+import { createEvent, deleteEvent, googleEventIdFor, updateEvent } from '../events.js';
 
 import type { EventInput } from '../events.js';
 
@@ -26,6 +26,7 @@ function makeInput(overrides: Partial<EventInput> = {}): EventInput {
     endAt: new Date('2099-03-01T18:00:00.000Z'),
     allDay: false,
     status: 'confirmed',
+    labels: { lukeOwner: 'tag-1', lukeEvent: 'm1', lukeFunction: 'fn-a', lukeHash: 'hash-1' },
     ...overrides,
   };
 }
@@ -43,22 +44,17 @@ beforeEach(() => {
 });
 
 describe('createEvent', () => {
-  it('returns the id of the created event', async () => {
-    await expect(createEvent('cal-1', makeInput())).resolves.toBe('gev-1');
-  });
+  it('sends the id the caller chose and the labels as private properties', async () => {
+    await createEvent('cal-1', 'gev-chosen', makeInput());
 
-  it('fails explicitly if Google returns no id', async () => {
-    // Without an id the mapping cannot be saved: carrying on silently would create an
-    // orphan event, impossible to update or delete later.
-    events.insert.mockResolvedValue({ data: {} });
-
-    await expect(createEvent('cal-1', makeInput())).rejects.toThrow(
-      'Google Calendar event creation returned no id'
-    );
+    expect(insertedBody()).toMatchObject({
+      id: 'gev-chosen',
+      extendedProperties: { private: { lukeOwner: 'tag-1', lukeEvent: 'm1', lukeFunction: 'fn-a', lukeHash: 'hash-1' } },
+    });
   });
 
   it('uses dateTime with a UTC timezone for timed events', async () => {
-    await createEvent('cal-1', makeInput({ allDay: false }));
+    await createEvent('cal-1', 'gev-1', makeInput({ allDay: false }));
 
     expect(insertedBody().start).toEqual({
       dateTime: '2099-03-01T09:00:00.000Z',
@@ -73,7 +69,7 @@ describe('createEvent', () => {
   it('uses a plain date for all-day events', async () => {
     // An all-day event sent as dateTime would be shown by Google as a timed event in the
     // reader's timezone, shifting by a day for anyone outside UTC.
-    await createEvent('cal-1', makeInput({ allDay: true }));
+    await createEvent('cal-1', 'gev-1', makeInput({ allDay: true }));
 
     expect(insertedBody().start).toEqual({ date: '2099-03-01' });
     // Google's end date is exclusive: a one-day event ends the next day.
@@ -81,8 +77,7 @@ describe('createEvent', () => {
   });
 
   it('ends a multi-day all-day event the day after its last day', async () => {
-    await createEvent(
-      'cal-1',
+    await createEvent('cal-1', 'gev-1',
       makeInput({ allDay: true, startAt: new Date('2099-03-01T00:00:00.000Z'), endAt: new Date('2099-03-03T00:00:00.000Z') }),
     );
 
@@ -91,7 +86,7 @@ describe('createEvent', () => {
   });
 
   it('uses startAt as the end when endAt is missing', async () => {
-    await createEvent('cal-1', makeInput({ endAt: undefined }));
+    await createEvent('cal-1', 'gev-1', makeInput({ endAt: undefined }));
 
     expect(insertedBody().end).toEqual({
       dateTime: '2099-03-01T09:00:00.000Z',
@@ -100,13 +95,25 @@ describe('createEvent', () => {
   });
 
   it('passes on title, description and status', async () => {
-    await createEvent('cal-1', makeInput({ status: 'cancelled' }));
+    await createEvent('cal-1', 'gev-1', makeInput({ status: 'cancelled' }));
 
     expect(insertedBody()).toMatchObject({
       summary: 'Consegna campionario',
       description: 'Descrizione',
       status: 'cancelled',
     });
+  });
+});
+
+describe('googleEventIdFor', () => {
+  it('is stable, distinct per generation, and inside Google\'s id alphabet', () => {
+    const id = googleEventIdFor('tag-1', 'm1', 'fn-a', 0);
+
+    expect(googleEventIdFor('tag-1', 'm1', 'fn-a', 0)).toBe(id);
+    expect(googleEventIdFor('tag-1', 'm1', 'fn-a', 1)).not.toBe(id);
+    expect(googleEventIdFor('tag-2', 'm1', 'fn-a', 0)).not.toBe(id);
+    // base32hex: 0-9 and a-v, 5 to 1024 characters.
+    expect(id).toMatch(/^[0-9a-v]{5,1024}$/);
   });
 });
 

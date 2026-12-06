@@ -251,6 +251,10 @@ describe('backup.restore on each instance role (#200)', () => {
 
 const skew = pgToolchainSkew('backupRestoreNonProduction');
 
+const OWNER_TAG_KEY = 'integrations.google.ownerTag';
+const PROD_OWNER_TAG = '11111111-1111-4111-8111-111111111111';
+const RC_OWNER_TAG = '22222222-2222-4222-8222-222222222222';
+
 describe.skipIf(!TEST_DATABASE_URL || skew !== null)('neutralizeStagedRestore, with real pg tools', () => {
   const suffix = randomBytes(6).toString('hex');
   const sourceName = `luke_test_np_source_${suffix}`;
@@ -304,6 +308,7 @@ describe.skipIf(!TEST_DATABASE_URL || skew !== null)('neutralizeStagedRestore, w
         { key: 'smtp.host', value: 'mail.prod.invalid' },
         { key: 'integrations.nav.host', value: 'nav.prod.invalid' },
         { key: 'integrations.google.domain', value: 'prod.invalid' },
+        { key: 'integrations.google.ownerTag', value: PROD_OWNER_TAG },
         { key: 'integrations.github.repo', value: 'prod/feedback' },
         { key: 'auth.ldap.enabled', value: 'true' },
         { key: 'auth.ldap.url', value: 'ldap://ldap.prod.invalid' },
@@ -340,11 +345,15 @@ describe.skipIf(!TEST_DATABASE_URL || skew !== null)('neutralizeStagedRestore, w
   }, 180_000);
 
   beforeEach(async () => {
-    // This instance's own settings: storage and base URL, no NextAuth secret.
-    await live.appConfig.deleteMany({ where: { OR: [{ key: { startsWith: 'storage.' } }, { key: { in: ['app.baseUrl', 'auth.nextAuthSecret'] } }] } });
+    // This instance's own settings: storage, base URL and Google owner tag, no NextAuth secret.
+    await live.appConfig.deleteMany({
+      where: { OR: [{ key: { startsWith: 'storage.' } }, { key: { in: ['app.baseUrl', 'auth.nextAuthSecret', OWNER_TAG_KEY] } }] },
+    });
     await saveConfig(live, 'storage.type', 'local', false);
     await saveConfig(live, 'storage.s3.secretKey', 'rc-own-secret', true);
     await saveConfig(live, 'app.baseUrl', 'https://rc.invalid', false);
+    // Its only writer mints a random one (`ensureGoogleOwnerTag`); the spec needs a known value.
+    await live.appConfig.create({ data: { key: OWNER_TAG_KEY, value: RC_OWNER_TAG } });
   });
 
   afterAll(async () => {
@@ -378,6 +387,8 @@ describe.skipIf(!TEST_DATABASE_URL || skew !== null)('neutralizeStagedRestore, w
       expect(rows.has('storage.s3.endpoint')).toBe(false);
       expect(await getConfig(target, 'storage.s3.secretKey')).toBe('rc-own-secret');
       expect(rows.get('app.baseUrl')?.value).toBe('https://rc.invalid');
+      // G14: the RC writes to Google under its own tag, never production's.
+      expect(rows.get(OWNER_TAG_KEY)?.value).toBe(RC_OWNER_TAG);
       expect(rows.has('auth.nextAuthSecret')).toBe(false);
       expect(rows.get('auth.strategy')).toMatchObject({ value: 'local-only', isEncrypted: false });
       expect(JSON.parse(rows.get('maintenance.mode.state')!.value)).toMatchObject({ status: 'ACTIVE' });
@@ -388,9 +399,20 @@ describe.skipIf(!TEST_DATABASE_URL || skew !== null)('neutralizeStagedRestore, w
       expect(await target.brand.count()).toBe(1);
 
       expect(neutralized.removedKeys).toEqual(expect.arrayContaining(['smtp.host', 'auth.ldap.url']));
-      expect(neutralized.copiedKeys).toEqual(['app.baseUrl', 'storage.s3.secretKey', 'storage.type']);
+      expect(neutralized.copiedKeys).toEqual(['app.baseUrl', OWNER_TAG_KEY, 'storage.s3.secretKey', 'storage.type']);
       expect(neutralized.clearedTables).toEqual(['google_event_mappings', 'google_calendar_bindings']);
       expect(await databaseExists(RESTORE_STAGING_DATABASE)).toBe(false);
+    } finally {
+      await target.$disconnect();
+    }
+  }, 120_000);
+
+  it('an instance without an owner tag of its own gets none, not production\'s', async () => {
+    await live.appConfig.deleteMany({ where: { key: OWNER_TAG_KEY } });
+    const { staged } = await neutralizeNow();
+    const target = await restoredFrom(staged.dumpPath);
+    try {
+      expect(await target.appConfig.findUnique({ where: { key: OWNER_TAG_KEY } })).toBeNull();
     } finally {
       await target.$disconnect();
     }

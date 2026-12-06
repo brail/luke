@@ -250,15 +250,17 @@ export async function saveConfig(
 /**
  * Keys with a dedicated writer that runs a guard of its own, mapped to it: the kill switch (its
  * last-admin guard and audit row, in one transaction), the role section defaults (ADR-043 and the
- * recovery guard of `sectionAccess.setRoleDefaults`), and the sign-in strategy and LDAP switch (the
- * `ldap-only` break-glass guard, #246). `saveConfig` and `saveConfigs` never write them;
- * `deleteConfig` still removes them where the generic router lets it.
+ * recovery guard of `sectionAccess.setRoleDefaults`), the sign-in strategy and LDAP switch (the
+ * `ldap-only` break-glass guard, #246), and the Google owner tag (minted once, never replaced,
+ * ADR-054). `saveConfig` and `saveConfigs` never write them; `deleteConfig` still removes them
+ * where the generic router lets it.
  */
 const DEDICATED_WRITERS = {
   'app.sections.disabled': 'saveSectionsDisabled',
   'rbac.sectionAccessDefaults': 'setRbacSectionDefaultsTx',
   'auth.strategy': 'saveAuthConfig',
   'auth.ldap.enabled': 'saveAuthConfig',
+  'integrations.google.ownerTag': 'ensureGoogleOwnerTag',
 } as const satisfies Partial<Record<AppConfigKey, string>>;
 
 /** A key whose writes go through its dedicated writer only (`DEDICATED_WRITERS`). */

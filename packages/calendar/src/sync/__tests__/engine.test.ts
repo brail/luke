@@ -2,7 +2,8 @@ import { describe, it, expect, beforeEach, vi } from 'vitest';
 
 // `vi.mock` is hoisted above the imports: the mocks are already active when
 // `engine.js` loads, so the static import is safe.
-import { syncMilestone } from '../engine.js';
+import { GOOGLE_EVENT_ID_GENERATIONS, googleEventIdFor } from '../../google/events.js';
+import { GoogleEventIdsExhaustedError, syncMilestone } from '../engine.js';
 import { computeContentHash } from '../hash.js';
 
 import { makeMilestone as makeSharedMilestone } from './fixtures.js';
@@ -25,7 +26,9 @@ const google = vi.hoisted(() => ({
   isEventGone: vi.fn(),
 }));
 
-vi.mock('../../google/events.js', () => ({
+vi.mock('../../google/events.js', async importOriginal => ({
+  // The id series and its length are the real ones: the engine's probe is measured against them.
+  ...(await importOriginal<typeof import('../../google/events.js')>()),
   createEvent: google.createEvent,
   updateEvent: google.updateEvent,
   deleteEvent: google.deleteEvent,
@@ -34,6 +37,10 @@ vi.mock('../../google/events.js', () => ({
 
 /** A Google API error with its HTTP status, as gaxios shapes it. */
 const googleError = (code: number) => Object.assign(new Error(`Google ${code}`), { code });
+
+const OWNER_TAG = 'tag-1';
+/** Generation `n` of the id series of milestone `m1` on function `fn-a`. */
+const idOf = (n: number, functionId = 'fn-a') => googleEventIdFor(OWNER_TAG, 'm1', functionId, n);
 
 /**
  * Milestone visible to **a single** function.
@@ -56,7 +63,8 @@ function makeMapping(
     eventId: 'm1',
     companyFunctionId: 'fn-a',
     googleEventId: 'gev-1',
-    googleCalendarId: 'gcal-1',
+    // The calendar `makeContext` binds `fn-a` to: a mapping elsewhere is stale.
+    googleCalendarId: 'gcal-fn-a',
     contentHash: 'hash-vecchio',
     lastSyncedAt: new Date(),
     ...overrides,
@@ -68,6 +76,8 @@ function makeContext(mappings: GoogleEventMappingRecord[] = []): SyncContext {
     seasonCalendarId: 'sc-1',
     brandCode: 'ACME',
     seasonCode: 'FW25',
+    ownerTag: OWNER_TAG,
+    logger: { warn: vi.fn() },
     getOrCreateBinding: vi.fn(async (companyFunctionId: string) => ({
       id: `bind-${companyFunctionId}`,
       seasonCalendarId: 'sc-1',
@@ -76,14 +86,14 @@ function makeContext(mappings: GoogleEventMappingRecord[] = []): SyncContext {
       isProvisioned: true,
     })),
     getMappings: vi.fn(async () => mappings),
-    upsertMapping: vi.fn(async () => {}),
+    upsertMapping: vi.fn(async () => true),
     deleteMapping: vi.fn(async () => {}),
   };
 }
 
 beforeEach(() => {
   vi.clearAllMocks();
-  google.createEvent.mockResolvedValue('gev-nuovo');
+  google.createEvent.mockResolvedValue(undefined);
   google.updateEvent.mockResolvedValue(undefined);
   google.deleteEvent.mockResolvedValue(undefined);
   // `isEventGone`'s own cases are in events.test.ts: here, a 404 or 410 is a gone event.
@@ -101,19 +111,20 @@ describe('syncMilestone — creation', () => {
     expect(await syncMilestone(milestone, ctx)).toBe(true);
 
     expect(google.createEvent).toHaveBeenCalledTimes(1);
-    expect(google.createEvent).toHaveBeenCalledWith('gcal-fn-a', {
+    expect(google.createEvent).toHaveBeenCalledWith('gcal-fn-a', idOf(0), {
       title: '[LU] Consegna campionario',
       description: 'Descrizione',
       startAt: milestone.startAt,
       endAt: milestone.endAt,
       allDay: false,
       status: 'confirmed',
+      labels: { lukeOwner: OWNER_TAG, lukeEvent: 'm1', lukeFunction: 'fn-a', lukeHash: computeContentHash(milestone) },
     });
 
     expect(ctx.upsertMapping).toHaveBeenCalledWith({
       eventId: 'm1',
       companyFunctionId: 'fn-a',
-      googleEventId: 'gev-nuovo',
+      googleEventId: idOf(0),
       googleCalendarId: 'gcal-fn-a',
       contentHash: computeContentHash(milestone),
     });
@@ -132,12 +143,60 @@ describe('syncMilestone — creation', () => {
   });
 
   it('maps cancelled onto the Google status', async () => {
-    await syncMilestone(makeMilestone({ cancelled: true }), makeContext());
+    await syncMilestone(makeMilestone({ cancelled: true }), makeContext([makeMapping()]));
 
-    expect(google.createEvent).toHaveBeenCalledWith(
-      'gcal-fn-a',
-      expect.objectContaining({ status: 'cancelled' })
-    );
+    expect(google.updateEvent).toHaveBeenCalledWith('gcal-fn-a', 'gev-1', expect.objectContaining({ status: 'cancelled' }));
+  });
+
+  it('does not write a cancelled event that has no copy on Google', async () => {
+    const ctx = makeContext();
+
+    expect(await syncMilestone(makeMilestone({ cancelled: true }), ctx)).toBe(false);
+
+    expect(ctx.getOrCreateBinding).not.toHaveBeenCalled();
+    expect(google.createEvent).not.toHaveBeenCalled();
+  });
+
+  it('updates the event a lost create made: the id answers 409 duplicate', async () => {
+    google.createEvent.mockRejectedValue(googleError(409));
+    const ctx = makeContext();
+
+    await syncMilestone(makeMilestone(), ctx);
+
+    expect(google.createEvent).toHaveBeenCalledTimes(1);
+    expect(google.updateEvent).toHaveBeenCalledWith('gcal-fn-a', idOf(0), expect.anything());
+    expect(ctx.upsertMapping).toHaveBeenCalledWith(expect.objectContaining({ googleEventId: idOf(0) }));
+  });
+
+  it('moves to the next generation when an id is refused but gone', async () => {
+    google.createEvent.mockRejectedValueOnce(googleError(409));
+    google.updateEvent.mockRejectedValueOnce(googleError(404));
+    const ctx = makeContext();
+
+    await syncMilestone(makeMilestone(), ctx);
+
+    expect(google.createEvent).toHaveBeenLastCalledWith('gcal-fn-a', idOf(1), expect.anything());
+    expect(ctx.upsertMapping).toHaveBeenCalledWith(expect.objectContaining({ googleEventId: idOf(1) }));
+  });
+
+  it('fails permanently past the last generation', async () => {
+    google.createEvent.mockRejectedValue(googleError(409));
+    google.updateEvent.mockRejectedValue(googleError(404));
+    const ctx = makeContext();
+
+    await expect(syncMilestone(makeMilestone(), ctx)).rejects.toBeInstanceOf(GoogleEventIdsExhaustedError);
+    expect(google.createEvent).toHaveBeenCalledTimes(GOOGLE_EVENT_ID_GENERATIONS);
+    expect(ctx.upsertMapping).not.toHaveBeenCalled();
+  });
+
+  it('deletes the copy it wrote when the Luke event was deleted meanwhile, and stops there', async () => {
+    const ctx = makeContext();
+    vi.mocked(ctx.upsertMapping).mockResolvedValue(false);
+
+    await syncMilestone(makeMilestone({ visibilityFunctionIds: ['fn-a', 'fn-b'] }), ctx);
+
+    expect(google.deleteEvent).toHaveBeenCalledWith('gcal-fn-a', idOf(0));
+    expect(ctx.getOrCreateBinding).not.toHaveBeenCalledWith('fn-b');
   });
 });
 
@@ -165,7 +224,7 @@ describe('syncMilestone — update and skip', () => {
     expect(await syncMilestone(milestone, ctx)).toBe(true);
 
     expect(google.updateEvent).toHaveBeenCalledWith(
-      'gcal-1',
+      'gcal-fn-a',
       'gev-1',
       expect.objectContaining({ title: '[LU] Consegna campionario' })
     );
@@ -189,14 +248,16 @@ describe('syncMilestone — update and skip', () => {
 
     expect(await syncMilestone(milestone, ctx)).toBe(true);
 
-    expect(google.isEventGone).toHaveBeenCalledWith('gcal-1', expect.objectContaining({ code }));
+    expect(google.isEventGone).toHaveBeenCalledWith('gcal-fn-a', expect.objectContaining({ code }));
+    // A legacy id (not in the series) restarts the series at generation 0.
     expect(google.createEvent).toHaveBeenCalledWith(
       'gcal-fn-a',
+      idOf(0),
       expect.objectContaining({ title: '[LU] Consegna campionario' })
     );
     expect(ctx.upsertMapping).toHaveBeenCalledWith(
       expect.objectContaining({
-        googleEventId: 'gev-nuovo',
+        googleEventId: idOf(0),
         googleCalendarId: 'gcal-fn-a',
         contentHash: computeContentHash(milestone),
       })
@@ -217,13 +278,46 @@ describe('syncMilestone — update and skip', () => {
   });
 });
 
+describe('syncMilestone — generations and stale mappings', () => {
+  it('writes a gone event again from its mapping\'s generation', async () => {
+    google.updateEvent.mockRejectedValueOnce(googleError(410));
+    const ctx = makeContext([makeMapping({ googleEventId: idOf(2), contentHash: 'obsoleto' })]);
+
+    await syncMilestone(makeMilestone(), ctx);
+
+    expect(google.createEvent).toHaveBeenCalledWith('gcal-fn-a', idOf(2), expect.anything());
+  });
+
+  it('moves a mapping in another calendar to the bound one, even with an equal hash', async () => {
+    const milestone = makeMilestone();
+    const ctx = makeContext([makeMapping({ googleCalendarId: 'gcal-old', contentHash: computeContentHash(milestone) })]);
+
+    expect(await syncMilestone(milestone, ctx)).toBe(true);
+
+    expect(google.deleteEvent).toHaveBeenCalledWith('gcal-old', 'gev-1');
+    expect(google.updateEvent).not.toHaveBeenCalled();
+    expect(google.createEvent).toHaveBeenCalledWith('gcal-fn-a', idOf(0), expect.anything());
+    expect(ctx.upsertMapping).toHaveBeenCalledWith(expect.objectContaining({ googleCalendarId: 'gcal-fn-a', googleEventId: idOf(0) }));
+  });
+
+  it('moves a stale mapping even when its old copy cannot be deleted, and warns', async () => {
+    google.deleteEvent.mockRejectedValue(googleError(403));
+    const ctx = makeContext([makeMapping({ googleCalendarId: 'gcal-old' })]);
+
+    await syncMilestone(makeMilestone(), ctx);
+
+    expect(ctx.logger.warn).toHaveBeenCalledWith(expect.objectContaining({ googleCalendarId: 'gcal-old' }), expect.any(String));
+    expect(ctx.upsertMapping).toHaveBeenCalledWith(expect.objectContaining({ googleCalendarId: 'gcal-fn-a' }));
+  });
+});
+
 describe('syncMilestone — removal', () => {
   it('deletes event and mapping when publishExternally becomes false', async () => {
     const ctx = makeContext([makeMapping()]);
 
     expect(await syncMilestone(makeMilestone({ publishExternally: false }), ctx)).toBe(true);
 
-    expect(google.deleteEvent).toHaveBeenCalledWith('gcal-1', 'gev-1');
+    expect(google.deleteEvent).toHaveBeenCalledWith('gcal-fn-a', 'gev-1');
     expect(ctx.deleteMapping).toHaveBeenCalledWith('m1', 'fn-a');
     expect(google.createEvent).not.toHaveBeenCalled();
   });
@@ -283,7 +377,7 @@ describe('syncMilestone — retry policy', () => {
   it('retries transient errors and succeeds', async () => {
     google.createEvent
       .mockRejectedValueOnce(Object.assign(new Error('503'), { code: 503 }))
-      .mockResolvedValueOnce('gev-nuovo');
+      .mockResolvedValueOnce(undefined);
 
     await syncMilestone(makeMilestone(), makeContext());
 
@@ -306,7 +400,7 @@ describe('syncMilestone — retry policy', () => {
   it('retries the 429, which is transient despite being a 4xx', async () => {
     google.createEvent
       .mockRejectedValueOnce(Object.assign(new Error('429'), { code: 429 }))
-      .mockResolvedValueOnce('gev-nuovo');
+      .mockResolvedValueOnce(undefined);
 
     await syncMilestone(makeMilestone(), makeContext());
 

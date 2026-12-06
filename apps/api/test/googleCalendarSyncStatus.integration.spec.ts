@@ -18,6 +18,7 @@ import { deleteConfig, saveConfig } from '../src/lib/configManager';
 import {
   deleteGoogleCalendars,
   deleteGoogleCopies,
+  ensureGoogleOwnerTag,
   getConfiguredGoogleClient,
   reconcileCalendar,
   reconcileGoogleReaders,
@@ -81,6 +82,9 @@ beforeEach(async () => {
     data: { slug: `gss_${fixture.uid.toLowerCase()}`, name: 'Sync status', order: 92, isActive: true },
   })).id;
   await createTestUser('admin');
+  // Minted now, before any binding exists: a mint with bindings tells the admins too
+  // (`googleCalendarWrites`), which would add a notice to every count below.
+  await ensureGoogleOwnerTag(prisma, logger);
 });
 
 afterEach(() => {

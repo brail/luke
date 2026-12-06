@@ -8,7 +8,8 @@
  * brand, a deactivation, a new address) reaches Google on the next pass. It runs whenever Google
  * credentials exist, even with event sync turned off: turning sync off must not freeze access.
  *
- * Google itself is mocked: spied on the package namespace, as in `googleOAuthExchange`.
+ * Google itself is mocked: spied on the package namespace, as in `googleOAuthExchange`. Provisioning
+ * a new calendar with these readers is in `googleCalendarWrites.integration.spec.ts`, on the fake.
  */
 
 import { describe, it, expect, beforeEach, afterEach, vi, type MockInstance } from 'vitest';
@@ -18,7 +19,6 @@ import type { PrismaClient } from '@luke/db';
 
 import { deleteConfig, getConfigOrDefault, saveConfig } from '../src/lib/configManager';
 import {
-  buildSyncContext,
   deleteGoogleCalendars,
   reconcileGoogleReaders,
 } from '../src/services/googleCalendarSync.service';
@@ -160,17 +160,6 @@ describe('access follows Luke', () => {
 
     expect(readersSentTo('gcal-FB')).toContain(late.email);
   });
-
-  it('provisions a new calendar with the same rule', async () => {
-    const { functionId: fnH } = await grantBrandAccess(prisma, { brandIds: [brandB], userIds: [member.id], label: 'H/B' });
-    vi.spyOn(calendar, 'createCalendar').mockResolvedValue({ id: 'gcal-new', summary: 'x' });
-
-    const ctx = await buildSyncContext(seasonCalendarB, prisma);
-    const binding = await ctx.getOrCreateBinding(fnH);
-
-    expect(binding).toMatchObject({ googleCalendarId: 'gcal-new', isProvisioned: true });
-    expect(readersSentTo('gcal-new')).toEqual([admin.email, member.email].sort());
-  });
 });
 
 describe('failures', () => {
@@ -188,20 +177,6 @@ describe('failures', () => {
     expect(readersSentTo('gcal-GB')).toBeDefined();
     expect(result).toMatchObject({ calendars: 2, failed: 1 });
     expect(logger.error).toHaveBeenCalledWith(expect.objectContaining({ bindingId: bindingFB }), expect.any(String));
-  });
-
-  it('a new calendar whose ACL cannot be reconciled is deleted, not bound', async () => {
-    const { functionId: fnH } = await grantBrandAccess(prisma, { brandIds: [brandB], userIds: [member.id], label: 'H/B' });
-    const refused = Object.assign(new Error('domain rule not pinned'), { code: 400 });
-    vi.spyOn(calendar, 'createCalendar').mockResolvedValue({ id: 'gcal-new', summary: 'x' });
-    vi.spyOn(calendar, 'deleteCalendar').mockResolvedValue(undefined);
-    syncReaders.mockRejectedValue(refused);
-
-    const ctx = await buildSyncContext(seasonCalendarB, prisma);
-
-    await expect(ctx.getOrCreateBinding(fnH)).rejects.toBe(refused);
-    expect(calendar.deleteCalendar).toHaveBeenCalledWith('gcal-new');
-    expect(await prisma.googleCalendarBinding.count({ where: { companyFunctionId: fnH } })).toBe(0);
   });
 
   it('a calendar deleted in Google is one warning, not an error on every pass', async () => {

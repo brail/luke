@@ -27,6 +27,7 @@ Google Cloud project, service account and Workspace configuration: [`docs/google
 | `generateOAuthUrl(clientId, clientSecret, redirectUri, state)` | function | Builds the Google consent URL with `access_type=offline` and `prompt=consent`, so a refresh token is returned every time, and carries the flow's `state`, which Google returns with the code |
 | `exchangeOAuthCode(clientId, clientSecret, redirectUri, code)` | function | Exchanges the authorization code for a refresh token and the authenticated account's email (`null` when Google's answer has none); throws `MissingRefreshTokenError` when Google returns no refresh token |
 | `MissingRefreshTokenError` | class | Thrown by `exchangeOAuthCode` when Google's answer carries no refresh token; the account has to be authorized again with consent |
+| `getGoogleIdentity()` | function | Luke's Google identity: the active client's primary calendar id, lower-cased — the `dataOwner` Google reports on every calendar the identity creates. Read once per client build through `withRetry`; a failed read is not kept |
 
 ### Calendars and ACL
 
@@ -34,6 +35,9 @@ Google Cloud project, service account and Workspace configuration: [`docs/google
 |--------|------|-------------|
 | `buildCalendarSummary(brandCode, seasonCode, sectionLabel)` | function | Composes the calendar display name — `Luke • {brand} • {season} • {section}` |
 | `createCalendar(summary, description?)` / `deleteCalendar(id)` | function | Creates a Google Calendar, returning `{ id, summary }` and throwing when the API returns no id, and permanently deletes one, idempotent on a 404 or 410 |
+| `calendarToken(token)` / `parseCalendarToken(description)` | function | Writes and reads the description of a calendar Luke provisions: a note, then `luke:<ownerTag>:<seasonCalendarId>:<functionId>`; `null` when there is no token |
+| `ownedByLuke(entry, identity, ownerTag)` | function | Whether a calendar is Luke's: its token carries the owner tag **and** its `dataOwner` is Luke's identity. Anything missing is not Luke's (ADR-054) |
+| `listOwnedCalendars()` | function | Every calendar the identity owns in its calendar list, hidden ones included, all pages; unfiltered |
 | `syncCalendarAcl(id, expectedEmails)` | function | Brings the calendar's ACL to what Luke grants from one read of every ACL page: the user-scoped `reader` rules become exactly `expectedEmails` (addresses compared ignoring case, a rule removed by its Google id; an expected reader who already holds a user `writer` or `owner` rule is left as is; an expected address not listed at all is looked up with `acl.get`, so an alias of an account that already reads keeps that rule — matched by `etag` — instead of being inserted again) and the Workspace `domain:` rule is pinned to `freeBusyReader`. Inserts send Google's share email (`sendNotifications: true`). Each reader change runs on its own, so one refusal does not stop the rest, and a lookup in doubt never suspends a removal; a refused domain downgrade is thrown. Returns `AclSyncResult` — counts, the addresses inserted, the refused or unresolved changes, and the rules it does not manage (see Key Concepts) |
 | `googleErrorStatus(err)` | function | HTTP status of a Google API error, `undefined` for a network error |
 | `withRetry(fn, maxAttempts?)` | function | The package's only retry layer (see Key Concepts) |
@@ -42,7 +46,8 @@ Google Cloud project, service account and Workspace configuration: [`docs/google
 
 | Symbol | Type | Description |
 |--------|------|-------------|
-| `createEvent(calendarId, input)` | function | Creates an event from an `EventInput` and returns its Google event id |
+| `createEvent(calendarId, eventId, input)` | function | Creates an event under the id the caller chose; Google answers 409 `duplicate` when the id is taken, a deleted event's included |
+| `googleEventIdFor(ownerTag, eventId, functionId, generation)` / `GOOGLE_EVENT_ID_GENERATIONS` | function / constant | The id of a pair's copy, generation 0 to 7: hex SHA-256, stable across runs, inside Google's id alphabet |
 | `updateEvent(calendarId, eventId, input)` | function | Replaces the whole event body — this is an `events.update`, not a patch |
 | `deleteEvent(calendarId, eventId)` | function | Deletes an event; idempotent on a 410, or a 404 while its calendar still answers, so a re-run, or an event deleted by hand on Google, succeeds. A 404 for a calendar the caller can no longer reach is rethrown |
 
@@ -50,7 +55,8 @@ Google Cloud project, service account and Workspace configuration: [`docs/google
 
 | Symbol | Type | Description |
 |--------|------|-------------|
-| `syncMilestone(milestone, ctx)` | function | Reconciles one milestone across every calendar named in `visibilityFunctionIds`: creates, updates in place (recreating an event deleted on Google, which answers the update with 404 or 410), skips on an unchanged content hash, and deletes the events of functions that left the list or of a milestone no longer published externally. Returns whether it called Google, so a caller tells a sync that reached Google from one with nothing to change |
+| `syncMilestone(milestone, ctx)` | function | Reconciles one milestone across every calendar named in `visibilityFunctionIds`: writes each copy under its pair's id series (see Key Concepts), updates in place, moves a mapping that sits in another calendar than the pair's binding, skips on an unchanged content hash, does not write a cancelled milestone that has no copy, deletes a copy whose Luke event was deleted meanwhile (`upsertMapping` answers `false`), and deletes the events of functions that left the list or of a milestone no longer published externally. Returns whether it called Google, so a caller tells a sync that reached Google from one with nothing to change |
+| `GoogleEventIdsExhaustedError` | class | Thrown when every generation of a pair's id is refused: a permanent failure, reported |
 | `computeContentHash(milestone)` | function | First 32 hex characters of a SHA-256 over the fields that reach the Google event, with `visibilityFunctionIds` sorted so the hash does not move with array order |
 
 ### iCal
@@ -65,9 +71,9 @@ Google Cloud project, service account and Workspace configuration: [`docs/google
 |--------|------|-------------|
 | `CalendarConfig` | type | Discriminated union on `mode`: `service_account` (email, private key, optional impersonation) or `oauth_user` (client id, secret, refresh token) — both carrying `workspaceDomain` |
 | `GoogleCalendarClient` | type | Alias for the googleapis `calendar_v3.Calendar` instance |
-| `EventInput` | type | The event body the package writes: title, optional description, `startAt`/`endAt`, `allDay`, and `confirmed` \| `cancelled` |
+| `EventInput` | type | The event body the package writes: title, optional description, `startAt`/`endAt`, `allDay`, the `labels` every write carries (`lukeOwner`, `lukeEvent`, `lukeFunction`, `lukeHash`), and `confirmed` \| `cancelled` |
 | `MilestoneForSync` | type | The milestone fields the engine needs — including `publishExternally`, `visibilityFunctionIds` and `planningGroupName`, whose initials prefix the Google event title |
-| `SyncContext` | type | Every database read and write the engine performs, injected as callbacks: `getOrCreateBinding`, `getMappings`, `upsertMapping`, `deleteMapping`, plus the brand and season codes |
+| `SyncContext` | type | Every database read and write the engine performs, injected as callbacks: `getOrCreateBinding`, `getMappings`, `upsertMapping` (`false` when the Luke event no longer exists), `deleteMapping`, plus the brand and season codes, the instance's `ownerTag` and a `logger` for warnings |
 | `GoogleCalendarBindingRecord` / `GoogleEventMappingRecord` | type | The persisted section → calendar binding, and the per-function milestone → event mapping that carries the stored `contentHash` |
 | `ICalMilestone` | type | The narrower milestone shape the iCal generator consumes |
 <!-- luke-docs:end:exports -->
@@ -77,7 +83,8 @@ Google Cloud project, service account and Workspace configuration: [`docs/google
 <!-- luke-docs:start:concepts -->
 - **Nothing is imported from `apps/api`, and nothing from Prisma.** The only workspace dependency is `@luke/core`; the runtime dependencies are `googleapis` and `ical-generator`. Every database read and write the sync engine needs arrives as a callback on `SyncContext`, which is what keeps the engine pure and unit-testable without a database.
 - **The client is a per-process singleton, and it must be initialised first.** `createGoogleCalendarClient` stores the configuration and every other function resolves the client through an internal `getClient()` that throws when it was never called. `apps/api` re-reads the `integrations.google.*` AppConfig keys and calls it at the start of each sync run: an unchanged configuration keeps the active client and its access token, a changed one replaces it.
-- **Idempotence comes from a stored content hash, not from reading Google back.** `syncMilestone` compares `computeContentHash(milestone)` against the hash saved on the mapping and skips the calendar entirely when they match, so a re-run costs no Google write. The hash covers the group-initials prefix actually rendered into the title, so renaming a planning group is a real change and does re-sync.
+- **Every write is idempotent and labelled (ADR-054).** A copy's id is `googleEventIdFor(ownerTag, eventId, functionId, n)`, so a create whose answer was lost, or two syncs racing, end in one event: an insert answered 409 `duplicate` is an update of the existing id, and an id Google refuses but no longer has moves to the next generation, up to 8. Each write carries private extended properties naming its owner tag, event, function and hash. A provisioned calendar carries `luke:<ownerTag>:<seasonCalendarId>:<functionId>` in its description and counts as Luke's only when Google also reports Luke's identity as its `dataOwner` (`ownedByLuke`).
+- **Skipping comes from a stored content hash, not from reading Google back.** `syncMilestone` compares `computeContentHash(milestone)` against the hash saved on the mapping and skips the calendar entirely when they match, so a re-run costs no Google write. The hash covers the group-initials prefix actually rendered into the title, so renaming a planning group is a real change and does re-sync.
 - **One calendar per company function, one mapping per milestone and function.** A milestone fans out to every calendar in `visibilityFunctionIds`, and the binding for a function is provisioned on first use. Dropping a function from that list is a deletion: the run removes the Google event and the mapping for it, exactly as setting `publishExternally` to false does.
 - **The domain ACL rule has to be pinned down explicitly.** Google auto-creates a `domain:<workspaceDomain>` rule on every calendar made inside a Workspace, inherited from the org's default sharing setting, and Google applies the *most permissive* rule matching a user — so an org default of "edit" would silently override the per-user `reader` grants. `syncCalendarAcl` downgrades it to `freeBusyReader` on every call, at provisioning and on every reader reconcile; nothing changes when no domain rule exists or it is already read-only.
 - **Luke manages only user-scoped `reader` rules** (and pins the domain rule). `syncCalendarAcl` never changes any other rule; it returns them in `unmanaged` for the caller to report, and leaves removing access Luke never granted to the Workspace admin. Which rules count is documented on `unmanagedRules` in `src/google/acl.ts`.

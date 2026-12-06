@@ -34,6 +34,8 @@ export type GoogleCalendarClient = calendar_v3.Calendar;
 
 let _client: GoogleCalendarClient | null = null;
 let _config: CalendarConfig | null = null;
+/** Luke's Google identity for the active client (`getGoogleIdentity`), read once per client build. */
+let _identity: Promise<string> | null = null;
 /** Test seam (`setGoogleFetchImplementation`): the fetch every Google request goes through. */
 let _fetchImplementation: typeof fetch | undefined;
 
@@ -100,6 +102,7 @@ export function createGoogleCalendarClient(config: CalendarConfig): GoogleCalend
   if (!_config || !isDeepStrictEqual(_config, config)) {
     _config = config;
     _client = null;
+    _identity = null;
   }
   return getClient();
 }
@@ -112,6 +115,7 @@ export function createGoogleCalendarClient(config: CalendarConfig): GoogleCalend
 export function setGoogleFetchImplementation(fetchImplementation: typeof fetch | undefined): void {
   _fetchImplementation = fetchImplementation;
   _client = null;
+  _identity = null;
 }
 
 /**
@@ -124,6 +128,27 @@ export function getClient(): GoogleCalendarClient {
   if (!_config) throw new Error('GoogleCalendarClient not initialised — call createGoogleCalendarClient first');
   _client = buildCalendarClientFromConfig(_config);
   return _client;
+}
+
+/**
+ * Luke's Google identity: the id of the active client's primary calendar, lower-cased — what Google
+ * reports as `dataOwner` of every calendar this identity creates (K1a0, P5). Read once per client
+ * build, through `withRetry`; a failed read is not kept, so the next call reads again.
+ *
+ * @throws When Google does not answer with an id: nothing may be treated as Luke's then.
+ */
+export function getGoogleIdentity(): Promise<string> {
+  const client = getClient();
+  _identity ??= withRetry(() => client.calendars.get({ calendarId: 'primary' }))
+    .then(({ data }) => {
+      if (!data.id) throw new Error('Google returned no id for the primary calendar');
+      return data.id.toLowerCase();
+    })
+    .catch((err: unknown) => {
+      _identity = null;
+      throw err;
+    });
+  return _identity;
 }
 
 /**

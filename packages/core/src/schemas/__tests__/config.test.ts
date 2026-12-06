@@ -348,6 +348,14 @@ describe('the generic config router has one set of key rules', () => {
     expect(isUndeletableConfigKey('app.baseUrl')).toBe(true);
     expect(isUndeletableConfigKey('security.password.minLength')).toBe(false);
   });
+
+  it('protects the Google owner tag, a UUID whose replacement would disown Luke\'s calendars (ADR-054)', () => {
+    expect(isUndeletableConfigKey('integrations.google.ownerTag')).toBe(true);
+    const schema = AppConfigRegistry['integrations.google.ownerTag'];
+    expect(schema.safeParse('3f2c1a4e-9b7d-4e21-8c3a-1d2e3f4a5b6c').success).toBe(true);
+    expect(schema.safeParse('not-a-uuid').success).toBe(false);
+    expect(schema.safeParse('').success).toBe(false);
+  });
 });
 
 describe('the encryption decision', () => {

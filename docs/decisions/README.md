@@ -69,6 +69,7 @@ Decisions in force, by area ([ADR-047](047-documentation-architecture-decisions-
 | [050](050-outbound-boundary-audit-addresses-only-with-users-read.md) | Outbound Boundary: Audit Addresses Only With users:read | Accepted |
 | [051](051-request-limits-per-user-and-per-address-in-three-lanes.md) | Request Limits: Per User and Per Address, in Three Lanes | Accepted |
 | [052](052-session-revocation-pushed-and-one-sign-out-signal.md) | Session Revocation: Pushed at Once, with One Sign-Out Signal | Accepted |
+| [054](054-google-calendar-sync-owned-labelled-and-convergent.md) | Google Calendar Sync: Owned, Labelled and Convergent | Accepted |
 
 _Last updated: 2026-11-25_
 <!-- luke-docs:end:adr-index -->

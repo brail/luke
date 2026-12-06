@@ -6,7 +6,8 @@
  * of the same server, neutralized there, and dumped again; only that dump reaches the live
  * `pg_restore`. In the staging copy:
  * - the outbound families (`OUTBOUND_CONFIG_PREFIXES`: mail, NAV, Google, GitHub, LDAP) are removed;
- * - the instance's own storage, base URL and legacy NextAuth secret replace the backup's, rows copied
+ * - the instance's own storage, base URL, legacy NextAuth secret and Google owner tag replace the
+ *   backup's (so the RC never writes to Google as production), rows copied
  *   as stored (same master key, so the ciphertext stays readable); a key this instance lacks stays absent;
  * - production's Google calendar and event ids are removed;
  * - `ldap-only` becomes `local-only` (LDAP is gone; owner decision 2026-11-30); other strategies stay;
@@ -48,7 +49,7 @@ export const INSTANCE_CONFIG_PREFIXES = ['storage.'] as const satisfies readonly
  * declared restored as is, in the spec (`backupRestoreNonProduction.integration.spec.ts`): a new key
  * fails it until someone decides whether it reaches outside systems.
  */
-export const INSTANCE_CONFIG_KEYS = ['app.baseUrl', 'auth.nextAuthSecret'] as const satisfies readonly AppConfigKey[];
+export const INSTANCE_CONFIG_KEYS = ['app.baseUrl', 'auth.nextAuthSecret', 'integrations.google.ownerTag'] as const satisfies readonly AppConfigKey[];
 
 /** The staging database's name: one at a time, under the restore's own `claim`. */
 export const RESTORE_STAGING_DATABASE = 'luke_restore_staging';
