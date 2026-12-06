@@ -1230,6 +1230,18 @@ test that mounts a library no earlier browser test mounted lists it in `optimize
 the push, and the suite runs once with `apps/web/node_modules/.vite` moved aside, which is what CI
 sees.
 
+### A new tRPC procedure on a page runs the whole browser suite before the push (2026-12-06)
+
+**What happened.** K1a2b (`37a7c878`) added `getHeldDeletions` and `confirmCleanup` to the Google
+settings page. I ran only the browser tests next to the new component
+(`settings/google/__browser__`). `settings/__browser__/unreadableConfig.browser.test.tsx` renders
+the same page with a hand-written tRPC mock, which lacked the two procedures: `Browser Component
+Tests` failed with `Cannot read properties of undefined (reading 'useQuery')` (run 47685423322).
+
+**Rule.** A change that adds or renames a tRPC call in a page or a shared component runs
+`pnpm -C apps/web test:browser` in full before the push, not a folder: page-level browser tests mock
+tRPC by hand, and any of them may render that page.
+
 ### A long local suite runs under `caffeinate -i -s` — enforced by `scripts/stay-awake.sh` (2026-10-04, 2026-11-14, 2026-11-15)
 
 **What happened.** During block D an integration run froze from 18:45 to 18:49:
