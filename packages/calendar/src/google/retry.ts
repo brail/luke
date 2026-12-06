@@ -27,7 +27,7 @@ export function isGoneError(err: unknown): boolean {
  * Whether a retry can change the answer: a network error or timeout (no status), 408, 429, 5xx, or
  * a 403 whose reason is a rate limit. Any other 4xx is a refusal.
  */
-function isRetryableGoogleError(err: unknown): boolean {
+export function isRetryableGoogleError(err: unknown): boolean {
   const status = googleErrorStatus(err);
   if (status === undefined || status === 408 || status === 429 || status >= 500) return true;
   if (status !== 403) return false;

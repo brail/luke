@@ -61,11 +61,61 @@ async function writeFrom(
   throw new GoogleEventIdsExhaustedError(`Every Google event id generation is used for ${input.labels.lukeEvent}/${input.labels.lukeFunction}`);
 }
 
+/** The functions whose calendars should show `milestone`: none unless it is published externally. */
+export function desiredFunctionIds(milestone: MilestoneForSync): string[] {
+  return milestone.publishExternally ? milestone.visibilityFunctionIds : [];
+}
+
 /**
- * Syncs a single milestone to all Google Calendars it should appear in.
+ * The mappings of `milestone` whose copy no Google calendar should show any more: unpublished, or
+ * a function that left its visibility. Deleting them is the caller's (one choke point for every
+ * deletion a diff decides); `syncMilestone` only writes.
+ */
+export function undesiredMappings(
+  milestone: MilestoneForSync,
+  mappings: GoogleEventMappingRecord[]
+): GoogleEventMappingRecord[] {
+  const desired = new Set(desiredFunctionIds(milestone));
+  return mappings.filter(m => !desired.has(m.companyFunctionId));
+}
+
+/**
+ * Whether `syncMilestone` has anything to write, decided without Google: a desired pair with no
+ * provisioned binding (`boundCalendarIds` misses it), no mapping (unless cancelled), a mapping in
+ * another calendar than the binding (stale), or a recorded hash that differs.
+ */
+export function needsWrite(
+  milestone: MilestoneForSync,
+  mappings: GoogleEventMappingRecord[],
+  boundCalendarIds: ReadonlyMap<string, string>
+): boolean {
+  const contentHash = computeContentHash(milestone);
+  const mappingByFunctionId = new Map(mappings.map(m => [m.companyFunctionId, m]));
+  return desiredFunctionIds(milestone).some(functionId =>
+    pairNeedsWrite(mappingByFunctionId.get(functionId), boundCalendarIds.get(functionId), contentHash, milestone.cancelled)
+  );
+}
+
+/**
+ * The one decision `needsWrite` and `syncMilestone` share, for one (milestone, function) pair: a
+ * pair with no copy is written unless cancelled; one with a copy, when the copy sits in another
+ * calendar than the pair's binding (`undefined`: none yet) or carries another content hash.
+ */
+function pairNeedsWrite(
+  existing: GoogleEventMappingRecord | undefined,
+  boundCalendarId: string | undefined,
+  contentHash: string,
+  cancelled: boolean
+): boolean {
+  if (!existing) return !cancelled;
+  return existing.googleCalendarId !== boundCalendarId || existing.contentHash !== contentHash;
+}
+
+/**
+ * Writes a single milestone to every Google Calendar it should appear in (`desiredFunctionIds`).
+ * Copies no calendar should show any more are left to the caller (`undesiredMappings`).
  *
- * For each company function in `milestone.visibilityFunctionIds`:
- * - If `publishExternally` is `false`: deletes the existing Google event and mapping if present.
+ * For each desired function:
  * - A cancelled milestone with no mapping is not written: nobody needs to see it.
  * - A mapping in another calendar than the pair's binding (stale) is moved: the old copy is
  *   deleted, best effort, and the event written in the bound calendar, whatever the hash says.
@@ -75,13 +125,13 @@ async function writeFrom(
  * - The mapping is stored after Google. If the Luke event was deleted meanwhile, the copy just
  *   written is deleted and the sync stops there.
  *
- * Also removes mappings for company functions that are no longer in the visibility list.
  * All Google API calls go through `withRetry` (network errors and timeouts, 408, 5xx and rate limits).
  *
  * @param milestone - Milestone data and its target function ids
  * @param ctx - Database I/O context (bindings, mappings, brand/season metadata, owner tag)
- * @returns Whether an event was created, updated or deleted on Google: a sync with nothing to
- *   change calls no Google API, so it says nothing about whether Google accepts Luke's requests
+ * @returns Whether an event was written on Google (or a copy just written deleted again): a sync
+ *   with nothing to change calls no Google API, so it says nothing about whether Google accepts
+ *   Luke's requests
  */
 export async function syncMilestone(milestone: MilestoneForSync, ctx: SyncContext): Promise<boolean> {
   const contentHash = computeContentHash(milestone);
@@ -90,21 +140,13 @@ export async function syncMilestone(milestone: MilestoneForSync, ctx: SyncContex
   const existingMappings = await ctx.getMappings(milestone.id);
   const mappingByFunctionId = new Map(existingMappings.map(m => [m.companyFunctionId, m]));
 
-  for (const companyFunctionId of milestone.visibilityFunctionIds) {
+  for (const companyFunctionId of desiredFunctionIds(milestone)) {
     const existing = mappingByFunctionId.get(companyFunctionId);
-    if (!milestone.publishExternally) {
-      if (existing) {
-        await withRetry(() => deleteEvent(existing.googleCalendarId, existing.googleEventId));
-        calledGoogle = true;
-        await ctx.deleteMapping(milestone.id, companyFunctionId);
-      }
-      continue;
-    }
     if (!existing && milestone.cancelled) continue;
 
     const binding = await ctx.getOrCreateBinding(companyFunctionId);
+    if (!pairNeedsWrite(existing, binding.googleCalendarId, contentHash, milestone.cancelled)) continue;
     const stale = existing !== undefined && existing.googleCalendarId !== binding.googleCalendarId;
-    if (existing && !stale && existing.contentHash === contentHash) continue;
 
     const idFor = (generation: number) => googleEventIdFor(ctx.ownerTag, milestone.id, companyFunctionId, generation);
     const eventInput: EventInput = {
@@ -136,16 +178,6 @@ export async function syncMilestone(milestone: MilestoneForSync, ctx: SyncContex
     if (!mapped) {
       await withRetry(() => deleteEvent(binding.googleCalendarId, googleEventId));
       return true;
-    }
-  }
-
-  // Remove mappings for functions no longer in visibilityFunctionIds
-  const visibleSet = new Set(milestone.visibilityFunctionIds);
-  for (const [companyFunctionId, mapping] of mappingByFunctionId) {
-    if (!visibleSet.has(companyFunctionId)) {
-      await withRetry(() => deleteEvent(mapping.googleCalendarId, mapping.googleEventId));
-      calledGoogle = true;
-      await ctx.deleteMapping(milestone.id, companyFunctionId);
     }
   }
   return calledGoogle;

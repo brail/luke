@@ -17,14 +17,16 @@ import {
   GOOGLE_EVENT_ID_GENERATIONS,
   GoogleEventIdsExhaustedError,
   setGoogleFetchImplementation,
+  syncMilestone,
 } from '@luke/calendar';
+import { planningGroupName } from '@luke/core';
 import type { PrismaClient } from '@luke/db';
 
 import { getConfig, saveConfigs } from '../src/lib/configManager';
 import {
   buildSyncContext,
   ensureGoogleOwnerTag,
-  syncOneMilestone,
+  getConfiguredGoogleClient,
 } from '../src/services/googleCalendarSync.service';
 
 import { createCallerAs, createTestUser, setupTestDb } from './helpers';
@@ -34,6 +36,24 @@ import { createFakeGoogle, testServiceAccountKey, type FakeCalendar, type FakeGo
 const logger = { info: vi.fn(), warn: vi.fn(), error: vi.fn() };
 
 const OWNER_TAG_KEY = 'integrations.google.ownerTag';
+
+/**
+ * One write of an event through the engine, with no lock and no queue: what two instances, or a
+ * runner whose lease lapsed mid-write, do. The writes alone must hold the guarantees below.
+ */
+async function syncOne(eventId: string): Promise<void> {
+  const m = await prisma.calendarEvent.findUniqueOrThrow({
+    where: { id: eventId },
+    include: { visibilities: { select: { functionId: true } }, planningGroup: { select: { name: true } } },
+  });
+  await getConfiguredGoogleClient(prisma);
+  const ctx = await buildSyncContext(m.calendarId, prisma, logger);
+  await syncMilestone({
+    id: m.id, title: m.title, description: m.description, startAt: m.startAt, endAt: m.endAt, allDay: m.allDay,
+    cancelled: !!m.cancelledAt, publishExternally: m.publishExternally,
+    visibilityFunctionIds: m.visibilities.map(v => v.functionId), planningGroupName: planningGroupName(m.planningGroup),
+  }, ctx);
+}
 
 let prisma: PrismaClient;
 let google: FakeGoogle;
@@ -145,7 +165,7 @@ describe('events (G1, G2, G5, G13)', () => {
   it('G1: two concurrent syncs of one event make one Google event and one calendar', async () => {
     const event = await newEvent();
 
-    await Promise.all([syncOneMilestone(event.id, prisma, logger), syncOneMilestone(event.id, prisma, logger)]);
+    await Promise.all([syncOne(event.id), syncOne(event.id)]);
 
     expect(liveEvents()).toEqual([{ calendarId: (await bindingOf())!.googleCalendarId, id: googleEventIdFor(await ownerTag(), event.id, fnId, 0) }]);
     expect(google.calendars.size).toBe(1);
@@ -155,9 +175,9 @@ describe('events (G1, G2, G5, G13)', () => {
     const event = await newEvent();
     google.loseAnswer('POST', /\/events$/, 3);
 
-    await expect(syncOneMilestone(event.id, prisma, logger)).rejects.toThrow();
+    await expect(syncOne(event.id)).rejects.toThrow();
     expect(await prisma.googleEventMapping.count()).toBe(0);
-    await syncOneMilestone(event.id, prisma, logger);
+    await syncOne(event.id);
 
     const id = googleEventIdFor(await ownerTag(), event.id, fnId, 0);
     expect(liveEvents().map(e => e.id)).toEqual([id]);
@@ -180,9 +200,9 @@ describe('events (G1, G2, G5, G13)', () => {
       }
       return google.fetch(input, init);
     });
-    await expect(syncOneMilestone(event.id, prisma, logger)).rejects.toThrow();
+    await expect(syncOne(event.id)).rejects.toThrow();
     setGoogleFetchImplementation(google.fetch);
-    await syncOneMilestone(event.id, prisma, logger);
+    await syncOne(event.id);
 
     expect(liveEvents().map(e => e.id).sort()).toEqual([googleEventIdFor(tag, event.id, fnId, 0), idB].sort());
     expect(await prisma.googleEventMapping.count()).toBe(2);
@@ -199,7 +219,7 @@ describe('events (G1, G2, G5, G13)', () => {
     });
 
     // The sync read the event before it was deleted: it writes it, then cannot map it.
-    await syncOneMilestone(event.id, prisma, logger);
+    await syncOne(event.id);
 
     expect(liveEvents()).toEqual([]);
     expect(await prisma.googleEventMapping.count()).toBe(0);
@@ -211,7 +231,7 @@ describe('events (G1, G2, G5, G13)', () => {
     const calendar = await ownedCalendar();
     google.purgeEvent(calendar.id, googleEventIdFor(tag, event.id, fnId, 0));
 
-    await syncOneMilestone(event.id, prisma, logger);
+    await syncOne(event.id);
 
     const id1 = googleEventIdFor(tag, event.id, fnId, 1);
     expect(liveEvents()).toEqual([{ calendarId: calendar.id, id: id1 }]);
@@ -227,7 +247,7 @@ describe('events (G1, G2, G5, G13)', () => {
     const id2 = googleEventIdFor(tag, event.id, fnId, 2);
     calendar.events.set(id2, { id: id2, etag: '"1"', body: { status: 'confirmed', summary: 'old' } });
 
-    await syncOneMilestone(event.id, prisma, logger);
+    await syncOne(event.id);
 
     expect(liveEvents()).toEqual([{ calendarId: calendar.id, id: id2 }]);
     expect(calendar.events.get(id2)!.body.summary).not.toBe('old');
@@ -239,7 +259,7 @@ describe('events (G1, G2, G5, G13)', () => {
     const calendar = await ownedCalendar();
     for (let n = 0; n < GOOGLE_EVENT_ID_GENERATIONS; n++) google.purgeEvent(calendar.id, googleEventIdFor(tag, event.id, fnId, n));
 
-    await expect(syncOneMilestone(event.id, prisma, logger)).rejects.toBeInstanceOf(GoogleEventIdsExhaustedError);
+    await expect(syncOne(event.id)).rejects.toBeInstanceOf(GoogleEventIdsExhaustedError);
     expect(liveEvents()).toEqual([]);
   });
 });
@@ -251,7 +271,7 @@ describe('stale mappings (G12)', () => {
     const bound = await ownedCalendar();
     const pair = { seasonCalendarId: place.calendarId, companyFunctionId: fnId };
     await prisma.googleCalendarBinding.create({ data: { ...pair, googleCalendarId: oldCalendarId, isProvisioned: true } });
-    await syncOneMilestone(event.id, prisma, logger);
+    await syncOne(event.id);
     await prisma.googleCalendarBinding.update({ where: { seasonCalendarId_companyFunctionId: pair }, data: { googleCalendarId: bound.id } });
     return { event, bound };
   }
@@ -260,7 +280,7 @@ describe('stale mappings (G12)', () => {
     const old = await ownedCalendar();
     const { event, bound } = await staleSetup(old.id);
 
-    await syncOneMilestone(event.id, prisma, logger);
+    await syncOne(event.id);
 
     expect(liveEvents().map(e => e.calendarId)).toEqual([bound.id]);
     expect((await prisma.googleEventMapping.findFirstOrThrow()).googleCalendarId).toBe(bound.id);
@@ -271,7 +291,7 @@ describe('stale mappings (G12)', () => {
     const { event, bound } = await staleSetup(old.id);
     google.calendars.delete(old.id);
 
-    await syncOneMilestone(event.id, prisma, logger);
+    await syncOne(event.id);
 
     expect(liveEvents().map(e => e.calendarId)).toEqual([bound.id]);
     expect(logger.warn).toHaveBeenCalledWith(expect.objectContaining({ googleCalendarId: old.id }), expect.any(String));

@@ -156,14 +156,17 @@ export default function CalendarPage() {
 
   const triggerSyncMutation = trpc.seasonCalendar.triggerSync.useMutation({
     onSuccess: data => {
-      if (data.errors > 0) {
+      if (data.status === 'queued') {
+        toast.info('Sincronizzazione già in corso: le modifiche saranno pubblicate a breve');
+      } else if (data.errors > 0) {
         toast.error(`Sincronizzazione completata con errori: ${data.synced} ok, ${data.errors} falliti`);
       } else {
         toast.success(`Sincronizzazione completata: ${data.synced} evento/i sincronizzati`);
       }
       refetchAfterEventChange();
     },
-    onError: err => toast.error(getTrpcErrorMessage(err)),
+    // A restore or maintenance refuses the sync with its own reason (`CONFLICT`).
+    onError: err => toast.error(getTrpcErrorMessage(err, { CONFLICT: true })),
   });
 
   const updateEventMutation = trpc.seasonCalendar.updateMilestone.useMutation({

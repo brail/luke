@@ -55,6 +55,8 @@ const runningHere = new Set<SchedulerName>();
  * and can run concurrently with each other — a single shared name would serialize them even
  * within one process) — derived from `navSyncScheduler.ts`'s own `Entity` type rather than
  * listed out by hand, so a future entity added there can't silently miss a lock name here.
+ * `google-sync` is the Google Calendar sweep; `google-sync:<seasonCalendarId>` is one calendar's
+ * pass, taken by the sweep and by a change's own sync alike (#110).
  */
 export type SchedulerName =
   | 'asset-derivatives'
@@ -62,6 +64,8 @@ export type SchedulerName =
   | 'calendar-digest'
   | 'feedback-sync'
   | 'google-readers'
+  | 'google-sync'
+  | `google-sync:${string}`
   | 'kimo-sync'
   | 'maintenance-mode'
   | 'milestone-deadline'

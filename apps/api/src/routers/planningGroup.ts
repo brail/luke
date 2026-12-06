@@ -22,6 +22,7 @@ import {
   resolveCalendarBrandAccess,
   resolvePlanningGroupBrandAccess,
 } from '../services/brandScope.service.js';
+import { requestGoogleSync } from '../services/googleCalendarSync.service.js';
 import {
   getOrCreateCalendar,
   createPlanningGroup,
@@ -79,10 +80,12 @@ export const planningGroupRouter = router({
     .use(withRateLimit('configMutations'))
     .input(z.object({ id: z.uuid() }).and(PlanningGroupInputSchema))
     .mutation(async ({ input, ctx }) => {
-      await resolvePlanningGroupBrandAccess(ctx, input.id);
+      const group = await resolvePlanningGroupBrandAccess(ctx, input.id);
 
       const result = await renamePlanningGroup(input.id, input.name, ctx.prisma);
       await logAudit(ctx, { action: 'PLANNING_GROUP_RENAME', targetType: 'PlanningGroup', targetId: input.id, result: 'SUCCESS', metadata: { name: input.name } });
+      // The group's name prefixes its events' titles on Google.
+      void requestGoogleSync(ctx.prisma, ctx.logger, group.calendarId, 'all');
       return result;
     }),
 

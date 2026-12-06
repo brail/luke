@@ -57,5 +57,4 @@ export interface SyncContext {
   getMappings: (milestoneId: string) => Promise<GoogleEventMappingRecord[]>;
   /** Stores the mapping; `false` when the Luke event no longer exists (deleted meanwhile). */
   upsertMapping: (mapping: Omit<GoogleEventMappingRecord, 'lastSyncedAt'>) => Promise<boolean>;
-  deleteMapping: (milestoneId: string, companyFunctionId: string) => Promise<void>;
 }

@@ -21,7 +21,7 @@ export {
   type OwnedCalendarEntry,
 } from './google/calendars.js';
 export { syncCalendarAcl, type AclSyncResult, type UnmanagedAclRule } from './google/acl.js';
-export { googleErrorStatus, withRetry } from './google/retry.js';
+export { googleErrorStatus, isRetryableGoogleError, withRetry } from './google/retry.js';
 export {
   createEvent,
   updateEvent,
@@ -31,7 +31,13 @@ export {
   type EventInput,
   type EventLabels,
 } from './google/events.js';
-export { syncMilestone, GoogleEventIdsExhaustedError } from './sync/engine.js';
+export {
+  desiredFunctionIds,
+  GoogleEventIdsExhaustedError,
+  needsWrite,
+  syncMilestone,
+  undesiredMappings,
+} from './sync/engine.js';
 export { computeContentHash } from './sync/hash.js';
 export type { MilestoneForSync, SyncContext, GoogleCalendarBindingRecord, GoogleEventMappingRecord } from './sync/types.js';
 export { generateIcal, type ICalMilestone } from './ical/generator.js';

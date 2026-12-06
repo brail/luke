@@ -117,3 +117,9 @@ Rejected alternatives:
   are told.
 - Each client build reads the primary calendar once. Each provisioning reads the owned calendar
   list once.
+
+## Errata
+
+Appended under [ADR-030](030-documentation-architecture-canonical-language-and-historical-records.md); the sections above are unchanged.
+
+- **2026-12-06 — Decision, Convergence, "until then the per-event sync above runs on the existing callers".** K1a2a (#110) replaced the per-event sync on those callers: a change asks for a pass over its calendar, a 10-minute sweep passes over the calendars, and the deletions a pass decides go through one choke point that re-reads maintenance. The threshold brake and the comparison with what Google holds land in K1a2b and K1a3.

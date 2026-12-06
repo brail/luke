@@ -694,12 +694,12 @@ holds the lock on its own connection, proves the other side waits on it, commits
 and checks what the waiter did; holding a parent and then a child in `meanwhile` proves the lock
 order, since a writer that took them the other way round would deadlock.
 
-Backup work and restores are kept apart in the API process, not in the database
-(`src/lib/backup/exclusion.ts`, #308): `pg_restore` replaces any lock kept there.
+Backup work and Google Calendar sync (#110) are kept apart from restores in the API process, not in
+the database (`src/lib/backup/exclusion.ts`, #308): `pg_restore` replaces any lock kept there.
 
 ### All-day event dates
 
-An all-day event is stored at the UTC midnight of its date. The API refuses any write that would leave an all-day row off midnight — moving only one end of a row already stored that way included — and refuses to clone one; older clients wrote the local midnight of whoever entered the event. `db:fix-allday-dates` rereads every all-day row in `Europe/Rome` and moves it to the UTC midnight of that day — the day a user in Rome picked, wrong only for a row entered from another zone — then resyncs the affected Google calendars (`--no-sync` skips that). Read the `--dry-run` list before applying it, and run it before users edit on a web that reads the stored date: changing such a row's dates in the event form writes the dates it shows, a day early for a row entered in Rome; a save that leaves them alone keeps them. The image pins `TZ=UTC`, so in the API container the compiled script takes the zone on its own command line:
+An all-day event is stored at the UTC midnight of its date. The API refuses any write that would leave an all-day row off midnight — moving only one end of a row already stored that way included — and refuses to clone one; older clients wrote the local midnight of whoever entered the event. `db:fix-allday-dates` rereads every all-day row in `Europe/Rome` and moves it to the UTC midnight of that day — the day a user in Rome picked, wrong only for a row entered from another zone — then resyncs the affected Google calendars (`--no-sync` skips that); run it outside a restore, and a calendar with a pass already running, or under maintenance, is published by the sweep instead. Read the `--dry-run` list before applying it, and run it before users edit on a web that reads the stored date: changing such a row's dates in the event form writes the dates it shows, a day early for a row entered in Rome; a save that leaves them alone keeps them. The image pins `TZ=UTC`, so in the API container the compiled script takes the zone on its own command line:
 
 ```bash
 pnpm --filter @luke/api db:fix-allday-dates --dry-run                        # development

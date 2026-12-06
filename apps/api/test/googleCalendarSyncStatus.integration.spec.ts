@@ -20,9 +20,9 @@ import {
   deleteGoogleCopies,
   ensureGoogleOwnerTag,
   getConfiguredGoogleClient,
-  reconcileCalendar,
   reconcileGoogleReaders,
-  syncOneMilestone,
+  requestGoogleSync,
+  syncCalendarNow,
 } from '../src/services/googleCalendarSync.service';
 
 import { createCallerAs, createTestUser, setupTestDb } from './helpers';
@@ -65,6 +65,9 @@ async function newEvent(): Promise<string> {
   return event.id;
 }
 
+/** A change's own sync, awaited: it never throws to the request that made the change. */
+const syncEvent = (eventId: string) => requestGoogleSync(prisma, logger, fixture.calendarId, [eventId]);
+
 async function newBinding(googleCalendarId: string, companyFunctionId = functionId) {
   await prisma.googleCalendarBinding.create({
     data: { seasonCalendarId: fixture.calendarId, companyFunctionId, googleCalendarId, isProvisioned: true },
@@ -99,8 +102,8 @@ describe('event sync', () => {
     vi.spyOn(calendar, 'syncMilestone').mockRejectedValue(refused());
     const eventId = await newEvent();
 
-    await expect(syncOneMilestone(eventId, prisma, logger)).rejects.toThrow('unauthorized_client');
-    await expect(syncOneMilestone(eventId, prisma, logger)).rejects.toThrow('unauthorized_client');
+    await syncEvent(eventId);
+    await syncEvent(eventId);
 
     expect(await status('events')).toMatchObject(failedWith('unauthorized_client'));
     const sent = await notices();
@@ -111,7 +114,7 @@ describe('event sync', () => {
   it('records a sync that reached Google as a success', async () => {
     vi.spyOn(calendar, 'syncMilestone').mockResolvedValue(true);
 
-    await syncOneMilestone(await newEvent(), prisma, logger);
+    await syncEvent(await newEvent());
 
     expect(await status('events')).toMatchObject(succeeded);
     expect(await notices()).toHaveLength(0);
@@ -120,7 +123,7 @@ describe('event sync', () => {
   it('records nothing for a sync that called no Google API', async () => {
     vi.spyOn(calendar, 'syncMilestone').mockResolvedValue(false);
 
-    await syncOneMilestone(await newEvent(), prisma, logger);
+    await syncEvent(await newEvent());
 
     expect(await status('events')).toBeNull();
   });
@@ -128,7 +131,7 @@ describe('event sync', () => {
   it('treats an event deleted before its sync as nothing to do', async () => {
     const sync = vi.spyOn(calendar, 'syncMilestone');
 
-    await expect(syncOneMilestone(randomUUID(), prisma, logger)).resolves.toBeUndefined();
+    await syncEvent(randomUUID());
 
     expect(sync).not.toHaveBeenCalled();
     expect(await status('events')).toBeNull();
@@ -138,7 +141,7 @@ describe('event sync', () => {
     await deleteConfig({ prisma }, 'integrations.google.serviceKey');
     const sync = vi.spyOn(calendar, 'syncMilestone');
 
-    await syncOneMilestone(await newEvent(), prisma, logger);
+    await syncEvent(await newEvent());
 
     expect(sync).not.toHaveBeenCalled();
     expect(await status('events')).toBeNull();
@@ -150,7 +153,7 @@ describe('event sync', () => {
       data: { value: 'not-a-ciphertext', isEncrypted: true },
     });
 
-    await expect(syncOneMilestone(await newEvent(), prisma, logger)).rejects.toThrow();
+    await syncEvent(await newEvent());
 
     expect(await status('events')).toMatchObject({ lastSuccessAt: null, lastErrorAt: expect.any(Date) });
     expect(await notices()).toHaveLength(1);
@@ -161,21 +164,21 @@ describe('event sync', () => {
     const sync = vi.spyOn(calendar, 'syncMilestone').mockResolvedValue(true);
     const eventId = await newEvent();
 
-    await expect(syncOneMilestone(eventId, prisma, logger)).resolves.toBeUndefined();
+    await syncEvent(eventId);
     sync.mockRejectedValue(refused());
-    await expect(syncOneMilestone(eventId, prisma, logger)).rejects.toThrow('unauthorized_client');
+    await syncEvent(eventId);
 
     expect(logger.error).toHaveBeenCalled();
   });
 });
 
-describe('calendar reconcile', () => {
+describe('Sincronizza (syncCalendarNow)', () => {
   it('records a run with a failing event as a failure, not a success', async () => {
     await newEvent();
     await newEvent();
     vi.spyOn(calendar, 'syncMilestone').mockResolvedValueOnce(true).mockRejectedValueOnce(refused());
 
-    expect(await reconcileCalendar(fixture.calendarId, prisma, logger)).toEqual({ synced: 1, errors: 1 });
+    expect(await syncCalendarNow(prisma, logger, fixture.calendarId)).toEqual({ status: 'done', synced: 1, errors: 1 });
 
     expect(await status('events')).toMatchObject(failedWith('unauthorized_client'));
   });
@@ -184,11 +187,11 @@ describe('calendar reconcile', () => {
     await newEvent();
     const sync = vi.spyOn(calendar, 'syncMilestone').mockResolvedValue(false);
 
-    await reconcileCalendar(fixture.calendarId, prisma, logger);
+    await syncCalendarNow(prisma, logger, fixture.calendarId);
     expect(await status('events')).toBeNull();
 
     sync.mockResolvedValue(true);
-    await reconcileCalendar(fixture.calendarId, prisma, logger);
+    await syncCalendarNow(prisma, logger, fixture.calendarId);
     expect(await status('events')).toMatchObject(succeeded);
   });
 });
@@ -279,7 +282,7 @@ it('an events failure still notifies within the window of a readers failure', as
   vi.spyOn(calendar, 'syncMilestone').mockRejectedValue(refused());
 
   await reconcileGoogleReaders(prisma, logger);
-  await expect(syncOneMilestone(await newEvent(), prisma, logger)).rejects.toThrow();
+  await syncEvent(await newEvent());
 
   const titles = (await notices()).map(n => n.title);
   expect(titles).toHaveLength(2);
@@ -295,7 +298,7 @@ describe('integrations.google.getSyncStatus', () => {
     vi.spyOn(calendar, 'syncCalendarAcl').mockRejectedValue(googleError(500));
     vi.spyOn(calendar, 'syncMilestone').mockResolvedValue(true);
     await reconcileGoogleReaders(prisma, logger);
-    await syncOneMilestone(await newEvent(), prisma, logger);
+    await syncEvent(await newEvent());
 
     expect(await caller.integrations.google.getSyncStatus()).toEqual([
       { operation: 'events', ...succeeded },

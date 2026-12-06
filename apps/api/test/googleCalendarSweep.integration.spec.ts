@@ -1,0 +1,367 @@
+/**
+ * Google sync that converges (#110 K1a2a, ADR-054), against the in-memory Google of
+ * `fakeGoogle.ts`. A change asks for a pass over its calendar (`requestGoogleSync`), coalesced while
+ * one runs; the sweep (`syncAllCalendars`) passes over every calendar, so whatever a change's own
+ * sync missed reaches Google. A pass decides before calling Google, skips a refused event, stops on
+ * an outage, and tries last what failed last. Deletions a pass decides go through one choke point
+ * that re-reads maintenance past its cache; a restore and a sync exclude each other.
+ */
+
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+import { GOOGLE_EVENT_ID_GENERATIONS, googleEventIdFor, setGoogleFetchImplementation } from '@luke/calendar';
+import type { PrismaClient } from '@luke/db';
+
+import { claimRestore, GOOGLE_SYNC_RUNNING, RESTORE_RUNNING } from '../src/lib/backup/exclusion';
+import { saveConfig, saveConfigs } from '../src/lib/configManager';
+import { DEFAULT_STATE, isMaintenanceActive, MAINTENANCE_STATE_KEY, writeMaintenanceState } from '../src/lib/maintenanceMode';
+import {
+  ensureGoogleOwnerTag,
+  GOOGLE_SYNC_MAINTENANCE,
+  requestGoogleSync,
+  syncAllCalendars,
+  syncCalendarNow,
+} from '../src/services/googleCalendarSync.service';
+
+import { createCallerAs, createTestUser, setupTestDb } from './helpers';
+import { createCalendarFixture, createTestEvent, grantBrandAccess, type CalendarFixture } from './helpers/calendarFixture';
+import { createFakeGoogle, testServiceAccountKey, type FakeGoogle } from './helpers/fakeGoogle';
+
+const logger = { info: vi.fn(), warn: vi.fn(), error: vi.fn() };
+
+let prisma: PrismaClient;
+let google: FakeGoogle;
+let place: CalendarFixture;
+let fnId: string;
+
+beforeEach(async () => {
+  vi.clearAllMocks();
+  prisma = await setupTestDb();
+  google = createFakeGoogle();
+  setGoogleFetchImplementation(google.fetch);
+  await saveConfigs(prisma, [
+    { key: 'integrations.google.authMode', value: 'service_account' },
+    { key: 'integrations.google.domain', value: 'example.com' },
+    { key: 'integrations.google.calendarSync.enabled', value: 'true' },
+    { key: 'integrations.google.serviceEmail', value: google.identity },
+    { key: 'integrations.google.serviceKey', value: testServiceAccountKey(), encrypt: true },
+  ]);
+  await writeMaintenanceState(prisma, DEFAULT_STATE);
+  place = await createCalendarFixture(prisma, { prefix: 'GS' });
+  const { user } = await createTestUser('viewer');
+  ({ functionId: fnId } = await grantBrandAccess(prisma, { brandIds: [place.brandId], userIds: [user.id as string], label: 'GS' }));
+  await ensureGoogleOwnerTag(prisma, logger);
+});
+
+afterEach(() => setGoogleFetchImplementation(undefined));
+
+let day = 0;
+/** A published event visible to the test function, each one a day later than the previous. */
+const newEvent = (functionIds = [fnId]) =>
+  createTestEvent(prisma, place, functionIds, { startAt: new Date(Date.UTC(2099, 2, 1 + day++, 9)) });
+
+/** A change's own sync, awaited. */
+const kick = (eventIds: string[] | 'all') => requestGoogleSync(prisma, logger, place.calendarId, eventIds);
+
+const idOf = async (eventId: string, functionId = fnId, generation = 0) =>
+  googleEventIdFor(await ensureGoogleOwnerTag(prisma, logger), eventId, functionId, generation);
+
+/** Live (not cancelled) events on the fake Google, by id, across calendars. */
+const liveIds = () =>
+  [...google.calendars.values()].flatMap(c => [...c.events.values()].filter(e => e.body.status !== 'cancelled').map(e => e.id));
+
+const eventInserts = () => google.apiRequests('POST', /\/events$/).length;
+
+/** Runs `before` once, right before the first Google request matching `method` and `path`. */
+function beforeFirst(method: string, path: RegExp, before: () => Promise<void> | void) {
+  let done = false;
+  setGoogleFetchImplementation(async (input, init) => {
+    const url = new URL(input instanceof Request ? input.url : String(input));
+    if (!done && (init?.method ?? 'GET') === method && path.test(url.pathname)) {
+      done = true;
+      await before();
+    }
+    return google.fetch(input, init);
+  });
+}
+
+describe('a change reaches Google', () => {
+  it('a planning-group rename rewrites its events\' titles', async () => {
+    const event = await newEvent();
+    await kick([event.id]);
+    const admin = await createCallerAs('admin');
+
+    await admin.planningGroup.rename({ id: place.planningGroupId, name: 'Zeta Omega' });
+    await kick([]);
+
+    const [copy] = [...google.calendars.values()].flatMap(c => [...c.events.values()]);
+    expect(String(copy.body.summary)).toMatch(/^\[ZO\] /);
+  });
+
+  it('the sweep publishes events no change\'s own sync reached (a template, a clone, a crash)', async () => {
+    const a = await newEvent();
+    const b = await newEvent();
+
+    await syncAllCalendars(prisma, logger);
+
+    expect(liveIds().sort()).toEqual([await idOf(a.id), await idOf(b.id)].sort());
+  });
+
+  it('a change arriving while a pass runs gets one more pass', async () => {
+    const a = await newEvent();
+    const b = await newEvent();
+    // The pass over `a` holds its calendar long enough for `b`'s change to meet it.
+    beforeFirst('POST', /\/events$/, async () => {
+      void kick([b.id]);
+      await new Promise(resolve => setTimeout(resolve, 300));
+    });
+
+    await kick([a.id]);
+
+    expect(liveIds().sort()).toEqual([await idOf(a.id), await idOf(b.id)].sort());
+  });
+
+  it('a change met by the sweep is not held to the sweep\'s calendar budget', async () => {
+    // Six functions, one event each: the sweep creates five calendars and leaves the sixth.
+    const functionIds = [fnId];
+    for (let i = 1; i < 6; i++) {
+      const { user } = await createTestUser('viewer');
+      functionIds.push((await grantBrandAccess(prisma, { brandIds: [place.brandId], userIds: [user.id as string], label: `GS${i}` })).functionId);
+    }
+    for (const functionId of functionIds) await newEvent([functionId]);
+    let change = '';
+    beforeFirst('POST', /\/events$/, async () => {
+      change = (await newEvent([functionIds[5]])).id;
+      void kick([change]);
+    });
+
+    await syncAllCalendars(prisma, logger);
+
+    expect(liveIds()).toContain(await idOf(change, functionIds[5]));
+  });
+});
+
+describe('a pass that meets failures', () => {
+  it('skips an event Google refuses and writes the rest, recording the failure', async () => {
+    const a = await newEvent();
+    const b = await newEvent();
+    google.fail('POST', /\/events$/, { status: 400, reason: 'invalid' });
+
+    expect(await syncCalendarNow(prisma, logger, place.calendarId)).toEqual({ status: 'done', synced: 1, errors: 1 });
+
+    expect(liveIds()).toEqual([await idOf(b.id)]);
+    expect(await prisma.integrationStatus.findUnique({ where: { integration: 'google-calendar:events' } }))
+      .toMatchObject({ lastErrorAt: expect.any(Date) });
+    await syncAllCalendars(prisma, logger);
+    expect(liveIds().sort()).toEqual([await idOf(a.id), await idOf(b.id)].sort());
+  });
+
+  it('stops at an outage, and tries the failed event last in the next pass', async () => {
+    const a = await newEvent();
+    const b = await newEvent();
+    google.fail('POST', /\/events$/, { status: 503, times: 3 });
+
+    expect(await syncCalendarNow(prisma, logger, place.calendarId)).toEqual({ status: 'done', synced: 0, errors: 1 });
+    // `a`'s three attempts, and nothing for `b`: Google is down.
+    expect(eventInserts()).toBe(3);
+
+    await syncCalendarNow(prisma, logger, place.calendarId);
+    const calendar = [...google.calendars.values()][0];
+    expect([...calendar.events.keys()]).toEqual([await idOf(b.id), await idOf(a.id)]);
+  });
+
+  it('skips an event out of id generations, and still deletes what no calendar should show', async () => {
+    const hidden = await newEvent();
+    await kick([hidden.id]);
+    await prisma.calendarEvent.update({ where: { id: hidden.id }, data: { publishExternally: false } });
+    const stuck = await newEvent();
+    const calendar = [...google.calendars.values()][0];
+    for (let n = 0; n < GOOGLE_EVENT_ID_GENERATIONS; n++) google.purgeEvent(calendar.id, await idOf(stuck.id, fnId, n));
+    const fresh = await newEvent();
+
+    expect(await syncCalendarNow(prisma, logger, place.calendarId)).toEqual({ status: 'done', synced: 1, errors: 1 });
+
+    expect(liveIds()).toEqual([await idOf(fresh.id)]);
+  });
+});
+
+describe('deletions a pass decides', () => {
+  async function publishedThenHidden() {
+    const event = await newEvent();
+    await kick([event.id]);
+    await prisma.calendarEvent.update({ where: { id: event.id }, data: { publishExternally: false } });
+    return event;
+  }
+
+  it('delete the copy of an unpublished event, its mapping, and audit it as the system', async () => {
+    const event = await publishedThenHidden();
+
+    await kick([event.id]);
+
+    expect(liveIds()).toEqual([]);
+    expect(await prisma.googleEventMapping.count()).toBe(0);
+    const rows = await prisma.auditLog.findMany({ where: { action: 'GOOGLE_EVENTS_AUTO_DELETE' } });
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ actorId: null, targetId: place.calendarId, metadata: expect.objectContaining({ count: 1 }) });
+  });
+
+  it('keep the mapping of a copy Google does not confirm deleted', async () => {
+    const event = await publishedThenHidden();
+    google.fail('DELETE', /\/events\//, { status: 403, reason: 'forbidden' });
+
+    await kick([event.id]);
+
+    expect(await prisma.googleEventMapping.count()).toBe(1);
+  });
+
+  it('wait while maintenance became active after the pass began, past the 5-second cache', async () => {
+    const hidden = await publishedThenHidden();
+    const fresh = await newEvent();
+    // Fills this process's cache with INACTIVE; the state then changes the way another instance
+    // changes it, in the database only: a deletion reading through the cache would go ahead.
+    expect(await isMaintenanceActive(prisma)).toBe(false);
+    beforeFirst('POST', /\/events$/, async () => {
+      const active = { ...DEFAULT_STATE, status: 'ACTIVE' as const, activatedAt: new Date().toISOString() };
+      await saveConfig(prisma, MAINTENANCE_STATE_KEY, JSON.stringify(active), false);
+    });
+
+    await kick([hidden.id, fresh.id]);
+
+    expect(liveIds()).toContain(await idOf(hidden.id));
+    expect(await prisma.googleEventMapping.count({ where: { eventId: hidden.id } })).toBe(1);
+  });
+
+  it('wait when the maintenance state cannot be read', async () => {
+    const hidden = await publishedThenHidden();
+    const fresh = await newEvent();
+    beforeFirst('POST', /\/events$/, () => {
+      vi.spyOn(prisma.appConfig, 'findUnique').mockRejectedValue(new Error('database unreachable'));
+    });
+
+    await kick([hidden.id, fresh.id]);
+    vi.restoreAllMocks();
+
+    expect(liveIds()).toContain(await idOf(hidden.id));
+  });
+});
+
+describe('maintenance and restores', () => {
+  it('a change under maintenance waits for a later sweep', async () => {
+    const event = await newEvent();
+    await writeMaintenanceState(prisma, { ...DEFAULT_STATE, status: 'ACTIVE', activatedAt: new Date().toISOString() });
+
+    await kick([event.id]);
+    expect(google.apiRequests()).toHaveLength(0);
+
+    await writeMaintenanceState(prisma, DEFAULT_STATE);
+    await syncAllCalendars(prisma, logger);
+    expect(liveIds()).toEqual([await idOf(event.id)]);
+  });
+
+  it('a restore is refused while a pass runs, with the sync\'s own reason', async () => {
+    const event = await newEvent();
+    let refusal: unknown;
+    beforeFirst('POST', /\/events$/, () => {
+      try {
+        claimRestore()();
+      } catch (err) {
+        refusal = err;
+      }
+    });
+
+    await kick([event.id]);
+
+    expect(refusal).toMatchObject({ code: 'CONFLICT', message: GOOGLE_SYNC_RUNNING });
+  });
+
+  it('a running restore refuses Sincronizza and leaves a change to the sweep', async () => {
+    const event = await newEvent();
+    const release = claimRestore();
+    try {
+      await expect(syncCalendarNow(prisma, logger, place.calendarId)).rejects.toMatchObject({ code: 'CONFLICT', message: RESTORE_RUNNING });
+      await kick([event.id]);
+      expect(google.apiRequests()).toHaveLength(0);
+    } finally {
+      release();
+    }
+  });
+});
+
+describe('Sincronizza (triggerSync)', () => {
+  it('audits a pass with failed events as a failure', async () => {
+    await newEvent();
+    google.fail('POST', /\/events$/, { status: 400, reason: 'invalid' });
+    const admin = await createCallerAs('admin');
+
+    expect(await admin.seasonCalendar.triggerSync({ calendarId: place.calendarId })).toEqual({ status: 'done', synced: 0, errors: 1 });
+
+    const row = await prisma.auditLog.findFirst({ where: { action: 'SEASON_CALENDAR_SYNC_TRIGGERED' } });
+    expect(row).toMatchObject({ result: 'FAILURE', metadata: expect.objectContaining({ errors: 1 }) });
+  });
+
+  it('answers queued while another instance runs the calendar', async () => {
+    await prisma.schedulerLock.create({
+      data: { name: `google-sync:${place.calendarId}`, heldBy: 'another-instance', expiresAt: new Date(Date.now() + 60_000) },
+    });
+    const admin = await createCallerAs('admin');
+
+    expect(await admin.seasonCalendar.triggerSync({ calendarId: place.calendarId })).toEqual({ status: 'queued' });
+  });
+
+  it('is refused under maintenance, saying why', async () => {
+    await writeMaintenanceState(prisma, { ...DEFAULT_STATE, status: 'ACTIVE', activatedAt: new Date().toISOString() });
+    const admin = await createCallerAs('admin');
+
+    await expect(admin.seasonCalendar.triggerSync({ calendarId: place.calendarId }))
+      .rejects.toMatchObject({ code: 'CONFLICT', message: GOOGLE_SYNC_MAINTENANCE });
+  });
+});
+
+describe('convergence', () => {
+  /** Deterministic pseudo-random numbers in [0, 1) (mulberry32). */
+  function random(seed: number) {
+    return () => {
+      seed = (seed + 0x6d2b79f5) | 0;
+      let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+  }
+
+  it('changes, lost answers and overlapping syncs end, after two sweeps, in exactly the desired copies', async () => {
+    const next = random(110);
+    const pick = <T,>(items: T[]) => items[Math.floor(next() * items.length)];
+    const { user: other } = await createTestUser('viewer');
+    const { functionId: otherFn } = await grantBrandAccess(prisma, { brandIds: [place.brandId], userIds: [other.id as string], label: 'GS2' });
+    const events: string[] = [];
+    const syncs: Promise<void>[] = [];
+
+    for (let step = 0; step < 40; step++) {
+      const roll = next();
+      if (roll < 0.3 || events.length === 0) {
+        events.push((await newEvent(next() < 0.5 ? [fnId] : [fnId, otherFn])).id);
+      } else if (roll < 0.5) {
+        await prisma.calendarEvent.update({ where: { id: pick(events) }, data: { title: `Edit ${step}` } });
+      } else if (roll < 0.6) {
+        await prisma.calendarEvent.update({ where: { id: pick(events) }, data: { publishExternally: next() < 0.5 } });
+      } else if (roll < 0.7) {
+        const id = pick(events);
+        await prisma.calendarEventVisibility.deleteMany({ where: { eventId: id } });
+        await prisma.calendarEventVisibility.create({ data: { eventId: id, functionId: pick([fnId, otherFn]) } });
+      } else if (roll < 0.8) {
+        google.loseAnswer('POST', /\/events$/);
+      }
+      if (next() < 0.6) syncs.push(kick([pick(events)]));
+    }
+    await Promise.all(syncs);
+    await syncAllCalendars(prisma, logger);
+    await syncAllCalendars(prisma, logger);
+
+    const rows = await prisma.calendarEvent.findMany({ include: { visibilities: true } });
+    const desired = (await Promise.all(rows.filter(e => e.publishExternally).flatMap(e =>
+      e.visibilities.map(v => idOf(e.id, v.functionId))
+    ))).sort();
+    expect(liveIds().sort()).toEqual(desired);
+    expect(await prisma.googleEventMapping.count()).toBe(desired.length);
+  });
+});

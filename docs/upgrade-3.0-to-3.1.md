@@ -66,6 +66,10 @@ What 3.1 changes for the operator so far:
 - **Google Calendar sync failures are visible.** The `Google Workspace` settings page shows each
   sync operation's last success and last failure, and a failure notifies the administrators. In
   production, step 5 moves the sync to a dedicated mailbox.
+- **Google Calendar sync catches up by itself.** A sweep every 10 minutes publishes what a change's
+  own sync missed, creating at most 5 new Google calendars per sweep, and removes the copies of
+  events unpublished or taken off a function, with an audit row (`GOOGLE_EVENTS_AUTO_DELETE`). A
+  restore asked for while a sync runs is refused: retry it a few minutes later.
 
 ## 1. Shell variables
 
@@ -186,6 +190,9 @@ OAuth user with a mailbox dedicated to Luke
    season with events to publish in the header and run `Altre azioni` › `Sincronizza`, which syncs
    every event of that season. A message with failures (`falliti`) means part of it did not reach
    Google; `Stato sincronizzazione` on the `Google Workspace` page shows the error.
+   `Sincronizzazione già in corso: le modifiche saranno pubblicate a breve` means a pass is already
+   running for that season. The sweep publishes the rest by itself, at most 5 new calendars every
+   10 minutes: with a new mailbox every calendar is new, so a large backlog takes several sweeps.
 8. Check that the calendars (`Luke • <brand> • <season> • <function>`) appear in the dedicated
    mailbox's Google Calendar, and that `Stato sincronizzazione` shows a success for
    `Sincronizzazione eventi`.

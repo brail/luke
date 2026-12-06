@@ -128,15 +128,23 @@ export async function writeBackRestoreLockdown(prisma: PrismaClient, log: Pick<F
 
 /**
  * Reads the current maintenance-mode state: a restore's lockdown while one is held, otherwise the
- * stored state, from cache when fresh enough. Missing or corrupt state fails safe to `DEFAULT_STATE` (INACTIVE).
+ * stored state, from cache when fresh enough (`fresh`: never). Missing or corrupt state fails safe to `DEFAULT_STATE` (INACTIVE).
  */
-export async function getMaintenanceState(prisma: PrismaClient): Promise<MaintenanceModeState> {
+export async function getMaintenanceState(prisma: PrismaClient, { fresh = false } = {}): Promise<MaintenanceModeState> {
   if (restoreLockdown) return restoreLockdown.state;
   const now = Date.now();
-  if (cached && now - cached.timestamp < CACHE_TTL_MS) return cached.state;
+  if (!fresh && cached && now - cached.timestamp < CACHE_TTL_MS) return cached.state;
   const state = await readStoredState(prisma);
   cached = { state, timestamp: now };
   return state;
+}
+
+/**
+ * Whether maintenance is `ACTIVE` right now, past the cache: for a check that must not act on a
+ * state up to `CACHE_TTL_MS` old. A database error propagates.
+ */
+export async function isMaintenanceActiveNow(prisma: PrismaClient): Promise<boolean> {
+  return (await getMaintenanceState(prisma, { fresh: true })).status === 'ACTIVE';
 }
 
 /** A committed state: the cache takes it directly and every connected client is told over SSE. */

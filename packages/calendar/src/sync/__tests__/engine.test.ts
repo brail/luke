@@ -3,7 +3,7 @@ import { describe, it, expect, beforeEach, vi } from 'vitest';
 // `vi.mock` is hoisted above the imports: the mocks are already active when
 // `engine.js` loads, so the static import is safe.
 import { GOOGLE_EVENT_ID_GENERATIONS, googleEventIdFor } from '../../google/events.js';
-import { GoogleEventIdsExhaustedError, syncMilestone } from '../engine.js';
+import { GoogleEventIdsExhaustedError, needsWrite, syncMilestone, undesiredMappings } from '../engine.js';
 import { computeContentHash } from '../hash.js';
 
 import { makeMilestone as makeSharedMilestone } from './fixtures.js';
@@ -87,7 +87,6 @@ function makeContext(mappings: GoogleEventMappingRecord[] = []): SyncContext {
     })),
     getMappings: vi.fn(async () => mappings),
     upsertMapping: vi.fn(async () => true),
-    deleteMapping: vi.fn(async () => {}),
   };
 }
 
@@ -311,65 +310,69 @@ describe('syncMilestone — generations and stale mappings', () => {
   });
 });
 
-describe('syncMilestone — removal', () => {
-  it('deletes event and mapping when publishExternally becomes false', async () => {
+describe('syncMilestone — writes only', () => {
+  it('neither writes nor deletes an unpublished milestone: its copies are the caller\'s to delete', async () => {
     const ctx = makeContext([makeMapping()]);
-
-    expect(await syncMilestone(makeMilestone({ publishExternally: false }), ctx)).toBe(true);
-
-    expect(google.deleteEvent).toHaveBeenCalledWith('gcal-fn-a', 'gev-1');
-    expect(ctx.deleteMapping).toHaveBeenCalledWith('m1', 'fn-a');
-    expect(google.createEvent).not.toHaveBeenCalled();
-  });
-
-  it('with publishExternally false and no mapping it does nothing', async () => {
-    const ctx = makeContext();
 
     expect(await syncMilestone(makeMilestone({ publishExternally: false }), ctx)).toBe(false);
 
     expect(google.deleteEvent).not.toHaveBeenCalled();
-    expect(ctx.deleteMapping).not.toHaveBeenCalled();
+    expect(google.createEvent).not.toHaveBeenCalled();
+    expect(google.updateEvent).not.toHaveBeenCalled();
   });
 
-  it('removes the mappings of functions no longer visible', async () => {
-    // Removing a function from the visibility must make the event disappear from its
-    // calendar: without this branch it would stay visible to people no longer entitled.
+  it('leaves the copy of a function no longer visible to the caller', async () => {
+    const milestone = makeMilestone({ visibilityFunctionIds: ['fn-a'] });
     const ctx = makeContext([
-      makeMapping({ companyFunctionId: 'fn-a' }),
-      makeMapping({
-        companyFunctionId: 'fn-rimossa',
-        googleEventId: 'gev-2',
-        googleCalendarId: 'gcal-2',
-      }),
+      makeMapping({ companyFunctionId: 'fn-a', contentHash: computeContentHash(milestone) }),
+      makeMapping({ companyFunctionId: 'fn-rimossa', googleEventId: 'gev-2', googleCalendarId: 'gcal-2' }),
     ]);
 
-    await syncMilestone(makeMilestone({ visibilityFunctionIds: ['fn-a'] }), ctx);
+    expect(await syncMilestone(milestone, ctx)).toBe(false);
 
-    expect(google.deleteEvent).toHaveBeenCalledWith('gcal-2', 'gev-2');
-    expect(ctx.deleteMapping).toHaveBeenCalledWith('m1', 'fn-rimossa');
-    expect(ctx.deleteMapping).not.toHaveBeenCalledWith('m1', 'fn-a');
+    expect(google.deleteEvent).not.toHaveBeenCalled();
+  });
+});
+
+describe('undesiredMappings', () => {
+  const mappings = [
+    makeMapping({ companyFunctionId: 'fn-a' }),
+    makeMapping({ companyFunctionId: 'fn-rimossa', googleEventId: 'gev-2' }),
+  ];
+
+  it('names the mappings of functions no longer visible', () => {
+    // Removing a function from the visibility must make the event disappear from its calendar:
+    // otherwise it stays visible to people no longer entitled.
+    expect(undesiredMappings(makeMilestone({ visibilityFunctionIds: ['fn-a'] }), mappings).map(m => m.companyFunctionId))
+      .toEqual(['fn-rimossa']);
   });
 
-  it('emptying the visibility removes every event', async () => {
-    const ctx = makeContext([
-      makeMapping({ companyFunctionId: 'fn-a' }),
-      makeMapping({ companyFunctionId: 'fn-b', googleEventId: 'gev-2' }),
-    ]);
+  it('names every mapping of an unpublished milestone', () => {
+    expect(undesiredMappings(makeMilestone({ publishExternally: false, visibilityFunctionIds: ['fn-a'] }), mappings))
+      .toHaveLength(2);
+  });
+});
 
-    expect(await syncMilestone(makeMilestone({ visibilityFunctionIds: [] }), ctx)).toBe(true);
+describe('needsWrite', () => {
+  const bound = new Map([['fn-a', 'gcal-fn-a']]);
 
-    expect(google.deleteEvent).toHaveBeenCalledTimes(2);
-    expect(ctx.deleteMapping).toHaveBeenCalledTimes(2);
+  it('is false when every desired pair is bound, mapped there and unchanged', () => {
+    const milestone = makeMilestone();
+    expect(needsWrite(milestone, [makeMapping({ contentHash: computeContentHash(milestone) })], bound)).toBe(false);
   });
 
-  it('keeps the mapping when Google does not confirm the delete', async () => {
-    // `deleteEvent` throws when the event may still be on Google (e.g. a calendar Luke can no
-    // longer reach): dropping the mapping would lose the only reference to a visible event.
-    google.deleteEvent.mockRejectedValue(googleError(404));
-    const ctx = makeContext([makeMapping()]);
+  it('is true for a changed hash, a stale calendar, an unbound pair or a missing mapping', () => {
+    const milestone = makeMilestone();
+    const hash = computeContentHash(milestone);
+    expect(needsWrite(milestone, [makeMapping({ contentHash: 'obsoleto' })], bound)).toBe(true);
+    expect(needsWrite(milestone, [makeMapping({ contentHash: hash, googleCalendarId: 'gcal-old' })], bound)).toBe(true);
+    expect(needsWrite(milestone, [makeMapping({ contentHash: hash })], new Map())).toBe(true);
+    expect(needsWrite(milestone, [], bound)).toBe(true);
+  });
 
-    await expect(syncMilestone(makeMilestone({ visibilityFunctionIds: [] }), ctx)).rejects.toThrow('Google 404');
-    expect(ctx.deleteMapping).not.toHaveBeenCalled();
+  it('is false for a cancelled milestone with no mapping, and for an unpublished one', () => {
+    expect(needsWrite(makeMilestone({ cancelled: true }), [], bound)).toBe(false);
+    expect(needsWrite(makeMilestone({ publishExternally: false }), [], bound)).toBe(false);
   });
 });
 

@@ -38,6 +38,7 @@ import { logTrpcError, setGlobalErrorHandler } from './lib/error';
 import { registerFeedbackSyncScheduler } from './lib/feedbackSyncScheduler';
 import { globalRateLimitOptions } from './lib/globalRateLimit';
 import { registerGoogleReaderScheduler } from './lib/googleReaderScheduler';
+import { registerGoogleSyncScheduler } from './lib/googleSyncScheduler';
 import { setupGracefulShutdown } from './lib/gracefulShutdown';
 import { buildHelmetConfig } from './lib/helmet';
 import { idempotencyStore } from './lib/idempotency';
@@ -467,6 +468,9 @@ const start = async () => {
 
     // Register Google Calendar reader reconcile (first pass 30s after start-up, then every 10min)
     registerGoogleReaderScheduler(fastify, prisma);
+
+    // Register the Google Calendar event sweep (#110: first sweep 30s after start-up, then every 10min)
+    registerGoogleSyncScheduler(fastify, prisma);
 
     // The initial access snapshot (#222), once: awaited before the server listens; a failure is
     // logged and retried at the next start.

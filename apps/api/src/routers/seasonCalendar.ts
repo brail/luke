@@ -67,10 +67,10 @@ import { assertUnlocked } from '../services/editLock.service.js';
 import { maskHolidayOverlaps, visibilityOf } from '../services/eventMasking.service.js';
 import { assertEventFunctionsActive } from '../services/functionVisibility.service.js';
 import {
-  syncOneMilestone,
   deleteGoogleCopies,
-  reconcileCalendar,
   listGoogleCalendarBindings,
+  requestGoogleSync,
+  syncCalendarNow,
 } from '../services/googleCalendarSync.service.js';
 import { resolveHolidayOverlapsForGroup } from '../services/phaseAlert.service.js';
 import {
@@ -337,7 +337,7 @@ export const seasonCalendarRouter = router({
         calendarId: group.calendarId,
         eventKey: 'CALENDAR_CREATE',
       }).catch(err => ctx.logger.error(err, 'calendar notification failed on create'));
-      syncOneMilestone(result.id, ctx.prisma, ctx.logger).catch(err => ctx.logger.error(err, 'gcal sync failed on create'));
+      void requestGoogleSync(ctx.prisma, ctx.logger, group.calendarId, [result.id]);
       await logAudit(ctx, { action: 'CALENDAR_EVENT_CREATE', targetType: 'CalendarEvent', targetId: result.id, result: 'SUCCESS', metadata: { calendarId: group.calendarId, planningGroupId: input.planningGroupId, title: result.title, visibilityFunctionIds: [...input.visibilityFunctionIds].sort(), confirmedHidesFromCaller: input.confirmHidesFromCaller ? true : undefined } });
       return result;
     }),
@@ -421,7 +421,7 @@ export const seasonCalendarRouter = router({
         calendarId: event.calendarId,
         eventKey: 'CALENDAR_UPDATE',
       }).catch(err => ctx.logger.error(err, 'calendar notification failed on update'));
-      syncOneMilestone(input.id, ctx.prisma, ctx.logger).catch(err => ctx.logger.error(err, 'gcal sync failed on update'));
+      void requestGoogleSync(ctx.prisma, ctx.logger, event.calendarId, [input.id]);
       await logAudit(ctx, {
         action: 'CALENDAR_EVENT_UPDATE', targetType: 'CalendarEvent', targetId: input.id, result: 'SUCCESS',
         // Conditional values, not conditional keys — a spread hides the key names from
@@ -482,7 +482,7 @@ export const seasonCalendarRouter = router({
         calendarId: event.calendarId,
         eventKey: 'CALENDAR_RESCHEDULE',
       }).catch(err => ctx.logger.error(err, 'calendar notification failed on reschedule'));
-      syncOneMilestone(input.id, ctx.prisma, ctx.logger).catch(err => ctx.logger.error(err, 'gcal sync failed on reschedule'));
+      void requestGoogleSync(ctx.prisma, ctx.logger, event.calendarId, [input.id]);
       const allDayChanged = event.allDay !== result.allDay;
       await logAudit(ctx, {
         action: 'CALENDAR_EVENT_RESCHEDULE', targetType: 'CalendarEvent', targetId: input.id, result: 'SUCCESS',
@@ -644,7 +644,7 @@ export const seasonCalendarRouter = router({
         return cancelled;
       });
       sseStore.pushToAll({ type: 'calendar-updated', seasonId: event.calendar.seasonId });
-      syncOneMilestone(input.id, ctx.prisma, ctx.logger).catch(err => ctx.logger.error(err, 'gcal sync failed on cancel'));
+      void requestGoogleSync(ctx.prisma, ctx.logger, event.calendarId, [input.id]);
 
       notifyCalendarChange(ctx.prisma, {
         eventId: input.id,
@@ -719,7 +719,7 @@ export const seasonCalendarRouter = router({
       }, { timeout: 15000 });
 
       sseStore.pushToAll({ type: 'calendar-updated', seasonId: event.calendar.seasonId });
-      syncOneMilestone(input.id, ctx.prisma, ctx.logger).catch(err => ctx.logger.error(err, 'gcal sync failed on uncancel'));
+      void requestGoogleSync(ctx.prisma, ctx.logger, event.calendarId, [input.id]);
       notifyCalendarChange(ctx.prisma, {
         eventId: input.id,
         actorId: ctx.session.user.id,
@@ -814,6 +814,7 @@ export const seasonCalendarRouter = router({
       const result = await applyTemplate(input.planningGroupId, input.templateId, input.anchorDate, input.force, ctx);
       await logAudit(ctx, { action: 'PLANNING_GROUP_APPLY_TEMPLATE', targetType: 'PlanningGroup', targetId: input.planningGroupId, result: 'SUCCESS', metadata: { templateId: input.templateId, count: result.length } });
       sseStore.pushToAll({ type: 'calendar-updated', seasonId: group.calendar.seasonId });
+      void requestGoogleSync(ctx.prisma, ctx.logger, group.calendarId, result.map(e => e.id));
       notifyCalendarChange(ctx.prisma, {
         eventIds: result.map(e => e.id),
         actorId: ctx.session.user.id,
@@ -958,6 +959,7 @@ export const seasonCalendarRouter = router({
       const result = await cloneFromBrandSeason(input, ctx);
       await logAudit(ctx, { action: 'SEASON_CALENDAR_CLONE', targetType: 'SeasonCalendar', targetId: result.calendarId, result: 'SUCCESS', metadata: { sourceBrandId: input.sourceBrandId, sourceSeasonId: input.sourceSeasonId, sourcePlanningGroupIds: input.sourcePlanningGroupIds } });
       sseStore.pushToAll({ type: 'calendar-updated', seasonId: input.targetSeasonId });
+      void requestGoogleSync(ctx.prisma, ctx.logger, result.calendarId, result.createdEventIds);
       notifyCalendarChange(ctx.prisma, {
         eventIds: result.createdEventIds,
         actorId: ctx.session.user.id,
@@ -1010,11 +1012,13 @@ export const seasonCalendarRouter = router({
     }),
 
   /**
-   * Triggers a full reconcile sync of the calendar with Google Calendar.
+   * `Sincronizza`: one pass over every event of the calendar (`syncCalendarNow`). A pass already
+   * running answers `queued` (asked for once more); a restore or maintenance refuses with
+   * `CONFLICT`, saying why. The audit row is a failure when some events failed.
    *
    * @auth season_calendar:sync
    * @input { calendarId }
-   * @output { triggered: true, ...syncResult }
+   * @output `{ status: 'done', synced, errors }` or `{ status: 'queued' }`
    */
   triggerSync: protectedProcedure
     .use(requirePermission('season_calendar:sync'))
@@ -1022,9 +1026,13 @@ export const seasonCalendarRouter = router({
     .input(z.object({ calendarId: z.uuid() }))
     .mutation(async ({ input, ctx }) => {
       await resolveCalendarBrandAccess(ctx, input.calendarId);
-      const syncResult = await reconcileCalendar(input.calendarId, ctx.prisma, ctx.logger);
-      await logAudit(ctx, { action: 'SEASON_CALENDAR_SYNC_TRIGGERED', targetType: 'SeasonCalendar', targetId: input.calendarId, result: 'SUCCESS', metadata: { synced: syncResult.synced, errors: syncResult.errors } });
-      return { triggered: true, ...syncResult };
+      const outcome = await syncCalendarNow(ctx.prisma, ctx.logger, input.calendarId);
+      await logAudit(ctx, {
+        action: 'SEASON_CALENDAR_SYNC_TRIGGERED', targetType: 'SeasonCalendar', targetId: input.calendarId,
+        result: outcome.status === 'done' && outcome.errors > 0 ? 'FAILURE' : 'SUCCESS',
+        metadata: { synced: outcome.status === 'done' ? outcome.synced : undefined, errors: outcome.status === 'done' ? outcome.errors : undefined },
+      });
+      return outcome;
     }),
 
   /**

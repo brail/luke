@@ -1,12 +1,18 @@
 
 import { randomUUID } from 'node:crypto';
 
+import { TRPCError } from '@trpc/server';
 import pLimit from 'p-limit';
 import { z } from 'zod';
 
 import {
   createGoogleCalendarClient,
+  desiredFunctionIds,
+  GoogleEventIdsExhaustedError,
+  isRetryableGoogleError,
+  needsWrite,
   syncMilestone,
+  undesiredMappings,
   deleteEvent,
   buildCalendarSummary,
   calendarToken,
@@ -20,6 +26,7 @@ import {
   googleErrorStatus,
   withRetry,
   type CalendarConfig,
+  type GoogleEventMappingRecord,
   type MilestoneForSync,
   type SyncContext,
 } from '@luke/calendar';
@@ -28,9 +35,12 @@ import type { PrismaClient } from '@luke/db';
 
 import { APPROVED_USER_WHERE } from '../lib/approvedUsers.js';
 import { logAudit } from '../lib/auditLog.js';
+import { GOOGLE_SYNC_RUNNING, tryClaimBackupWork } from '../lib/backup/exclusion.js';
 import { getConfig, getConfigOrDefault, prepareConfigWrite } from '../lib/configManager.js';
 import { FOREIGN_KEYS, isForeignKeyViolation } from '../lib/error.js';
+import { isMaintenanceActiveNow } from '../lib/maintenanceMode.js';
 import { notifyAdmins, notifyDeduped, SYSTEM_FAILURE_DEDUP_MS } from '../lib/notifications.js';
+import { withSchedulerLock } from '../lib/schedulerLock.js';
 
 import { teamGrantsFunctionAndBrand } from './calendarAudience.service.js';
 import { getUserAllowedIds } from './context.service.js';
@@ -325,15 +335,16 @@ export async function getCalendarReaderEmails(
 
 /**
  * Builds the SyncContext for a season calendar, wiring up the DB-backed callbacks
- * (getOrCreateBinding, getMappings, upsertMapping, deleteMapping) used by @luke/calendar sync, and
- * the instance's owner tag (`ensureGoogleOwnerTag`).
+ * (getOrCreateBinding, getMappings, upsertMapping) used by @luke/calendar sync, and the instance's
+ * owner tag (`ensureGoogleOwnerTag`, unless the caller already read it once for its whole run).
  *
  * @returns A fully configured SyncContext ready to be passed to syncMilestone.
  */
 export async function buildSyncContext(
   calendarId: string,
   prisma: PrismaClient,
-  logger: SyncLogger
+  logger: SyncLogger,
+  knownOwnerTag?: string
 ): Promise<SyncContext> {
   const cal = await prisma.seasonCalendar.findUniqueOrThrow({
     where: { id: calendarId },
@@ -345,7 +356,7 @@ export async function buildSyncContext(
 
   const brandCode = cal.brand.code;
   const seasonCode = cal.season.code;
-  const ownerTag = await ensureGoogleOwnerTag(prisma, logger);
+  const ownerTag = knownOwnerTag ?? (await ensureGoogleOwnerTag(prisma, logger));
 
   return {
     seasonCalendarId: calendarId,
@@ -414,12 +425,6 @@ export async function buildSyncContext(
         throw err;
       }
     },
-
-    deleteMapping: async (milestoneId, companyFunctionId) => {
-      await prisma.googleEventMapping.deleteMany({
-        where: { eventId: milestoneId, companyFunctionId },
-      });
-    },
   };
 }
 
@@ -451,30 +456,6 @@ async function findOrCreateCalendar(
 }
 
 // ─── Sync operations ─────────────────────────────────────────────────────────
-
-/**
- * Syncs a single calendar event to all bound Google Calendars and records the outcome. No-ops if
- * the integration is disabled or not configured, or the event no longer exists.
- */
-export async function syncOneMilestone(
-  milestoneId: string,
-  prisma: PrismaClient,
-  logger: SyncLogger
-): Promise<void> {
-  if (!(await googleClientFor(prisma, logger, 'events'))) return;
-
-  const m = await prisma.calendarEvent.findUnique({
-    where: { id: milestoneId },
-    include: { visibilities: { select: { functionId: true } }, planningGroup: { select: { name: true } } },
-  });
-  // Deleted since the change that started this sync: nothing left to sync.
-  if (!m) return;
-
-  const ctx = await failureRecorded(prisma, logger, 'events', () => buildSyncContext(m.calendarId, prisma, logger));
-  const calledGoogle = await failureRecorded(prisma, logger, 'events', () => syncMilestone(mapMilestone(m), ctx));
-  await recordGoogleOutcome(prisma, logger, 'events', calledGoogle ? 'success' : 'none');
-  logger.info({ milestoneId }, 'Google Calendar sync completed');
-}
 
 /**
  * Google deletes in flight at once in one fan-out: a purge of a large calendar stays under Google's
@@ -534,48 +515,296 @@ export async function deleteGoogleCalendars(
   await recordGoogleOutcome(prisma, logger, 'delete', outcomeOf(rejectionsOf(results), true));
 }
 
+// ─── Sync runs: pass, changes, sweep (#110, ADR-054) ──────────────────────────
+
+/** A sync refused while maintenance is active (owner D8). */
+export const GOOGLE_SYNC_MAINTENANCE = 'Manutenzione attiva: la sincronizzazione riprende al termine';
+
+/** What a run reads once from the configuration, however many calendars it syncs (the client is built with it). */
+interface SyncRun {
+  ownerTag: string;
+  /** New Google calendars the run may still create; absent for a single change's own sync. */
+  provisions?: { remaining: number };
+}
+
+/** Configures the client and reads the owner tag; `null` when event sync is off or not configured. */
+async function prepareRun(prisma: PrismaClient, logger: SyncLogger): Promise<SyncRun | null> {
+  if (!(await googleClientFor(prisma, logger, 'events'))) return null;
+  return { ownerTag: await failureRecorded(prisma, logger, 'events', () => ensureGoogleOwnerTag(prisma, logger)) };
+}
+
+/** What a pass did: events written, copies deleted, events failed, events left for a later run (calendar budget). */
+export interface PassResult {
+  written: number;
+  deleted: number;
+  failed: number;
+  deferred: number;
+}
+
+/** The events of each calendar that failed in its previous pass: tried last, so one bad event cannot starve the rest. */
+// ponytail: in memory, one API replica (ADR-011); a restart forgets the order, not the events.
+const failedLastPass = new Map<string, Set<string>>();
+
+const MILESTONE_INCLUDE = {
+  visibilities: { select: { functionId: true } },
+  planningGroup: { select: { name: true } },
+} as const;
+
 /**
- * Re-syncs all milestones of a season calendar to Google Calendar. Errors per milestone
- * are caught individually so that a single failure does not abort the run; any of them makes the
- * recorded outcome a failure.
- *
- * @returns Count of successfully synced milestones and count of errors.
+ * One pass over a season calendar (`scope`: every event, or some): reads events, mappings and
+ * bindings, decides what to write and what to delete before calling Google, then writes event by
+ * event and deletes what no calendar should show any more (`deleteDecided`). A refused event is
+ * skipped and counted; a failure a retry could change (Google unreachable) ends the pass, the rest
+ * waiting for the next one. Records the outcome as the `events` operation.
  */
-export async function reconcileCalendar(
-  calendarId: string,
+async function syncCalendarPass(
   prisma: PrismaClient,
-  logger: SyncLogger
-): Promise<{ synced: number; errors: number }> {
-  const creds = await googleClientFor(prisma, logger, 'events');
-  if (!creds) return { synced: 0, errors: 0 };
+  logger: SyncLogger,
+  calendarId: string,
+  scope: ReadonlySet<string> | 'all',
+  run: SyncRun
+): Promise<PassResult> {
+  const eventWhere = scope === 'all' ? { calendarId } : { calendarId, id: { in: [...scope] } };
+  const [events, mappings, bindings] = await Promise.all([
+    prisma.calendarEvent.findMany({ where: eventWhere, include: MILESTONE_INCLUDE, orderBy: [{ startAt: 'asc' }, { id: 'asc' }] }),
+    prisma.googleEventMapping.findMany({ where: { event: eventWhere } }),
+    prisma.googleCalendarBinding.findMany({ where: { seasonCalendarId: calendarId, isProvisioned: true } }),
+  ]);
+  const mappingsByEvent = new Map<string, typeof mappings>();
+  for (const m of mappings) {
+    const list = mappingsByEvent.get(m.eventId);
+    if (list) list.push(m);
+    else mappingsByEvent.set(m.eventId, [m]);
+  }
+  const mappingsOf = (eventId: string) => mappingsByEvent.get(eventId) ?? [];
+  const bindingOf = new Map(bindings.map(b => [b.companyFunctionId, b]));
+  const bound = new Map(bindings.map(b => [b.companyFunctionId, b.googleCalendarId]));
+  const failed = failedLastPass.get(calendarId) ?? new Set<string>();
+  const milestones = events
+    .map(mapMilestone)
+    .sort((a, b) => Number(failed.has(a.id)) - Number(failed.has(b.id)));
+  const toWrite = milestones.filter(m => needsWrite(m, mappingsOf(m.id), bound));
+  const toDelete = milestones.flatMap(m => undesiredMappings(m, mappingsOf(m.id)));
 
-  const milestones = await prisma.calendarEvent.findMany({
-    where: { calendarId },
-    include: { visibilities: { select: { functionId: true } }, planningGroup: { select: { name: true } } },
-  });
-
-  if (milestones.length === 0) return { synced: 0, errors: 0 };
-
-  const ctx = await failureRecorded(prisma, logger, 'events', () => buildSyncContext(calendarId, prisma, logger));
-
-  let synced = 0;
-  let calledGoogle = false;
+  const result: PassResult = { written: 0, deleted: 0, failed: 0, deferred: 0 };
   const failures: unknown[] = [];
-
-  for (const m of milestones) {
-    try {
-      if (await syncMilestone(mapMilestone(m), ctx)) calledGoogle = true;
-      synced++;
-    } catch (err) {
-      failures.push(err);
-      logger.error({ err, milestoneId: m.id }, 'Google Calendar reconcile error for milestone');
+  let calledGoogle = false;
+  let outage = false;
+  if (toWrite.length > 0) {
+    const base = await buildSyncContext(calendarId, prisma, logger, run.ownerTag);
+    const ctx: SyncContext = {
+      ...base,
+      getOrCreateBinding: async functionId => bindingOf.get(functionId) ?? base.getOrCreateBinding(functionId),
+      getMappings: async eventId => mappingsOf(eventId),
+    };
+    // Functions whose calendar this pass already asked for: their later events need none.
+    const requested = new Set(bound.keys());
+    for (const m of toWrite) {
+      const unbound = desiredFunctionIds(m).filter(functionId => !requested.has(functionId));
+      if (run.provisions) {
+        if (unbound.length > run.provisions.remaining) {
+          result.deferred++;
+          continue;
+        }
+        run.provisions.remaining -= unbound.length;
+      }
+      for (const functionId of unbound) requested.add(functionId);
+      try {
+        if (await syncMilestone(m, ctx)) calledGoogle = true;
+        failed.delete(m.id);
+        result.written++;
+      } catch (err) {
+        failures.push(err);
+        failed.add(m.id);
+        result.failed++;
+        logger.error({ err, calendarId, eventId: m.id }, 'Google Calendar: event not synced');
+        // Google unreachable (or an unknown failure): the next events would fail the same way. An
+        // event out of id generations fails alone, every pass: a refusal, not an outage.
+        if (isRetryableGoogleError(err) && !(err instanceof GoogleEventIdsExhaustedError)) {
+          outage = true;
+          break;
+        }
+      }
     }
   }
+  if (!outage) {
+    const deletion = await deleteDecided(prisma, logger, calendarId, toDelete);
+    result.deleted = deletion.deleted;
+    failures.push(...deletion.failures);
+    if (deletion.calledGoogle) calledGoogle = true;
+  }
 
-  const errors = failures.length;
-  logger.info({ calendarId, synced, errors }, 'Google Calendar reconciliation completed');
+  if (failed.size > 0) failedLastPass.set(calendarId, failed);
+  else failedLastPass.delete(calendarId);
+  if (calledGoogle || failures.length > 0 || result.deferred > 0) logger.info({ calendarId, ...result }, 'Google Calendar: pass completed');
   await recordGoogleOutcome(prisma, logger, 'events', outcomeOf(failures, calledGoogle));
-  return { synced, errors };
+  return result;
+}
+
+/**
+ * The one way a deletion decided by comparing Luke with Google reaches Google (ADR-054): copies no
+ * calendar should show any more. Explicit deletes (an event deleted, a purge) keep their own path.
+ * Re-reads maintenance past its cache right before deleting: maintenance, or a state that cannot be
+ * read, deletes nothing now (a later pass does). Each deletion is logged with its ids and audited
+ * per calendar run; a copy Google does not confirm deleted keeps its mapping, for the next pass.
+ */
+async function deleteDecided(
+  prisma: PrismaClient,
+  logger: SyncLogger,
+  calendarId: string,
+  copies: Pick<GoogleEventMappingRecord, 'eventId' | 'companyFunctionId' | 'googleCalendarId' | 'googleEventId'>[]
+): Promise<{ deleted: number; failures: unknown[]; calledGoogle: boolean }> {
+  if (copies.length === 0) return { deleted: 0, failures: [], calledGoogle: false };
+  if (await isMaintenanceActiveNow(prisma)) {
+    logger.info({ calendarId, count: copies.length }, 'Google Calendar: deletions left for after maintenance');
+    return { deleted: 0, failures: [], calledGoogle: false };
+  }
+  const results = await deleteAllOnGoogle(copies, c => deleteEvent(c.googleCalendarId, c.googleEventId));
+  const done = copies.filter((_, i) => results[i].status === 'fulfilled');
+  if (done.length > 0) {
+    const keys = done.map(c => ({ eventId: c.eventId, companyFunctionId: c.companyFunctionId, googleEventId: c.googleEventId }));
+    // Only a mapping that still names the deleted copy: one rewritten meanwhile stays.
+    await prisma.googleEventMapping.deleteMany({ where: { OR: keys } });
+    logger.warn({ calendarId, copies: keys }, 'Google Calendar: copies no calendar should show deleted');
+    await logAudit({ prisma, logger }, {
+      action: 'GOOGLE_EVENTS_AUTO_DELETE', targetType: 'SeasonCalendar', targetId: calendarId, result: 'SUCCESS',
+      metadata: { count: done.length, reason: 'no-longer-published' },
+    });
+  }
+  return { deleted: done.length, failures: rejectionsOf(results), calledGoogle: true };
+}
+
+/** A run that did not start, and why, in the words the person who asked for it reads. */
+type Refused = { refused: string };
+
+/**
+ * One pass over a calendar, if it may run: a restore excludes it (and is refused while it runs),
+ * maintenance defers it, and one pass per calendar runs at a time across instances
+ * (`google-sync:<id>`, `'busy'` otherwise). `null` when event sync is off or not configured.
+ */
+async function runPass(
+  prisma: PrismaClient,
+  logger: SyncLogger,
+  calendarId: string,
+  scope: ReadonlySet<string> | 'all',
+  knownRun?: SyncRun
+): Promise<PassResult | 'busy' | Refused | null> {
+  const claim = tryClaimBackupWork(undefined, GOOGLE_SYNC_RUNNING);
+  if (typeof claim === 'string') return { refused: claim };
+  try {
+    if (await isMaintenanceActiveNow(prisma)) return { refused: GOOGLE_SYNC_MAINTENANCE };
+    const run = knownRun ?? (await prepareRun(prisma, logger));
+    if (!run) return null;
+    const result = await withSchedulerLock(prisma, `google-sync:${calendarId}`, () =>
+      failureRecorded(prisma, logger, 'events', () => syncCalendarPass(prisma, logger, calendarId, scope, run))
+    )();
+    return result ?? 'busy';
+  } finally {
+    claim();
+  }
+}
+
+/**
+ * Events waiting for their calendar's next pass, per calendar (`'all'` covers every event), with
+ * the run that asked: the sweep's calendar budget holds for its own passes, not a later change's.
+ */
+const pending = new Map<string, { scope: Set<string> | 'all'; run?: SyncRun }>();
+/** The run draining each calendar's `pending`, while one does. */
+const drains = new Map<string, Promise<void>>();
+
+async function drainPending(prisma: PrismaClient, logger: SyncLogger, calendarId: string): Promise<void> {
+  for (;;) {
+    const next = pending.get(calendarId);
+    // Checked and cleared with no await in between: a change arriving later starts a new drain.
+    if (!next) {
+      drains.delete(calendarId);
+      return;
+    }
+    pending.delete(calendarId);
+    const outcome = await runPass(prisma, logger, calendarId, next.scope, next.run).catch((err: unknown) => {
+      logger.error({ err, calendarId }, 'Google Calendar: pass failed');
+      return null;
+    });
+    if (outcome === 'busy' || (outcome !== null && 'refused' in outcome)) {
+      // Another instance runs this calendar, or a restore or maintenance holds: the sweep publishes it.
+      logger.info({ calendarId, outcome }, 'Google Calendar: sync left to the next sweep');
+    }
+  }
+}
+
+/**
+ * Asks for a pass over `eventIds` (or every event) of a season calendar, after a change committed.
+ * Not to be awaited by the request that made the change: changes arriving while a pass runs are
+ * coalesced into one more pass. A pass that cannot run now is left to the sweep (`google-sync`
+ * scheduler), which publishes whatever is missing.
+ *
+ * @returns The drain running this calendar's passes, for a caller that must wait (the sweep, tests).
+ */
+export function requestGoogleSync(
+  prisma: PrismaClient,
+  logger: SyncLogger,
+  calendarId: string,
+  eventIds: string[] | 'all',
+  run?: SyncRun
+): Promise<void> {
+  const current = pending.get(calendarId);
+  pending.set(calendarId, {
+    scope: current?.scope === 'all' || eventIds === 'all' ? 'all' : new Set([...(current?.scope ?? []), ...eventIds]),
+    // A change merged with the sweep's request shares its budget: one pass serves both.
+    run: run ?? current?.run,
+  });
+  let drain = drains.get(calendarId);
+  if (!drain) {
+    drain = drainPending(prisma, logger, calendarId);
+    drains.set(calendarId, drain);
+  }
+  return drain;
+}
+
+/** New Google calendars one sweep may create: Google blocks an account that creates many in a short time (D5). */
+const SWEEP_NEW_CALENDARS = 5;
+/** No new season calendar is started after this long: a sweep ends well before the next one is due. */
+const SWEEP_BUDGET_MS = 5 * 60 * 1000;
+/** Where the next sweep starts, so a budget cut never starves the same calendars. */
+let sweepStart = 0;
+
+/**
+ * Every season calendar, one pass each: what a change's own sync missed (a crash, an outage, a
+ * busy calendar) reaches Google here. The caller holds the restore claim, the maintenance guard
+ * and the `google-sync` lock (`googleSyncScheduler.ts`).
+ */
+export async function syncAllCalendars(prisma: PrismaClient, logger: SyncLogger): Promise<void> {
+  const run = await prepareRun(prisma, logger);
+  if (!run) return;
+  run.provisions = { remaining: SWEEP_NEW_CALENDARS };
+  const calendars = await prisma.seasonCalendar.findMany({ select: { id: true }, orderBy: { id: 'asc' } });
+  if (calendars.length === 0) return;
+  const start = sweepStart++ % calendars.length;
+  const startedAt = Date.now();
+  for (const { id } of [...calendars.slice(start), ...calendars.slice(0, start)]) {
+    if (Date.now() - startedAt > SWEEP_BUDGET_MS) break;
+    await requestGoogleSync(prisma, logger, id, 'all', run);
+  }
+}
+
+/**
+ * `Sincronizza`: one pass over every event of a calendar, answered with its counts. A pass already
+ * running for the calendar answers `queued` and is asked for once more. Refused, saying why, during
+ * a restore or maintenance.
+ */
+export async function syncCalendarNow(
+  prisma: PrismaClient,
+  logger: SyncLogger,
+  calendarId: string
+): Promise<{ status: 'done'; synced: number; errors: number } | { status: 'queued' }> {
+  const outcome = await runPass(prisma, logger, calendarId, 'all');
+  if (outcome === 'busy') {
+    void requestGoogleSync(prisma, logger, calendarId, 'all');
+    return { status: 'queued' };
+  }
+  if (outcome === null) return { status: 'done', synced: 0, errors: 0 };
+  if ('refused' in outcome) throw new TRPCError({ code: 'CONFLICT', message: outcome.refused });
+  return { status: 'done', synced: outcome.written, errors: outcome.failed };
 }
 
 // ─── Reader reconcile ─────────────────────────────────────────────────────────

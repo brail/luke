@@ -106,12 +106,30 @@ to this page.
 The sync runs only when calendar sync is enabled
 (`integrations.google.calendarSync.enabled`) **and** the domain and the
 credentials of the selected mode are all configured. If any of them is missing,
-the sync is skipped without an error. An event is synced when it is created,
-edited, rescheduled, cancelled or restored; an event left behind (created while
-the sync was off or failing) reaches Google on its next change, or when a sync is
-started by hand: `Altre azioni` › `Sincronizza` on the calendar page
-(`seasonCalendar.triggerSync`, which requires `season_calendar:sync`) syncs every
-event of the brand and season selected in the header.
+the sync is skipped without an error. An event is synced right after it is
+created, edited, rescheduled, cancelled or restored, after a template is applied
+or a calendar cloned, and after its planning group is renamed (the group's
+initials prefix its title). Changes arriving while a calendar's sync runs are
+gathered into one more pass.
+
+The API also sweeps every calendar 30 seconds after it starts and then every
+10 minutes: whatever a change's own sync missed (a restart, Google unreachable,
+another sync busy on the calendar, maintenance) reaches Google there. A pass skips
+an event Google refuses and writes the rest; Google unreachable ends the pass, and
+the event that failed is tried last next time. Each sweep creates at most 5 new
+Google calendars and starts no calendar after 5 minutes: the first sweeps after an
+upgrade may need several rounds to publish a large backlog.
+
+`Altre azioni` › `Sincronizza` on the calendar page (`seasonCalendar.triggerSync`,
+which requires `season_calendar:sync`) runs one pass over every event of the brand
+and season selected in the header. While a pass already runs for that calendar it
+answers `Sincronizzazione già in corso: le modifiche saranno pubblicate a breve`.
+
+No sync pass starts during maintenance or while a restore runs, and a pass's removals
+wait until maintenance ends: `Sincronizza` is refused with the reason, the restore's own or
+`Manutenzione attiva: la sincronizzazione riprende al termine`. A restore asked for
+while a sync runs is refused with
+`Una sincronizzazione con Google Calendar è in corso: riprova il ripristino tra qualche minuto`.
 
 ## Architecture
 
@@ -144,7 +162,11 @@ event of the brand and season selected in the header.
   Google, deleted there by hand for example, counts as deleted: here, and when the
   sync removes an event (unpublished, or a function taken off its visibility). An
   event in a calendar Luke can no longer reach (another identity owns it) is not:
-  that removal is recorded as a failure.
+  that removal is recorded as a failure, and tried again by the next pass.
+- **Removals the sync decides** (an event unpublished, or a function taken off its
+  visibility) are made by the pass, after re-reading the maintenance state: under
+  maintenance they wait for a later pass. Each pass that removes copies logs their
+  ids and writes a system audit row `GOOGLE_EVENTS_AUTO_DELETE` with their count.
 - **An event deleted by hand on Google** comes back the next time it changes in
   Luke: Luke is the source of truth for what it publishes.
 - **One calendar** per season calendar (brand × season) and company function,

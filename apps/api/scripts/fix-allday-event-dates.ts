@@ -18,7 +18,7 @@
 
 import { parseArgs } from 'util';
 
-import { getConfiguredGoogleClient, reconcileCalendar } from '../src/services/googleCalendarSync.service.js';
+import { getConfiguredGoogleClient, syncCalendarNow } from '../src/services/googleCalendarSync.service.js';
 
 import { createScriptPrismaClient } from './lib/prisma.js';
 
@@ -87,9 +87,16 @@ async function main() {
 
     console.log(`\n🔄 Resyncing ${affectedCalendarIds.size} calendar(s) to Google...\n`);
     const logger = { info: console.log, error: console.error, warn: console.warn };
+    // Run it outside a restore: the restore claim lives in the API process, not in this one.
     for (const calendarId of affectedCalendarIds) {
-      const result = await reconcileCalendar(calendarId, prisma, logger);
-      console.log(`   ${calendarId}: ${result.synced} synced, ${result.errors} errors`);
+      try {
+        const result = await syncCalendarNow(prisma, logger, calendarId);
+        // A pass already running (the API's sweep) publishes the fix itself.
+        console.log(result.status === 'done' ? `   ${calendarId}: ${result.synced} synced, ${result.errors} errors` : `   ${calendarId}: sync already running, it publishes the fix`);
+      } catch (err) {
+        // Refused (maintenance): the API's sweep publishes the fix once it ends.
+        console.warn(`   ${calendarId}: not synced now (${err instanceof Error ? err.message : String(err)}), the sweep publishes it`);
+      }
     }
   } finally {
     await prisma.$disconnect();

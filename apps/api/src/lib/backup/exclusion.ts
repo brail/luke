@@ -3,7 +3,8 @@
  * aside and puts it back after `pg_restore`: a backup row written, or a backup deleted, in between
  * would be lost or come back without its file, and a dump taken meanwhile would capture a partly
  * restored database. Backup work (create, migration bridge, delete, import, the scheduler's tick)
- * runs alongside other backup work; a restore runs alone.
+ * runs alongside other backup work; a restore runs alone. A Google Calendar sync takes the same
+ * claim (#110): it must not read a half-restored database and delete on Google what it misses.
  *
  * In memory, not in the database: the restored database replaces any lock kept in it, and
  * production runs one API replica (ADR-011). A restart ends the guarded work together with its guard.
@@ -30,8 +31,13 @@ export const RESTORE_ALREADY_RUNNING = 'Un ripristino è già in corso';
 /** A restore refused because backup work runs. */
 export const BACKUP_WORK_RUNNING = "Un'operazione sui backup è in corso: riprova il ripristino quando è terminata";
 
+/** A restore refused because a Google Calendar sync runs (owner D13, #110). */
+export const GOOGLE_SYNC_RUNNING =
+  'Una sincronizzazione con Google Calendar è in corso: riprova il ripristino tra qualche minuto';
+
 let restoring = false;
-let backupWork = 0;
+/** The work holding a claim, as the refusal a restore gets meanwhile: one entry per claim. */
+const workRefusals: string[] = [];
 const keys = new Set<string>();
 
 function once(release: () => void): Release {
@@ -50,17 +56,21 @@ function restoreRefusal(): string | null {
 }
 
 /**
- * Takes a share of backup work, or answers why not: a restore runs or is still closing the
- * instance. With `key`, also takes that key alone (two migration bridges of one backup share its
- * temporary database), or answers `key.busy` while it is held.
+ * Takes a share of the work a restore excludes, or answers why not: a restore runs or is still
+ * closing the instance. With `key`, also takes that key alone (two migration bridges of one backup
+ * share its temporary database), or answers `key.busy` while it is held. A restore refused while
+ * the claim is held is told `blocksRestoreAs` (default: backup work runs).
  */
-export function tryClaimBackupWork(key?: { id: string; busy: string }): Release | string {
+export function tryClaimBackupWork(
+  key?: { id: string; busy: string },
+  blocksRestoreAs: string = BACKUP_WORK_RUNNING
+): Release | string {
   const refusal = restoreRefusal() ?? (key && keys.has(key.id) ? key.busy : null);
   if (refusal !== null) return refusal;
-  backupWork++;
+  workRefusals.push(blocksRestoreAs);
   if (key) keys.add(key.id);
   return once(() => {
-    backupWork--;
+    workRefusals.splice(workRefusals.indexOf(blocksRestoreAs), 1);
     if (key) keys.delete(key.id);
   });
 }
@@ -86,8 +96,7 @@ export function claimRestore(): Release {
   const refusal =
     restoreWriteBackPending() ? RESTORE_CLOSING
     : restoring ? RESTORE_ALREADY_RUNNING
-    : backupWork > 0 ? BACKUP_WORK_RUNNING
-    : null;
+    : (workRefusals[0] ?? null);
   if (refusal) throw new TRPCError({ code: 'CONFLICT', message: refusal });
   restoring = true;
   return once(() => {
