@@ -221,6 +221,10 @@ export function CalendarEventDialog({
   // then fail with a toast. "Annulla evento" is the correct action instead.
   const isDeleteLocked = !!event && eventDeleteBlock(event) === 'frozen';
 
+  // In a frozen group an event keeps its phase (#110): the backend refuses setting, changing or
+  // clearing it, since a cleared phase would make a frozen phase event deletable.
+  const isPhaseLocked = !!event?.planningGroupFrozenAt;
+
   // Retired phases too: an event saved on one still shows it (#251).
   const { data: phases = [] } = trpc.phase.list.useQuery({ includeInactive: true }, { staleTime: 5 * 60 * 1000 });
   // Every company function, not only those on the loaded events: an event can be made visible to a
@@ -665,9 +669,10 @@ export function CalendarEventDialog({
                 <FormItem className="space-y-1.5">
                   <FormLabel>Fase</FormLabel>
                   <FormControl>
-                    <PhaseSelect value={field.value} onValueChange={field.onChange} phases={availablePhases} disabled={isDateLocked} />
+                    <PhaseSelect value={field.value} onValueChange={field.onChange} phases={availablePhases} disabled={isPhaseLocked} />
                   </FormControl>
                   <FormDescription className="text-xs">
+                    {event?.planningGroupFrozenAt ? 'Gruppo congelato: la fase non si può cambiare. ' : null}
                     Collega l&apos;evento a una fase di produzione — necessario perché il motore di criticità delle righe collezione lo consideri come scadenza.
                   </FormDescription>
                   <FormMessage />

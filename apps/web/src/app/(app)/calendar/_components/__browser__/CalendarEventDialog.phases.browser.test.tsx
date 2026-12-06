@@ -52,10 +52,11 @@ vi.mock('sonner', () => ({ toast: { error: vi.fn(), success: vi.fn(), warning: v
 
 type DialogEvent = NonNullable<Parameters<typeof CalendarEventDialog>[0]['event']>;
 
-function eventOn(phaseId: string, cancelled = false): DialogEvent {
+function eventOn(phaseId: string, cancelled = false, frozen = false): DialogEvent {
   return {
     id: 'e1', title: 'Evento', startAt: '2026-03-10T09:00:00.000Z', allDay: false, publishExternally: true,
     visibilities: [], phaseId, cancelledAt: cancelled ? '2026-03-01T09:00:00.000Z' : null,
+    planningGroupFrozenAt: frozen ? '2026-02-01T09:00:00.000Z' : null,
   } as DialogEvent; // only the fields the dialog reads
 }
 
@@ -79,4 +80,17 @@ test('the read-only view of a cancelled event on a retired phase still names it,
   const screen = await renderDialog(eventOn('archive', true), true);
 
   await expect.element(screen.getByText('Archivio (non attiva)', { exact: true })).toBeVisible();
+});
+
+test('in a frozen group the phase cannot be changed, and the dialog says why (#110)', async () => {
+  const screen = await renderDialog(eventOn('archive', false, true));
+
+  await expect.element(screen.getByRole('combobox', { name: 'Fase' })).toBeDisabled();
+  await expect.element(screen.getByText('Gruppo congelato: la fase non si può cambiare.', { exact: false })).toBeVisible();
+});
+
+test('outside a frozen group the phase stays editable', async () => {
+  const screen = await renderDialog(eventOn('archive'));
+
+  await expect.element(screen.getByRole('combobox', { name: 'Fase' })).toBeEnabled();
 });

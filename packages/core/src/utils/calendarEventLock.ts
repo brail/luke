@@ -58,10 +58,11 @@ export const DEADLINE_REACH_MARGIN_MS = 48 * 60 * 60 * 1000;
 
 /**
  * A phase-tagged event in a frozen planning group whose deadline has been reached is locked:
- * startAt/endAt, allDay, title and phaseId must not be freely edited — moving the date would
- * launder a real delay out of the alert engine, and renaming/reassigning the phase would rewrite
- * what the frozen baseline committed to. Future frozen events stay freely editable — nothing has
- * gone wrong yet — and non-phase events never lock. "Reached" alone is `deadlineReachedAt`: this
+ * startAt/endAt, allDay and title must not be freely edited — moving the date would launder a real
+ * delay out of the alert engine, and renaming it would rewrite what the frozen baseline committed
+ * to. The phase is locked earlier, from the freeze itself (`updateMilestone`, #110): clearing it
+ * would make a frozen phase event deletable. Otherwise future frozen events stay freely editable — nothing has gone wrong yet — and non-phase events
+ * never lock. "Reached" alone is `deadlineReachedAt`: this
  * adds phase ∧ frozen, so it is never a synonym for it.
  */
 export function isEventDateLocked(event: LockableCalendarEvent, timeZone: string, now: Date = new Date()): boolean {

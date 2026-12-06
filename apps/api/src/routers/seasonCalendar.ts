@@ -62,7 +62,7 @@ import {
   resolveEventBrandAccess,
   resolvePlanningGroupBrandAccess,
 } from '../services/brandScope.service.js';
-import { listUsersWithBrandAccess, resolveBrandAccess, resolveEventAudience, resolveEventAudienceOne } from '../services/calendarAudience.service.js';
+import { hasBrandAccess, listUsersWithBrandAccess, resolveBrandAccess, resolveEventAudience, resolveEventAudienceOne } from '../services/calendarAudience.service.js';
 import { assertUnlocked } from '../services/editLock.service.js';
 import { maskHolidayOverlaps, visibilityOf } from '../services/eventMasking.service.js';
 import { assertEventFunctionsActive } from '../services/functionVisibility.service.js';
@@ -352,6 +352,8 @@ export const seasonCalendarRouter = router({
    * @output Updated CalendarEvent
    * @throws PRECONDITION_REQUIRED when new `visibilityFunctionIds` would hide the event from the
    *   caller, unless `confirmHidesFromCaller` (#199)
+   * @throws PRECONDITION_FAILED when `phaseId` is set, changed or cleared in a frozen planning group
+   *   (from the freeze on, #110), or when a locked field of a frozen phase event past its deadline changes
    */
   updateMilestone: protectedProcedure
     .use(requirePermission('season_calendar:update'))
@@ -368,24 +370,23 @@ export const seasonCalendarRouter = router({
       await assertUnlocked('SEASON_CALENDAR', event.calendarId, ctx.session.user.id, ctx.prisma);
 
       // A frozen, already-passed phase event is locked: date moves would launder a real delay out of
-      // the alert engine, and renaming or reassigning the phase would rewrite what the frozen baseline
-      // committed to. `allDay` moves the deadline too (end of the day vs its instant), so it is a date
-      // change. Date has a motivated escape hatch (`rescheduleMilestone`); title/phaseId don't — only
-      // unfreezing the group lifts the lock. Other edits (owner, description, …) stay allowed.
+      // the alert engine, and renaming it would rewrite what the frozen baseline committed to. `allDay`
+      // moves the deadline too (end of the day vs its instant), so it is a date change. Date has a
+      // motivated escape hatch (`rescheduleMilestone`); the title doesn't — only unfreezing the group
+      // lifts the lock. The phase is locked earlier, from the freeze itself (service
+      // `updateMilestone`, #110). Other edits (owner, description, …) stay allowed.
       const changesDate =
         (input.data.startAt !== undefined && new Date(input.data.startAt).getTime() !== event.startAt.getTime())
         || (input.data.endAt !== undefined && (input.data.endAt ? new Date(input.data.endAt).getTime() : null) !== (event.endAt?.getTime() ?? null))
         || (input.data.allDay !== undefined && input.data.allDay !== event.allDay);
       const changesTitle = input.data.title !== undefined && input.data.title !== event.title;
-      const changesPhase = input.data.phaseId !== undefined && input.data.phaseId !== event.phaseId;
       if (
-        (changesDate || changesTitle || changesPhase)
+        (changesDate || changesTitle)
         && isEventDateLocked(event, await getConfigOrDefault(ctx.prisma, 'app.defaultTimezone'))
       ) {
         const lockedFields = [
           changesDate && 'la data (usa uno spostamento motivato)',
           changesTitle && 'il titolo',
-          changesPhase && 'la fase',
         ].filter(Boolean).join(', ');
         throw new TRPCError({
           code: 'PRECONDITION_FAILED',
@@ -1160,7 +1161,8 @@ export const seasonCalendarRouter = router({
   /**
    * Revokes explicit visibility on a calendar event for one or more users.
    *
-   * Sends an in-app notification to each affected user.
+   * Notifies each removed user who no longer reads the event; one still reading it through a team
+   * holding one of its functions, or an admin, is not told.
    *
    * @auth season_calendar:update
    * @input CalendarEventUserVisibilityRevokeInputSchema — { eventId, userIds, confirmHidesFromCaller? }
@@ -1215,17 +1217,30 @@ export const seasonCalendarRouter = router({
         return removedIds;
       }, { timeout: 15000 });
 
-      await Promise.all(
-        removed.map(userId =>
-          createNotification(ctx.prisma, {
-            userId,
-            category: 'USER_ACTION',
-            title: 'Accesso evento revocato',
-            message: `Hai perso accesso all'evento "${event.title}"`,
-            data: { eventId: input.eventId },
-          })
-        )
-      );
+      // Only who read it through the share and no longer does: brand access (admins read every
+      // event, `null`), and not through a team holding one of its functions.
+      if (removed.length > 0) {
+        const [audience, access] = await Promise.all([
+          resolveEventAudienceOne(input.eventId, ctx.prisma),
+          resolveBrandAccess(removed, ctx.prisma),
+        ]);
+        const stillReads = new Set(audience);
+        const lostAccess = removed.filter(userId => {
+          const brands = access.get(userId);
+          return brands !== null && hasBrandAccess(brands, event.calendar.brandId) && !stillReads.has(userId);
+        });
+        await Promise.all(
+          lostAccess.map(userId =>
+            createNotification(ctx.prisma, {
+              userId,
+              category: 'USER_ACTION',
+              title: 'Accesso evento revocato',
+              message: `Hai perso accesso all'evento "${event.title}"`,
+              data: { eventId: input.eventId },
+            })
+          )
+        );
+      }
 
       return { ok: true };
     }),

@@ -292,3 +292,55 @@ describe('Google Calendar subscribe panel', () => {
     expect(forAdmin.map(b => b.googleCalendarId).sort()).toEqual(['gcal-F1-A', 'gcal-F2-A']);
   });
 });
+
+describe('revoking a share tells only who lost the event (#110)', () => {
+  it('notifies the person who no longer reads it, not a team reader nor an admin; audits every removed share', async () => {
+    const title = `Revoke notices ${Date.now()}`;
+    const shared = await event(calendarA, groupA, title, [fnF1]);
+    // `sharedWith` reads it through team (F1, A), `adminNoTeam` as an admin, `f2InA` only through the
+    // share; `noBrand` (no team, seeded directly) never could read it.
+    const noBrand = await user('editor');
+    for (const userId of [sharedWith.id, adminNoTeam.id, f2InA.id, noBrand.id]) {
+      await prisma.calendarEventUserVisibility.create({ data: { eventId: shared, userId, grantedBy: adminMatching.id } });
+    }
+
+    await createCallerWithSession(adminMatching.session).seasonCalendar.revokeUserVisibility({
+      eventId: shared, userIds: [sharedWith.id, adminNoTeam.id, f2InA.id, noBrand.id],
+    });
+
+    const notified = await prisma.notification.findMany({
+      where: { title: 'Accesso evento revocato', message: { contains: title } },
+      select: { userId: true },
+    });
+    expect(notified.map(n => n.userId)).toEqual([f2InA.id]);
+    expect(await prisma.auditLog.count({
+      where: { action: 'CALENDAR_EVENT_USER_VISIBILITY_REVOKED', targetId: { startsWith: `${shared}:` } },
+    })).toBe(4);
+  });
+});
+
+describe('cloning pairs each copy with its own source (#110)', () => {
+  it('every copy carries the functions of the event it was copied from', async () => {
+    const source = await createCalendarFixture(prisma, { prefix: 'VPS', year: 2096 });
+    const target = await createCalendarFixture(prisma, { prefix: 'VPD', year: 2096 });
+    await prisma.calendarEvent.deleteMany({ where: { calendarId: source.calendarId } });
+    const expected: Record<string, string[]> = {
+      'Only F1': [fnF1], 'Only F2': [fnF2], 'Both': [fnF1, fnF2].sort(), 'F2 again': [fnF2], 'F1 again': [fnF1],
+    };
+    for (const [title, functionIds] of Object.entries(expected)) {
+      await event(source.calendarId, source.planningGroupId, title, functionIds);
+    }
+
+    await createCallerWithSession(adminNoTeam.session).seasonCalendar.cloneFromBrandSeason({
+      sourceBrandId: source.brandId, sourceSeasonId: source.seasonId, targetBrandId: target.brandId,
+      targetSeasonId: target.seasonId, sourcePlanningGroupIds: [source.planningGroupId], dateShiftDays: 0,
+      includeCancelled: false,
+    });
+
+    const copies = await prisma.calendarEvent.findMany({
+      where: { calendarId: target.calendarId, title: { in: Object.keys(expected) } },
+      select: { title: true, visibilities: { select: { functionId: true } } },
+    });
+    expect(Object.fromEntries(copies.map(c => [c.title, c.visibilities.map(v => v.functionId).sort()]))).toEqual(expected);
+  });
+});

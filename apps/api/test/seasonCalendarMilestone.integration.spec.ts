@@ -27,7 +27,7 @@ import {
   grantBrandAccess,
   setupTestDb,
 } from './helpers';
-import { holdRow, whileHeld } from './helpers/heldTransaction';
+import { holdCalendarFreezeLock, holdRow, whileHeld } from './helpers/heldTransaction';
 
 import type { UserSession } from '../src/lib/auth';
 
@@ -226,6 +226,69 @@ describe('the post-freeze lock', () => {
 
     expect(list.find(e => e.id === locked.id)?.dateLocked).toBe(true);
     expect(list.find(e => e.id === future.id)?.dateLocked).toBe(false);
+  });
+});
+
+describe("a frozen group's event keeps its phase (#110)", () => {
+  const FROZEN_PHASE = "Gruppo congelato: la fase dell'evento non si può cambiare. Scongela il gruppo per modificarla.";
+  const otherPhase = async () =>
+    (await prisma.phase.create({ data: { value: `MPH_${randomUUID().slice(0, 8)}`, label: 'Altra fase', isActive: true } })).id;
+
+  it.each([
+    { change: 'cleared', withPhase: true, next: async () => null },
+    { change: 'changed', withPhase: true, next: otherPhase },
+    { change: 'set', withPhase: false, next: otherPhase },
+  ])('refuses its phase $change before the deadline too, and leaves it as it was', async ({ withPhase, next }) => {
+    // A future date: the post-freeze lock does not apply, only this rule.
+    const event = await createEvent({ groupId: await createFrozenGroup(), withPhase });
+    const phaseBefore = event.phaseId;
+
+    await expect(
+      asEditor().seasonCalendar.updateMilestone({ id: event.id, expected: await expectedOf(prisma, event.id), data: { phaseId: await next() } })
+    ).rejects.toMatchObject({ code: 'PRECONDITION_FAILED', message: FROZEN_PHASE });
+    expect((await prisma.calendarEvent.findUniqueOrThrow({ where: { id: event.id } })).phaseId).toBe(phaseBefore);
+  });
+
+  it('takes the same phase sent back with another edit (the dialog always sends it)', async () => {
+    const event = await createEvent({ groupId: await createFrozenGroup(), withPhase: true });
+
+    await asEditor().seasonCalendar.updateMilestone({
+      id: event.id, expected: await expectedOf(prisma, event.id), data: { phaseId, description: 'nota' },
+    });
+    expect((await prisma.calendarEvent.findUniqueOrThrow({ where: { id: event.id } })).description).toBe('nota');
+  });
+
+  it('takes a phaseless event saved with phaseId null (the dialog sends it on every save)', async () => {
+    const event = await createEvent({ groupId: await createFrozenGroup() });
+
+    await asEditor().seasonCalendar.updateMilestone({
+      id: event.id, expected: await expectedOf(prisma, event.id), data: { phaseId: null, description: 'nota' },
+    });
+    const after = await prisma.calendarEvent.findUniqueOrThrow({ where: { id: event.id } });
+    expect([after.description, after.phaseId]).toEqual(['nota', null]);
+  });
+
+  it('lets an unfrozen group change it', async () => {
+    const group = await prisma.planningGroup.create({ data: { calendarId, name: `Libero ${randomUUID().slice(0, 8)}` } });
+    const event = await createEvent({ groupId: group.id, withPhase: true });
+
+    await asEditor().seasonCalendar.updateMilestone({ id: event.id, expected: await expectedOf(prisma, event.id), data: { phaseId: null } });
+    expect((await prisma.calendarEvent.findUniqueOrThrow({ where: { id: event.id } })).phaseId).toBeNull();
+  });
+
+  it('is refused when the group freezes while the edit waits (rule 3)', async () => {
+    const group = await prisma.planningGroup.create({ data: { calendarId, name: `In congelamento ${randomUUID().slice(0, 8)}` } });
+    const event = await createEvent({ groupId: group.id, withPhase: true });
+    const expected = await expectedOf(prisma, event.id);
+
+    const outcome = await whileHeld(
+      holdCalendarFreezeLock,
+      () => asEditor().seasonCalendar.updateMilestone({ id: event.id, expected, data: { phaseId: null } }),
+      holder => holder.query('UPDATE planning_groups SET "frozenAt" = now() WHERE id = $1', [group.id])
+    );
+
+    expect(outcome).toMatchObject({ status: 'rejected', reason: { code: 'PRECONDITION_FAILED' } });
+    expect((await prisma.calendarEvent.findUniqueOrThrow({ where: { id: event.id } })).phaseId).toBe(phaseId);
   });
 });
 

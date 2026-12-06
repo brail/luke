@@ -71,8 +71,9 @@ How an event gets its value:
 
 The field is outside the post-freeze lock. On a frozen phase event whose
 deadline has been reached, only the dates (`allDay` included, since it moves the
-deadline), the title and the phase are locked (`isEventDateLocked`, enforced by
-`seasonCalendar.updateMilestone`). The
+deadline) and the title are locked (`isEventDateLocked`, enforced by
+`seasonCalendar.updateMilestone`); the phase is locked earlier, from the freeze
+itself: in a frozen group it cannot be set, changed or cleared. The
 relevance stays editable, and changing it re-scores both the countdown and any
 completion outcome measured against that event.
 

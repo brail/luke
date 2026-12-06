@@ -1,3 +1,5 @@
+import { randomUUID } from 'crypto';
+
 import { TRPCError } from '@trpc/server';
 
 import {
@@ -652,6 +654,24 @@ export async function updateMilestone(
   // row stored before a rule existed must stay editable until its dates are moved.
   if (!sameEventDates(next, read)) assertEventDates(next);
   return ctx.prisma.$transaction(async tx => {
+    // A frozen group's events keep their phase (#110, owner D1): clearing it would make a frozen
+    // phase event deletable. The dialog resends the phase on every save, so the freeze lock (global)
+    // is taken only for a real change; under it the phase and the freeze are read again, so a
+    // freeze cannot land between check and write (rule 3).
+    const readPhase = () => tx.calendarEvent.findUnique({
+      where: { id: eventId },
+      select: { phaseId: true, planningGroup: { select: { frozenAt: true } } },
+    });
+    if (input.phaseId !== undefined && (await readPhase())?.phaseId !== input.phaseId) {
+      await acquireCalendarFreezeLock(tx);
+      const current = await readPhase();
+      if (current?.planningGroup.frozenAt && current.phaseId !== input.phaseId) {
+        throw new TRPCError({
+          code: 'PRECONDITION_FAILED',
+          message: "Gruppo congelato: la fase dell'evento non si può cambiare. Scongela il gruppo per modificarla.",
+        });
+      }
+    }
     const updated = await refuseOnRetiredPhase(RETIRED_PHASE_CHOSEN, () => tx.calendarEvent.update({
       where: readDates(eventId, read),
       data: {
@@ -1173,8 +1193,11 @@ export async function cloneFromBrandSeason(input: CloneSeasonCalendarInput, ctx:
 
       if (sourceGroup.events.length === 0) continue;
 
-      const created = await tx.calendarEvent.createManyAndReturn({
-        data: sourceGroup.events.map(e => ({
+      // Each copy gets its id up front, so it is paired with its source by id, not by position.
+      const copyIds = sourceGroup.events.map(e => ({ id: randomUUID(), e }));
+      const { count } = await tx.calendarEvent.createMany({
+        data: copyIds.map(({ id, e }) => ({
+          id,
           calendarId: targetCalendar.id,
           planningGroupId: targetGroupId,
           title: e.title,
@@ -1186,11 +1209,9 @@ export async function cloneFromBrandSeason(input: CloneSeasonCalendarInput, ctx:
         })),
       });
 
-      const groupCopies = created.map((newEvent, i) => {
-        // `!`: one created row per source event, in input order (a single INSERT … RETURNING).
-        const source = sourceGroup.events[i]!;
-        return { id: newEvent.id, name: nameOf(source), functionIds: source.visibilities.map(v => v.functionId) };
-      });
+      const groupCopies = copyIds.map(({ id, e }) => (
+        { id, name: nameOf(e), functionIds: e.visibilities.map(v => v.functionId) }
+      ));
       copies.push(...groupCopies);
       const changes = groupCopies.map(c => ({ eventId: c.id, after: c.functionIds }));
       visibilityChanges.push(...changes);
@@ -1202,8 +1223,8 @@ export async function cloneFromBrandSeason(input: CloneSeasonCalendarInput, ctx:
         'cloneFromBrandSeason: events cloned without visibility rows (source with no functions assigned)'
       );
 
-      totalCreated += created.length;
-      createdEventIds.push(...created.map(e => e.id));
+      totalCreated += count;
+      createdEventIds.push(...copyIds.map(c => c.id));
     }
     // One call for every copy: each is created active, a cancelled source's too, and the clone is
     // refused whole if any carries an inactive function.
