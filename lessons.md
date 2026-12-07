@@ -1296,3 +1296,13 @@ in another API spec failed only in the pre-push hook, after the commit.
 **Rule.** After a change to an exported signature, before asking to commit, run the root
 `pnpm typecheck` and `pnpm typecheck:test` (every consumer, test projects included), each as
 its own command whose result is read, not as a link in a chain that can stop early.
+
+### A background suite is green only by its own log (2026-12-07)
+
+K1d's full integration run was reported green from the background-task notice ("exit code 0"),
+but the command ended with `echo exit=$? >> log`: the notice carried the `echo`'s status. The log
+said `exit=1`, one test failed out of 2397.
+
+**Rule.** After a suite run in the background, read its log — the `Tests` totals and the recorded
+`exit=` line — before calling it green. A wrapper that appends its own status makes the task's exit
+code meaningless.
