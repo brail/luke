@@ -38,15 +38,19 @@ export type GoogleWorkspaceConfig = z.infer<typeof googleWorkspaceConfigSchema>;
 /** The held unit of the calendar GC's deletions: one for every Google calendar (ADR-054). */
 export const GOOGLE_CALENDARS_UNIT = 'calendars';
 
+/** The held unit of the calendar GC's rebinds: the bindings whose Google calendar is gone (ADR-055). */
+export const GOOGLE_REBIND_UNIT = 'rebind';
+
 /**
  * What `integrations.google.confirmCleanup` accepts: the held deletion sets an administrator
- * releases, each named by its unit — a season calendar's event copies, or `GOOGLE_CALENDARS_UNIT` —
+ * releases, each named by its unit — a season calendar's event copies, `GOOGLE_CALENDARS_UNIT` or
+ * `GOOGLE_REBIND_UNIT` —
  * and the digest of the set shown to them.
  */
 export const googleCleanupConfirmInputSchema = z.object({
   units: z
     .array(z.object({
-      unit: z.union([z.uuid(), z.literal(GOOGLE_CALENDARS_UNIT)]),
+      unit: z.union([z.uuid(), z.literal(GOOGLE_CALENDARS_UNIT), z.literal(GOOGLE_REBIND_UNIT)]),
       digest: z.string().regex(/^[0-9a-f]{64}$/),
     }))
     .min(1)

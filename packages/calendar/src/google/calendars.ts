@@ -1,5 +1,5 @@
 import { getClient } from './client.js';
-import { isGoneError } from './retry.js';
+import { googleErrorStatus, isGoneError } from './retry.js';
 
 import type { calendar_v3 } from 'googleapis';
 
@@ -76,9 +76,23 @@ export async function listOwnedCalendars(): Promise<OwnedCalendarEntry[]> {
   return entries;
 }
 
-/** Replaces a calendar's description: how a calendar made before its token was written gets one. */
-export async function setCalendarDescription(googleCalendarId: string, description: string): Promise<void> {
-  await getClient().calendars.patch({ calendarId: googleCalendarId, requestBody: { description } });
+/** Replaces a calendar's title, description or both: how a bound calendar gets back the ones Luke would give it today. */
+export async function patchCalendar(googleCalendarId: string, fields: { summary?: string; description?: string }): Promise<void> {
+  await getClient().calendars.patch({ calendarId: googleCalendarId, requestBody: fields });
+}
+
+/**
+ * Whether the calendar answers the active identity: `false` on 404 — deleted, or never visible to this identity
+ * (another identity's calendar answers the same) — and any other failure thrown, for the caller to decide nothing.
+ */
+export async function calendarReachable(googleCalendarId: string): Promise<boolean> {
+  try {
+    await getClient().calendars.get({ calendarId: googleCalendarId });
+    return true;
+  } catch (err: unknown) {
+    if (googleErrorStatus(err) === 404) return false;
+    throw err;
+  }
 }
 
 /**

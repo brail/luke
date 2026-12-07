@@ -1,5 +1,6 @@
 import { initials } from '@luke/core';
 
+import { calendarReachable } from '../google/calendars.js';
 import {
   createEvent,
   deleteEvent,
@@ -18,6 +19,17 @@ import type { GoogleEventMappingRecord, MilestoneForSync, SyncContext } from './
 /** Every generation of one (event, function) pair's id was refused: reported, not retried in place. */
 export class GoogleEventIdsExhaustedError extends Error {}
 
+/**
+ * A calendar itself answered 404 to a write — deleted, or not visible to this identity — checked with
+ * `calendarReachable`. Carries each such calendar and, from `syncMilestone`, its function, so the
+ * caller leaves those pairs alone without asking Google again (ADR-055).
+ */
+export class GoogleCalendarUnreachableError extends Error {
+  constructor(readonly calendars: { googleCalendarId: string; functionId?: string }[], options?: { cause?: unknown }) {
+    super(`Google calendar ${calendars.map(c => c.googleCalendarId).join(', ')} answers 404`, options);
+  }
+}
+
 function milestoneStatusToGoogle(cancelled: boolean): 'confirmed' | 'cancelled' {
   return cancelled ? 'cancelled' : 'confirmed';
 }
@@ -28,8 +40,8 @@ async function updateUnlessGone(googleCalendarId: string, googleEventId: string,
     await withRetry(() => updateEvent(googleCalendarId, googleEventId, input));
     return true;
   } catch (err) {
-    if (!(await withRetry(() => isEventGone(googleCalendarId, err)))) throw err;
-    return false;
+    if (await withRetry(() => isEventGone(googleCalendarId, err))) return false;
+    throw googleErrorStatus(err) === 404 ? new GoogleCalendarUnreachableError([{ googleCalendarId }], { cause: err }) : err;
   }
 }
 
@@ -54,6 +66,10 @@ async function writeFrom(
       await withRetry(() => createEvent(googleCalendarId, googleEventId, input));
       return googleEventId;
     } catch (err) {
+      // An insert answered 404 is about the calendar, if it does not answer either.
+      if (googleErrorStatus(err) === 404 && !(await withRetry(() => calendarReachable(googleCalendarId)))) {
+        throw new GoogleCalendarUnreachableError([{ googleCalendarId }], { cause: err });
+      }
       if (googleErrorStatus(err) !== 409) throw err;
     }
     if (await updateUnlessGone(googleCalendarId, googleEventId, input)) return googleEventId;
@@ -139,6 +155,8 @@ export async function syncMilestone(milestone: MilestoneForSync, ctx: SyncContex
   let calledGoogle = false;
   const existingMappings = await ctx.getMappings(milestone.id);
   const mappingByFunctionId = new Map(existingMappings.map(m => [m.companyFunctionId, m]));
+  /** The event's functions whose calendar is gone: the others are still written, and the caller hears of these at the end. */
+  const unreachable: { googleCalendarId: string; functionId: string }[] = [];
 
   for (const companyFunctionId of desiredFunctionIds(milestone)) {
     const existing = mappingByFunctionId.get(companyFunctionId);
@@ -160,15 +178,22 @@ export async function syncMilestone(milestone: MilestoneForSync, ctx: SyncContex
     };
 
     calledGoogle = true;
-    let googleEventId: string | undefined;
-    let from = 0;
-    if (existing && stale) {
-      await deleteStaleCopy(existing, ctx);
-    } else if (existing) {
-      if (await updateUnlessGone(binding.googleCalendarId, existing.googleEventId, eventInput)) googleEventId = existing.googleEventId;
-      else from = generationOf(existing, idFor);
+    let googleEventId: string;
+    try {
+      let updated: string | undefined;
+      let from = 0;
+      if (existing && stale) {
+        await deleteStaleCopy(existing, ctx);
+      } else if (existing) {
+        if (await updateUnlessGone(binding.googleCalendarId, existing.googleEventId, eventInput)) updated = existing.googleEventId;
+        else from = generationOf(existing, idFor);
+      }
+      googleEventId = updated ?? (await writeFrom(binding.googleCalendarId, idFor, from, eventInput));
+    } catch (err) {
+      if (!(err instanceof GoogleCalendarUnreachableError)) throw err;
+      unreachable.push({ googleCalendarId: binding.googleCalendarId, functionId: companyFunctionId });
+      continue;
     }
-    googleEventId ??= await writeFrom(binding.googleCalendarId, idFor, from, eventInput);
 
     const mapped = await ctx.upsertMapping({
       eventId: milestone.id, companyFunctionId, googleEventId, googleCalendarId: binding.googleCalendarId, contentHash,
@@ -180,6 +205,7 @@ export async function syncMilestone(milestone: MilestoneForSync, ctx: SyncContex
       return true;
     }
   }
+  if (unreachable.length > 0) throw new GoogleCalendarUnreachableError(unreachable);
   return calledGoogle;
 }
 

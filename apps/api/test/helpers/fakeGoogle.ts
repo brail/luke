@@ -31,6 +31,8 @@ export interface FakeCalendar {
   dataOwner?: string;
   /** In the identity's calendar list, and with which role. */
   listedAs?: 'owner' | 'writer' | 'reader';
+  /** Exists, but the identity has no access: every request about it answers 404, as Google does. */
+  inaccessible?: boolean;
   acl: Map<string, Json>;
   events: Map<string, FakeEvent>;
   /** Event ids Google no longer keeps a record of, but still refuses to reuse. */
@@ -89,7 +91,7 @@ export function createFakeGoogle({ identity = 'luke-sa@luke-test.iam.gserviceacc
 
   function calendarOrThrow(id: string): FakeCalendar {
     const cal = calendars.get(id);
-    if (!cal) throw new HttpError(404, 'notFound');
+    if (!cal || cal.inaccessible) throw new HttpError(404, 'notFound');
     return cal;
   }
 
@@ -112,6 +114,7 @@ export function createFakeGoogle({ identity = 'luke-sa@luke-test.iam.gserviceacc
       description: c.description,
       dataOwner: 'dataOwner' in c ? c.dataOwner : identity,
       listedAs: 'listedAs' in c ? c.listedAs : 'owner',
+      inaccessible: c.inaccessible,
       acl: c.acl ?? new Map([[`user:${identity}`, { id: `user:${identity}`, role: 'owner', scope: { type: 'user', value: identity } }]]),
       events: c.events ?? new Map(),
       purged: c.purged ?? new Set(),
@@ -126,7 +129,7 @@ export function createFakeGoogle({ identity = 'luke-sa@luke-test.iam.gserviceacc
     if (parts[0] === 'users' && parts[1] === 'me' && parts[2] === 'calendarList') {
       const minRole = query.get('minAccessRole');
       const rank: Record<string, number> = { reader: 1, writer: 2, owner: 3 };
-      const listed = [...calendars.values()].filter(c => c.listedAs && (!minRole || rank[c.listedAs] >= (rank[minRole] ?? 0)));
+      const listed = [...calendars.values()].filter(c => c.listedAs && !c.inaccessible && (!minRole || rank[c.listedAs] >= (rank[minRole] ?? 0)));
       if (parts.length === 3 && method === 'GET') return json(200, page(listed.map(listEntry), query));
       const entry = listed.find(c => c.id === parts[3]);
       if (!entry) throw new HttpError(404, 'notFound');

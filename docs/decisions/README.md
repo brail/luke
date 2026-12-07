@@ -70,6 +70,7 @@ Decisions in force, by area ([ADR-047](047-documentation-architecture-decisions-
 | [051](051-request-limits-per-user-and-per-address-in-three-lanes.md) | Request Limits: Per User and Per Address, in Three Lanes | Accepted |
 | [052](052-session-revocation-pushed-and-one-sign-out-signal.md) | Session Revocation: Pushed at Once, with One Sign-Out Signal | Accepted |
 | [054](054-google-calendar-sync-owned-labelled-and-convergent.md) | Google Calendar Sync: Owned, Labelled and Convergent | Accepted |
+| [055](055-google-calendar-a-binding-whose-calendar-is-gone-is-rebound-braked.md) | Google Calendar: a Binding Whose Calendar Is Gone Is Rebound, Braked | Accepted |
 
-_Last updated: 2026-11-25_
+_Last updated: 2026-12-07_
 <!-- luke-docs:end:adr-index -->

@@ -10,12 +10,13 @@ import { randomUUID } from 'node:crypto';
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { calendarToken, setGoogleFetchImplementation } from '@luke/calendar';
-import { GOOGLE_CALENDARS_UNIT } from '@luke/core';
+import { buildCalendarSummary, calendarToken, googleEventIdFor, setGoogleFetchImplementation } from '@luke/calendar';
+import { GOOGLE_CALENDARS_UNIT, GOOGLE_REBIND_UNIT } from '@luke/core';
 import type { PrismaClient } from '@luke/db';
 
 import { saveConfig, saveConfigs } from '../src/lib/configManager';
 import { DEFAULT_STATE, writeMaintenanceState } from '../src/lib/maintenanceMode';
+import { withSchedulerLock } from '../src/lib/schedulerLock';
 import { appRouter } from '../src/routers/index';
 import { collectGoogleCalendars, ensureGoogleOwnerTag, requestGoogleSync, sweepGoogle } from '../src/services/googleCalendarSync.service';
 
@@ -309,7 +310,8 @@ describe('reports', () => {
       checkedAt: expect.any(Date),
       forgedTokens: [],
       boundNotOwned: [{ googleCalendarId: notOwned.id, label: 'Shared' }],
-      bindingsNotListed: [{ googleCalendarId: 'gone@group.calendar.google.com', label: expect.stringMatching(/ · GC3$/) }],
+      bindingsNotListed: [],
+      bindingsGone: [{ googleCalendarId: 'gone@group.calendar.google.com', label: expect.stringMatching(/ · GC3$/) }],
       mappedUnbound: [{ googleCalendarId: 'old@group.calendar.google.com', label: null }],
       legacyOrphans: [{ googleCalendarId: legacy.id, label: 'Luke • OLD • S1 • Prodotto' }],
     });
@@ -329,3 +331,321 @@ describe('in the sweep', () => {
       .toMatchObject({ lastSuccessAt: expect.any(Date), lastErrorAt: null });
   });
 });
+
+describe('titles of bound calendars (#321)', () => {
+  const titleOf = async () => {
+    const binding = await prisma.googleCalendarBinding.findFirstOrThrow({
+      where: { seasonCalendarId: place.calendarId },
+      include: { companyFunction: true, seasonCalendar: { include: { brand: true, season: true } } },
+    });
+    return buildCalendarSummary(binding.seasonCalendar.brand.code, binding.seasonCalendar.season.code, binding.companyFunction.name);
+  };
+  const patches = (id: string) => google.apiRequests('PATCH', new RegExp(`/calendars/${encodeURIComponent(id)}$`)).length;
+
+  it('follows a renamed function, once', async () => {
+    const bound = await provisioned();
+    await prisma.companyFunction.update({ where: { id: fnId }, data: { name: 'Prodotto rinominato' } });
+
+    await gc();
+    await gc();
+
+    expect(bound.summary).toBe(await titleOf());
+    expect(bound.summary).toContain('Prodotto rinominato');
+    expect(patches(bound.id)).toBe(1);
+  });
+
+  it('follows a brand code change', async () => {
+    const bound = await provisioned();
+    await prisma.brand.update({ where: { id: place.brandId }, data: { code: `${place.brandCode}X` } });
+
+    await gc();
+
+    expect(bound.summary).toBe(await titleOf());
+  });
+
+  it('leaves the title of a bound calendar Luke does not own', async () => {
+    const shared = google.addCalendar({ dataOwner: 'someone@example.com', summary: 'Shared' });
+    await prisma.googleCalendarBinding.create({
+      data: { seasonCalendarId: place.calendarId, companyFunctionId: fnId, googleCalendarId: shared.id, isProvisioned: true },
+    });
+
+    await gc();
+
+    expect(shared.summary).toBe('Shared');
+  });
+});
+
+describe('bindings whose calendar is gone (#322, ADR-055)', () => {
+  /** A function bound in `seasonCalendarId` to a calendar Luke owns on Google, with its token. */
+  async function boundCalendar(seasonCalendarId = place.calendarId, extra: Partial<FakeCalendar> = {}) {
+    const fn = await prisma.companyFunction.create({ data: { slug: `gc_${randomUUID().slice(0, 8)}`, name: 'Fn', order: 90, isActive: true } });
+    const cal = tagged({ seasonCalendarId, functionId: fn.id }, extra);
+    const binding = await prisma.googleCalendarBinding.create({
+      data: { seasonCalendarId, companyFunctionId: fn.id, googleCalendarId: cal.id, isProvisioned: true },
+    });
+    return { cal, binding, functionId: fn.id };
+  }
+  const healthy = async (n: number) => { for (let i = 0; i < n; i++) await boundCalendar(); };
+  const bindingOf = (googleCalendarId: string) => prisma.googleCalendarBinding.findFirst({ where: { googleCalendarId } });
+  const rebinds = () => prisma.auditLog.findMany({ where: { action: 'GOOGLE_CALENDAR_REBIND' } });
+
+  it('rebinds a calendar deleted on Google at the second GC, and the next pass makes a new one (G-rebuild)', async () => {
+    const old = await provisioned();
+    const event = await prisma.calendarEvent.findFirstOrThrow({ where: { calendarId: place.calendarId } });
+    const cancelled = await createTestEvent(prisma, place, [fnId], { startAt: new Date(Date.UTC(2099, 2, 2, 9)) });
+    await requestGoogleSync(prisma, logger, place.calendarId, [cancelled.id]);
+    await prisma.calendarEvent.update({ where: { id: cancelled.id }, data: { cancelledAt: new Date() } });
+    // The old mapping sits at a later generation: the new calendar starts again from 0.
+    await prisma.googleEventMapping.updateMany({ where: { eventId: event.id }, data: { googleEventId: googleEventIdFor(ownerTag, event.id, fnId, 2) } });
+    await healthy(4);
+    google.calendars.delete(old.id);
+
+    await gc();
+    expect(await bindingOf(old.id)).not.toBeNull();
+    await gc();
+
+    expect(await bindingOf(old.id)).toBeNull();
+    expect(await prisma.googleEventMapping.count({ where: { googleCalendarId: old.id } })).toBe(0);
+    expect(await rebinds()).toEqual([
+      expect.objectContaining({ actorId: null, targetId: place.calendarId, metadata: expect.objectContaining({ functionId: fnId, reason: 'calendar-gone' }) }),
+    ]);
+
+    await sweepGoogle(prisma, logger);
+    await sweepGoogle(prisma, logger);
+
+    const binding = await prisma.googleCalendarBinding.findFirstOrThrow({ where: { seasonCalendarId: place.calendarId, companyFunctionId: fnId } });
+    const fresh = google.calendars.get(binding.googleCalendarId)!;
+    expect(binding.googleCalendarId).not.toBe(old.id);
+    expect([...fresh.events.keys()]).toEqual([googleEventIdFor(ownerTag, event.id, fnId, 0)]);
+    expect(await prisma.googleEventMapping.findMany({ where: { companyFunctionId: fnId } }))
+      .toEqual([expect.objectContaining({ eventId: event.id, googleCalendarId: fresh.id, googleEventId: googleEventIdFor(ownerTag, event.id, fnId, 0) })]);
+  });
+
+  it('rebinds a calendar that exists but no longer answers this identity', async () => {
+    await healthy(4);
+    const { cal, binding } = await boundCalendar();
+    cal.inaccessible = true;
+
+    await gc();
+    expect((await getReport())?.bindingsGone.map(c => c.googleCalendarId)).toEqual([cal.id]);
+    await gc();
+
+    expect(await prisma.googleCalendarBinding.findUnique({ where: { id: binding.id } })).toBeNull();
+  });
+
+  it('only reports a calendar that answers but is not among Luke\'s (writer access)', async () => {
+    await healthy(4);
+    const { cal, binding } = await boundCalendar(place.calendarId, { listedAs: 'writer' });
+
+    await gc();
+    await gc();
+
+    expect(await prisma.googleCalendarBinding.findUnique({ where: { id: binding.id } })).not.toBeNull();
+    expect((await getReport())?.bindingsNotListed.map(c => c.googleCalendarId)).toEqual([cal.id]);
+  });
+
+  it('does not rebind a calendar that answered 404 once and came back', async () => {
+    await healthy(4);
+    const { cal, binding } = await boundCalendar();
+    cal.inaccessible = true;
+    await gc();
+    cal.inaccessible = false;
+    await gc();
+    cal.inaccessible = true;
+    await gc();
+
+    expect(await prisma.googleCalendarBinding.findUnique({ where: { id: binding.id } })).not.toBeNull();
+  });
+
+  it('holds the rebind when every binding is gone, one included (a wrong identity)', async () => {
+    const { admin } = await adminCaller();
+    const { cal, binding } = await boundCalendar();
+    cal.inaccessible = true;
+
+    await gc();
+    await gc();
+
+    expect(await prisma.googleCalendarBinding.findUnique({ where: { id: binding.id } })).not.toBeNull();
+    expect(await admin.integrations.google.getHeldDeletions()).toEqual([expect.objectContaining({ unit: GOOGLE_REBIND_UNIT, label: 'Calendari Google da ricreare', count: 1 })]);
+    expect(await prisma.notification.count({ where: { title: 'Google Calendar: calendari da ricreare' } })).toBe(1);
+  });
+
+  it('counts a check Google did not answer as gone for the "every binding gone" hold', async () => {
+    const gone = await boundCalendar();
+    const silent = await boundCalendar();
+    gone.cal.inaccessible = true;
+    google.fail('GET', new RegExp(`/calendars/${encodeURIComponent(silent.cal.id)}$`), { status: 503, times: 20 });
+    silent.cal.listedAs = undefined;
+
+    await gc();
+    await gc();
+
+    expect(await prisma.googleCalendarBinding.findUnique({ where: { id: gone.binding.id } })).not.toBeNull();
+    expect(await rebinds()).toEqual([]);
+  });
+
+  it('holds more than 3, releases them through confirmCleanup to the next GC, once (router)', async () => {
+    const { admin, adminId } = await adminCaller();
+    await healthy(2);
+    const gone = [];
+    for (let i = 0; i < 4; i++) gone.push(await boundCalendar());
+    for (const g of gone) g.cal.inaccessible = true;
+    await gc();
+    await gc();
+    const [held] = await admin.integrations.google.getHeldDeletions();
+    expect(held).toMatchObject({ unit: GOOGLE_REBIND_UNIT, count: 4 });
+    const requestsBefore = google.requests.length;
+
+    await admin.integrations.google.confirmCleanup({ units: [{ unit: GOOGLE_REBIND_UNIT, digest: held.digest }] });
+    expect(google.requests.length).toBe(requestsBefore);
+    await expect(admin.integrations.google.confirmCleanup({ units: [{ unit: GOOGLE_REBIND_UNIT, digest: held.digest }] }))
+      .rejects.toMatchObject({ code: 'CONFLICT' });
+    await gc();
+
+    expect(await rebinds()).toHaveLength(4);
+    expect(await prisma.auditLog.findFirst({ where: { action: 'GOOGLE_REBIND_CONFIRMED' } }))
+      .toMatchObject({ actorId: adminId, targetType: 'GoogleCalendar', metadata: expect.objectContaining({ count: 4 }) });
+  });
+
+  it('holds again a set replaced after its confirmation, at the same size', async () => {
+    const { admin } = await adminCaller();
+    await healthy(2);
+    const all = [];
+    for (let i = 0; i < 5; i++) all.push(await boundCalendar());
+    for (const g of all.slice(0, 4)) g.cal.inaccessible = true;
+    await gc();
+    // The fifth is seen gone once while the first four are held: it becomes a candidate at the next GC.
+    all[4].cal.inaccessible = true;
+    await gc();
+    const [held] = await admin.integrations.google.getHeldDeletions();
+    expect(held).toMatchObject({ unit: GOOGLE_REBIND_UNIT, count: 4 });
+    await admin.integrations.google.confirmCleanup({ units: [{ unit: GOOGLE_REBIND_UNIT, digest: held.digest }] });
+    all[0].cal.inaccessible = false;
+
+    await gc();
+
+    expect(await rebinds()).toHaveLength(0);
+    expect(await admin.integrations.google.getHeldDeletions()).toEqual([expect.objectContaining({ unit: GOOGLE_REBIND_UNIT, count: 4 })]);
+  });
+
+  it('holds 2 of 5 bindings (more than 20 %), rebinds 2 of 12 alone', async () => {
+    await healthy(3);
+    const two = [await boundCalendar(), await boundCalendar()];
+    for (const g of two) g.cal.inaccessible = true;
+    await gc();
+    await gc();
+    expect(await rebinds()).toHaveLength(0);
+
+    await healthy(7);
+    await gc();
+    expect(await rebinds()).toHaveLength(2);
+  });
+
+  it('rebinds a confirmed pair whose calendar lock was busy at the next GC, without a new confirmation (V1)', async () => {
+    const { admin } = await adminCaller();
+    const other = await createCalendarFixture(prisma, { prefix: 'GD' });
+    await healthy(2);
+    const inA = [await boundCalendar(), await boundCalendar()];
+    const inB = [await boundCalendar(other.calendarId), await boundCalendar(other.calendarId)];
+    for (const g of [...inA, ...inB]) g.cal.inaccessible = true;
+    await gc();
+    await gc();
+    const [held] = await admin.integrations.google.getHeldDeletions();
+    await admin.integrations.google.confirmCleanup({ units: [{ unit: GOOGLE_REBIND_UNIT, digest: held.digest }] });
+
+    await withSchedulerLock(prisma, `google-sync:${place.calendarId}`, gc)();
+    expect(await rebinds()).toHaveLength(2);
+    await gc();
+
+    expect(await rebinds()).toHaveLength(4);
+    expect(await admin.integrations.google.getHeldDeletions()).toEqual([]);
+  });
+
+  it('waits for a pass running on the calendar, and rebinds at the next GC (C1)', async () => {
+    await healthy(4);
+    const { cal, binding } = await boundCalendar();
+    cal.inaccessible = true;
+    await gc();
+    let release!: () => void;
+    const released = new Promise<void>(resolve => { release = resolve; });
+    let entered!: () => void;
+    const inPass = new Promise<void>(resolve => { entered = resolve; });
+    const sound = await boundCalendar();
+    await createTestEvent(prisma, place, [sound.functionId], { startAt: new Date(Date.UTC(2099, 3, 1, 9)) });
+    setGoogleFetchImplementation(async (input, init) => {
+      const url = new URL(input instanceof Request ? input.url : String(input));
+      if ((init?.method ?? 'GET') === 'POST' && url.pathname.endsWith('/events')) {
+        entered();
+        await released;
+      }
+      return google.fetch(input, init);
+    });
+    const pass = requestGoogleSync(prisma, logger, place.calendarId, 'all');
+    await inPass;
+
+    await gc();
+    expect(await prisma.googleCalendarBinding.findUnique({ where: { id: binding.id } })).not.toBeNull();
+    release();
+    await pass;
+    await gc();
+
+    expect(await prisma.googleCalendarBinding.findUnique({ where: { id: binding.id } })).toBeNull();
+    expect(await prisma.googleEventMapping.count({ where: { googleCalendarId: cal.id } })).toBe(0);
+  });
+
+  it('keeps the binding when its removal cannot commit, and says why', async () => {
+    await healthy(4);
+    const { cal, binding } = await boundCalendar();
+    cal.inaccessible = true;
+    await gc();
+    const real = prisma.$transaction.bind(prisma);
+    // The transaction client is built by Prisma: only its mapping delegate fails here.
+    vi.spyOn(prisma, '$transaction').mockImplementationOnce(((work: (tx: object) => Promise<unknown>) => real(async tx => work(new Proxy(tx, {
+      get: (target, key) => (key === 'googleEventMapping' ? { deleteMany: () => Promise.reject(new Error('database unreachable')) } : Reflect.get(target, key)),
+    })))) as never);
+
+    await gc();
+
+    expect(await prisma.googleCalendarBinding.findUnique({ where: { id: binding.id } })).not.toBeNull();
+    expect(await rebinds()).toEqual([]);
+    expect(await prisma.integrationStatus.findUnique({ where: { integration: 'google-calendar:cleanup' } }))
+      .toMatchObject({ lastError: 'database unreachable' });
+  });
+
+  it('rebinds nothing when maintenance starts during the check', async () => {
+    await healthy(4);
+    const { cal, binding } = await boundCalendar();
+    cal.inaccessible = true;
+    await gc();
+    setGoogleFetchImplementation(async (input, init) => {
+      const url = new URL(input instanceof Request ? input.url : String(input));
+      if ((init?.method ?? 'GET') === 'GET' && url.pathname.endsWith(`/calendars/${encodeURIComponent(cal.id)}`)) {
+        await writeMaintenanceState(prisma, { ...DEFAULT_STATE, status: 'ACTIVE', activatedAt: new Date().toISOString() });
+      }
+      return google.fetch(input, init);
+    });
+
+    await gc();
+
+    expect(await prisma.googleCalendarBinding.findUnique({ where: { id: binding.id } })).not.toBeNull();
+  });
+
+  it('decides nothing when Google does not answer the check, and records it', async () => {
+    await healthy(4);
+    const { cal, binding } = await boundCalendar();
+    cal.inaccessible = true;
+    await gc();
+    google.fail('GET', new RegExp(`/calendars/${encodeURIComponent(cal.id)}$`), { status: 503, times: 10 });
+
+    await gc();
+
+    expect(await prisma.googleCalendarBinding.findUnique({ where: { id: binding.id } })).not.toBeNull();
+    expect(await prisma.integrationStatus.findUnique({ where: { integration: 'google-calendar:cleanup' } }))
+      .toMatchObject({ lastErrorAt: expect.any(Date) });
+  });
+});
+
+async function getReport() {
+  const { admin } = await adminCaller();
+  return admin.integrations.google.getCleanupReport();
+}

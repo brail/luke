@@ -10,7 +10,7 @@ import {
   MissingRefreshTokenError,
   type CalendarConfig,
 } from '@luke/calendar';
-import { type AppConfigKey, GOOGLE_CALENDARS_UNIT, googleCleanupConfirmInputSchema, googleWorkspaceConfigSchema, httpUrl } from '@luke/core';
+import { type AppConfigKey, GOOGLE_CALENDARS_UNIT, GOOGLE_REBIND_UNIT, googleCleanupConfirmInputSchema, googleWorkspaceConfigSchema, httpUrl } from '@luke/core';
 
 import { logAudit } from '../lib/auditLog';
 import { getConfig, getConfigForForm, getConfigOrDefault, rethrowUnreadable, saveConfigs } from '../lib/configManager';
@@ -372,12 +372,12 @@ export const googleRouter = router({
     .query(({ ctx }) => getGoogleSyncStatus(ctx.prisma)),
 
   /**
-   * The deletion sets the brake holds, per season calendar and for the calendar GC, for the settings page
-   * (ADR-054, #110): a status every settings reader sees; releasing one is `confirmCleanup`'s.
+   * Lists the sets the brake holds — each season calendar's copies, the calendar GC's deletions and its
+   * rebinds — for the settings page (ADR-054, ADR-055, #110): a status every settings reader sees; releasing one is `confirmCleanup`'s.
    *
    * @auth {config:read}
    * @input {none}
-   * @output {{ unit: seasonCalendarId | 'calendars', label, count, digest, heldAt }[]}
+   * @output {{ unit: seasonCalendarId | 'calendars' | 'rebind', label, count, digest, heldAt }[]}
    */
   getHeldDeletions: protectedProcedure
     .use(requirePermission('config:read'))
@@ -390,7 +390,7 @@ export const googleRouter = router({
    *
    * @auth {config:read}
    * @input {none}
-   * @output {{ checkedAt, forgedTokens, boundNotOwned, bindingsNotListed, mappedUnbound, legacyOrphans } | null}
+   * @output {{ checkedAt, forgedTokens, boundNotOwned, bindingsNotListed, bindingsGone, mappedUnbound, legacyOrphans } | null}
    */
   getCleanupReport: protectedProcedure
     .use(requirePermission('config:read'))
@@ -402,9 +402,10 @@ export const googleRouter = router({
    * administrator's call (ADR-029, ADR-042): `*:*`.
    *
    * @auth {*:*}
-   * @input {{ units: { unit: seasonCalendarId | 'calendars', digest }[] }}
+   * @input {{ units: { unit: seasonCalendarId | 'calendars' | 'rebind', digest }[] }}
    * @output {{ confirmed: number }}
    * @throws {TRPCError} CONFLICT when a set changed since it was shown; nothing is confirmed.
+   * Audited `GOOGLE_CLEANUP_CONFIRMED` (deletions) or `GOOGLE_REBIND_CONFIRMED` (rebinds).
    */
   confirmCleanup: protectedProcedure
     .use(requirePermission('*:*'))
@@ -412,9 +413,11 @@ export const googleRouter = router({
     .input(googleCleanupConfirmInputSchema)
     .mutation(async ({ input, ctx }) => {
       const confirmed = await confirmHeldDeletions(ctx.prisma, ctx.logger, input.units, ({ unit, count }) =>
-        logAudit(ctx, unit === GOOGLE_CALENDARS_UNIT
-          ? { action: 'GOOGLE_CLEANUP_CONFIRMED', targetType: 'GoogleCalendar', result: 'SUCCESS', metadata: { count } }
-          : { action: 'GOOGLE_CLEANUP_CONFIRMED', targetType: 'SeasonCalendar', targetId: unit, result: 'SUCCESS', metadata: { count } },
+        logAudit(ctx, unit === GOOGLE_REBIND_UNIT
+          ? { action: 'GOOGLE_REBIND_CONFIRMED', targetType: 'GoogleCalendar', result: 'SUCCESS', metadata: { count } }
+          : unit === GOOGLE_CALENDARS_UNIT
+            ? { action: 'GOOGLE_CLEANUP_CONFIRMED', targetType: 'GoogleCalendar', result: 'SUCCESS', metadata: { count } }
+            : { action: 'GOOGLE_CLEANUP_CONFIRMED', targetType: 'SeasonCalendar', targetId: unit, result: 'SUCCESS', metadata: { count } },
         { required: true })
       );
       return { confirmed };

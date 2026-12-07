@@ -179,15 +179,15 @@ describe('failures', () => {
     expect(logger.error).toHaveBeenCalledWith(expect.objectContaining({ bindingId: bindingFB }), expect.any(String));
   });
 
-  it('a calendar deleted in Google is one warning, not an error on every pass', async () => {
+  it('a calendar Google answers 404 for counts as failed, with its cause, not as an error log (ADR-055)', async () => {
     syncReaders.mockRejectedValue(Object.assign(new Error('Not Found'), { code: 404 }));
 
-    await reconcileGoogleReaders(prisma, logger);
-    await reconcileGoogleReaders(prisma, logger);
+    const result = await reconcileGoogleReaders(prisma, logger);
 
+    expect(result).toMatchObject({ calendars: 1, failed: 1 });
     expect(logger.error).not.toHaveBeenCalled();
-    const missing = logger.warn.mock.calls.filter(([fields]) => (fields as { bindingId?: string }).bindingId === bindingFB);
-    expect(missing).toHaveLength(1);
+    expect(await prisma.integrationStatus.findUnique({ where: { integration: 'google-calendar:readers' } }))
+      .toMatchObject({ lastError: expect.stringMatching(/^Calendario Google non raggiungibile: .+ · .+$/) });
   });
 
   it('reports rules Luke does not manage once while they stay the same', async () => {

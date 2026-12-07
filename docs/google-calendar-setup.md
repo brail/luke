@@ -197,27 +197,47 @@ while a sync runs is refused with
 - **The calendar GC** runs at every sweep, whenever Google credentials are
   configured, even with event sync turned off. It lists the calendars Luke's
   identity owns first, then reads Luke. A calendar bound to a company function is
-  never deleted; if its description does not carry this instance's token (made
-  before tokens, edited, or another instance's), the GC replaces the description.
+  never deleted. When Luke's identity owns it, the GC keeps its title and token
+  current: a renamed function, brand code or season code reaches the title at the
+  next sweep, and a description without this instance's token (made before tokens,
+  edited, or another instance's) is replaced.
   A calendar carrying this instance's token, owned by Luke's identity and bound to
   nothing is deleted when its brand and season or its function are gone, or when
   another calendar is already bound for them (a leftover of two syncs at once);
   otherwise, once two GCs in a row found it unbound, it is adopted: shared with its
-  readers and bound. If the calendar bound for them is not among Luke's (reported
-  as a binding whose calendar is not found), the others are left alone. Each deletion is logged and audited as the system's
+  readers and bound. If the calendar bound for them is gone (below), the others
+  are left alone. Each deletion is logged and audited as the system's
   (`GOOGLE_CALENDAR_AUTO_DELETE`, reason `owner-gone` or `unbound-duplicate`). More
   than 3 deletions, or at least 2 that are more than 20% of the calendars Luke owns,
   wait for an administrator as one set, `Calendari Google`, under
   `Eliminazioni in attesa di conferma`; once confirmed, the next sweep deletes them
   (within 10 minutes). A GC failure is recorded as `Pulizia dei calendari`.
+- **A bound calendar that is gone**
+  ([ADR-055](decisions/055-google-calendar-a-binding-whose-calendar-is-gone-is-rebound-braked.md)):
+  when a bound calendar is not among Luke's, the GC asks Google for it. One that
+  answers (Luke has only write access, or it was removed from the list) is only
+  reported. One that answers 404 — deleted in Google, or owned by another account
+  after a change of Google identity: Google answers both alike — is recreated
+  once two GCs in a row found it so: the binding and its mappings go (audit
+  `GOOGLE_CALENDAR_REBIND`), and the next pass makes a new calendar, shares it with
+  its readers (Google emails each of them) and writes its events. More than 3, at
+  least 2 that are more than 20% of the bindings, or every binding gone (a wrong
+  identity or credential), wait as one set, `Calendari Google da ricreare`, for
+  `Conferma` (audited `GOOGLE_REBIND_CONFIRMED`). The administrators are told why
+  (`Google Calendar: calendari da ricreare`). Meanwhile the sync leaves that
+  function's events alone and records one failure naming the calendar
+  (`Calendario Google non raggiungibile: …`), in `Sincronizzazione eventi` and in
+  `Lettori dei calendari`. An old calendar still owned by another account keeps its
+  old events for whoever still reads it.
 - **The GC report**: the `Pulizia dei calendari` card on the `Google Workspace`
   settings page lists, after each check, what the GC found and left unchanged:
   calendars carrying this instance's token but owned by another account, bound
-  calendars Luke's identity does not own, bindings whose calendar is not among
-  Luke's, calendars event copies point at with no binding, and calendars Luke made
+  calendars Luke's identity does not own, bindings whose calendar answers but is
+  not among Luke's, calendars event copies point at with no binding, and calendars Luke made
   before tokens (named `Luke • …`, owned by Luke, without a token, bound to
-  nothing). The same lists are logged when they change. Nothing in them is removed
-  automatically; the report lives in the API process, and the card is not shown
+  nothing). It also lists the bindings whose calendar is gone, until they are
+  recreated as described above. The same lists are logged when they change.
+  Nothing in the other lists is removed automatically; the report lives in the API process, and the card is not shown
   after a restart until the next sweep.
 - **An event deleted by hand on Google** comes back at the next event audit
   (within the hour, or at once with `Sincronizza`): Luke is the source of truth for

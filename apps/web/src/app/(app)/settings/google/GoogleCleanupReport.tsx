@@ -23,7 +23,12 @@ const SECTIONS: { key: ReportList; title: string; description: string }[] = [
   {
     key: 'bindingsNotListed',
     title: 'Collegamenti a calendari non trovati',
-    description: "Il calendario collegato non è tra quelli di cui l'account di Luke è proprietario: eliminato a mano, o di un altro account.",
+    description: "Il calendario collegato risponde, ma non è tra quelli di cui l'account di Luke è proprietario: Luke non lo tocca.",
+  },
+  {
+    key: 'bindingsGone',
+    title: 'Collegamenti a calendari spariti',
+    description: 'Il calendario non risponde più (eliminato, o di un altro account): Luke lo ricrea se lo trova sparito anche al controllo successivo.',
   },
   {
     key: 'mappedUnbound',

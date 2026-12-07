@@ -239,17 +239,16 @@ describe('reader reconcile', () => {
     expect(aliasWarnings()).toEqual([[{ bindingId: expect.any(String), reinserted: 1 }, expect.any(String)]]);
   });
 
-  it('records a pass that read an ACL as a success, and one whose calendars are all gone as nothing', async () => {
+  it('records a pass whose calendars all answer 404 as a failure naming them (ADR-055), one that read an ACL as a success', async () => {
     await newBinding('gcal-1');
     const acl = vi.spyOn(calendar, 'syncCalendarAcl').mockRejectedValue(googleError(404));
 
     await reconcileGoogleReaders(prisma, logger);
-    expect(await status('readers')).toBeNull();
+    expect(await status('readers')).toMatchObject({ lastError: expect.stringMatching(/^Calendario Google non raggiungibile: /) });
 
     acl.mockResolvedValue(noChange);
     await reconcileGoogleReaders(prisma, logger);
-    expect(await status('readers')).toMatchObject(succeeded);
-    expect(await notices()).toHaveLength(0);
+    expect(await status('readers')).toMatchObject({ lastSuccessAt: expect.any(Date) });
   });
 });
 

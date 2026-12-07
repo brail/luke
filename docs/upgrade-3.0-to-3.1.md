@@ -74,6 +74,10 @@ What 3.1 changes for the operator so far:
   set of removals too large for one calendar waits for an administrator's `Conferma eliminazioni`
   on the `Google Workspace` settings page. A restore asked for while a sync runs is refused: retry
   it a few minutes later.
+- **Google calendar titles stay current, and a gone calendar comes back.** A renamed function,
+  or a changed brand or season code, reaches the calendar's title at the next sweep. A bound calendar deleted in Google,
+  or no longer visible to Luke's account, is recreated after two sweeps and shared again with its
+  readers (several at once wait for `Conferma`).
 - **Google calendars Luke no longer uses are cleaned up.** Every sweep, Luke writes its token onto
   the calendars it made before this update, adopts a calendar a crash left unbound, and deletes one
   whose brand and season or function is gone, or that duplicates a bound one (more than 3 at once,
@@ -203,6 +207,12 @@ OAuth user with a mailbox dedicated to Luke
    `Sincronizzazione già in corso: le modifiche saranno pubblicate a breve` means a pass is already
    running for that season. The sweep publishes the rest by itself, at most 5 new calendars every
    10 minutes: with a new mailbox every calendar is new, so a large backlog takes several sweeps.
+   If the service account had already made calendars, the new mailbox cannot see them: after two
+   sweeps (about 20 minutes) the `Google Workspace` page lists them under
+   `Calendari Google da ricreare` in `Eliminazioni in attesa di conferma`. Click `Conferma`: Luke
+   makes new calendars in the mailbox and shares them with their readers, who get Google's share
+   email ([ADR-055](decisions/055-google-calendar-a-binding-whose-calendar-is-gone-is-rebound-braked.md)).
+   The old calendars stay in the readers' lists with their old events until removed by hand.
 8. Check that the calendars (`Luke • <brand> • <season> • <function>`) appear in the dedicated
    mailbox's Google Calendar, and that `Stato sincronizzazione` shows a success for
    `Sincronizzazione eventi`.

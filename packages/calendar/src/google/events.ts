@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 
 import { addCalendarDays, calendarDateOf } from '@luke/core';
 
+import { calendarReachable } from './calendars.js';
 import { getClient } from './client.js';
 import { googleErrorStatus } from './retry.js';
 
@@ -109,13 +110,8 @@ export async function isEventGone(googleCalendarId: string, err: unknown): Promi
   const status = googleErrorStatus(err);
   if (status === 410) return true;
   if (status !== 404) return false;
-  try {
-    await getClient().calendars.get({ calendarId: googleCalendarId });
-    return true;
-  } catch (checkErr: unknown) {
-    if (googleErrorStatus(checkErr) === 404) return false;
-    throw checkErr;
-  }
+  // A 404 from a calendar that still answers is about the event: gone. From one that does not, the calendar is.
+  return calendarReachable(googleCalendarId);
 }
 
 /** A live event as `listEvents` returns it: its id, its etag and whatever labels it carries. */

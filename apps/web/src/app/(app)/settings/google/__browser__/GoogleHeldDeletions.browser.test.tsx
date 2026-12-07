@@ -62,12 +62,24 @@ test('the calendar GC\'s set counts calendars, and says nothing in Luke changes'
   expect(onConfirm).toHaveBeenCalledExactlyOnceWith({ unit: 'calendars', digest: HELD.digest });
 });
 
+test('the rebind set says the calendars are recreated and shared again, behind its own button', async () => {
+  const onConfirm = vi.fn();
+  const screen = await renderHeld(true, onConfirm, { ...HELD, unit: 'rebind', label: 'Calendari Google da ricreare', count: 2 });
+
+  await expect.element(screen.getByText(`2 calendari da ricreare · in attesa dal [${HELD.heldAt}]`)).toBeVisible();
+  await screen.getByRole('button', { name: 'Conferma', exact: true }).click();
+  await expect.element(screen.getByText(/Luke ricrea 2 calendari Google spariti e li condivide di nuovo con i lettori/)).toBeVisible();
+  await screen.getByRole('button', { name: 'Ricrea i calendari' }).click();
+
+  expect(onConfirm).toHaveBeenCalledExactlyOnceWith({ unit: 'rebind', digest: HELD.digest });
+});
+
 test('without *:* the button is disabled and says why', async () => {
   const screen = await renderHeld(false);
 
   await expect.element(screen.getByRole('button', { name: 'Conferma eliminazioni' })).toBeDisabled();
   await screen.getByRole('button', { name: 'Conferma eliminazioni' }).hover({ force: true });
-  await expect.element(screen.getByText('Solo un amministratore può confermare le eliminazioni').first()).toBeVisible();
+  await expect.element(screen.getByText('Solo un amministratore può confermare').first()).toBeVisible();
 });
 
 test('nothing when no set is held', async () => {

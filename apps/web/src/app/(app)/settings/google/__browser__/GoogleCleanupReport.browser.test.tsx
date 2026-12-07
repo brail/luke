@@ -18,6 +18,7 @@ const EMPTY = {
   forgedTokens: [],
   boundNotOwned: [],
   bindingsNotListed: [],
+  bindingsGone: [],
   mappedUnbound: [],
   legacyOrphans: [],
 };

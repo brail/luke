@@ -23,6 +23,7 @@ import {
   GOOGLE_SYNC_MAINTENANCE,
   requestGoogleSync,
   syncAllCalendars,
+  collectGoogleCalendars,
   syncCalendarNow,
   sweepGoogle,
 } from '../src/services/googleCalendarSync.service';
@@ -729,5 +730,41 @@ describe('convergence', () => {
     expect(await prisma.googleEventMapping.count()).toBe(desired.length);
     const bound = (await prisma.googleCalendarBinding.findMany()).map(b => b.googleCalendarId).sort();
     expect([...google.calendars.keys()].sort()).toEqual(bound);
+  });
+});
+
+describe('a calendar that answers 404 (ADR-055)', () => {
+  it('is found by the pass itself, left alone with its mappings, while the event\'s other function is written; back when it answers', async () => {
+    const { user: other } = await createTestUser('viewer');
+    const { functionId: otherFn } = await grantBrandAccess(prisma, { brandIds: [place.brandId], userIds: [other.id as string], label: 'GS3' });
+    const event = await newEvent([fnId, otherFn]);
+    await kick([event.id]);
+    const calendarOf = async (functionId: string) =>
+      google.calendars.get((await prisma.googleCalendarBinding.findFirstOrThrow({ where: { companyFunctionId: functionId } })).googleCalendarId)!;
+    const gone = await calendarOf(fnId);
+    const sound = await calendarOf(otherFn);
+    gone.inaccessible = true;
+    const before = google.requests.filter(r => r.path.includes(encodeURIComponent(gone.id))).length;
+    const toGone = () => google.requests.filter(r => r.path.includes(encodeURIComponent(gone.id))).length - before;
+    const title = async (cal: typeof gone) => String([...cal.events.values()][0].body.summary);
+
+    await prisma.calendarEvent.update({ where: { id: event.id }, data: { title: 'Renamed once' } });
+    await kick([event.id]);
+    await kick([event.id]);
+
+    expect(await title(sound)).toContain('Renamed once');
+    // One failed write and one reachability check, then nothing more for that calendar.
+    expect(toGone()).toBe(2);
+    expect(await prisma.googleEventMapping.count({ where: { googleCalendarId: gone.id } })).toBe(1);
+    expect(await prisma.integrationStatus.findUnique({ where: { integration: 'google-calendar:events' } }))
+      .toMatchObject({ lastError: expect.stringMatching(/^Calendario Google non raggiungibile: .+ · /) });
+
+    await syncCalendarNow(prisma, logger, place.calendarId);
+    expect(toGone()).toBe(2);
+
+    gone.inaccessible = false;
+    await collectGoogleCalendars(prisma, logger);
+    await kick([event.id]);
+    expect(await title(gone)).toContain('Renamed once');
   });
 });

@@ -11,13 +11,14 @@ export {
 } from './google/client.js';
 export {
   buildCalendarSummary,
+  calendarReachable,
   calendarToken,
   createCalendar,
   deleteCalendar,
   listOwnedCalendars,
   ownedByLuke,
   parseCalendarToken,
-  setCalendarDescription,
+  patchCalendar,
   type CalendarToken,
   type OwnedCalendarEntry,
 } from './google/calendars.js';
@@ -36,6 +37,7 @@ export {
 } from './google/events.js';
 export {
   desiredFunctionIds,
+  GoogleCalendarUnreachableError,
   GoogleEventIdsExhaustedError,
   needsWrite,
   syncMilestone,

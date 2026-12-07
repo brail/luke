@@ -3,7 +3,7 @@ import { describe, it, expect, beforeEach, vi } from 'vitest';
 // `vi.mock` is hoisted above the imports: the mocks are already active when
 // `engine.js` loads, so the static import is safe.
 import { GOOGLE_EVENT_ID_GENERATIONS, googleEventIdFor } from '../../google/events.js';
-import { GoogleEventIdsExhaustedError, needsWrite, syncMilestone, undesiredMappings } from '../engine.js';
+import { GoogleCalendarUnreachableError, GoogleEventIdsExhaustedError, needsWrite, syncMilestone, undesiredMappings } from '../engine.js';
 import { computeContentHash } from '../hash.js';
 
 import { makeMilestone as makeSharedMilestone } from './fixtures.js';
@@ -24,6 +24,12 @@ const google = vi.hoisted(() => ({
   updateEvent: vi.fn(),
   deleteEvent: vi.fn(),
   isEventGone: vi.fn(),
+  calendarReachable: vi.fn(),
+}));
+
+vi.mock('../../google/calendars.js', async importOriginal => ({
+  ...(await importOriginal<typeof import('../../google/calendars.js')>()),
+  calendarReachable: google.calendarReachable,
 }));
 
 vi.mock('../../google/events.js', async importOriginal => ({
@@ -95,6 +101,7 @@ beforeEach(() => {
   google.createEvent.mockResolvedValue(undefined);
   google.updateEvent.mockResolvedValue(undefined);
   google.deleteEvent.mockResolvedValue(undefined);
+  google.calendarReachable.mockResolvedValue(true);
   // `isEventGone`'s own cases are in events.test.ts: here, a 404 or 410 is a gone event.
   google.isEventGone.mockImplementation(async (_calendarId: string, err: { code?: number }) =>
     err.code === 404 || err.code === 410
@@ -271,9 +278,39 @@ describe('syncMilestone — update and skip', () => {
     if (unreachable) google.isEventGone.mockResolvedValue(false);
     const ctx = makeContext([makeMapping({ contentHash: 'obsoleto' })]);
 
-    await expect(syncMilestone(makeMilestone(), ctx)).rejects.toThrow(`Google ${code}`);
+    // The calendar's own 404 names the calendar, for the caller to leave its pairs alone (ADR-055).
+    await expect(syncMilestone(makeMilestone(), ctx)).rejects.toThrow(unreachable ? GoogleCalendarUnreachableError : `Google ${code}`);
     expect(google.createEvent).not.toHaveBeenCalled();
     expect(ctx.upsertMapping).not.toHaveBeenCalled();
+  });
+
+  it('reports an insert answered 404 by a calendar that does not answer either as the calendar gone, with its function', async () => {
+    google.createEvent.mockRejectedValue(googleError(404));
+    google.calendarReachable.mockResolvedValue(false);
+
+    const err = await syncMilestone(makeMilestone(), makeContext([])).catch((e: unknown) => e);
+
+    expect(err).toBeInstanceOf(GoogleCalendarUnreachableError);
+    expect((err as GoogleCalendarUnreachableError).calendars).toEqual([{ googleCalendarId: 'gcal-fn-a', functionId: 'fn-a' }]);
+  });
+
+  it('rethrows an insert answered 404 by a calendar that still answers', async () => {
+    google.createEvent.mockRejectedValue(googleError(404));
+
+    await expect(syncMilestone(makeMilestone(), makeContext([]))).rejects.toThrow('Google 404');
+  });
+
+  it('still writes the event\'s other functions when one calendar is gone, then says which', async () => {
+    google.createEvent.mockImplementation(async (calendarId: string) => {
+      if (calendarId === 'gcal-fn-a') throw googleError(404);
+    });
+    google.calendarReachable.mockImplementation(async (calendarId: string) => calendarId !== 'gcal-fn-a');
+    const ctx = makeContext([]);
+
+    const err = await syncMilestone(makeMilestone({ visibilityFunctionIds: ['fn-a', 'fn-b'] }), ctx).catch((e: unknown) => e);
+
+    expect((err as GoogleCalendarUnreachableError).calendars).toEqual([{ googleCalendarId: 'gcal-fn-a', functionId: 'fn-a' }]);
+    expect(ctx.upsertMapping).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ companyFunctionId: 'fn-b' }));
   });
 });
 
