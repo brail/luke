@@ -39,6 +39,18 @@ describe('LocalFsProvider.put', () => {
 
   const leftovers = async () => readdir(join(basePath, 'backups', '.tmp')).catch(() => []);
 
+  it('listens to the caller\'s stream before its first await, so a failure meanwhile is the write\'s (#325)', async () => {
+    const source = new PassThrough();
+
+    const put = provider.put({ ...PUT, stream: source });
+    // Checked in the same turn as the call: nothing awaited yet, whatever the Node version or the timing.
+    expect(source.listenerCount('error')).toBeGreaterThan(0);
+    source.destroy(new Error('source failed'));
+
+    await expect(put).rejects.toThrow('source failed');
+    expect(await leftovers()).toEqual([]);
+  });
+
   it('rejects a source that has already failed, leaving no temporary file', async () => {
     const source = new PassThrough();
     source.destroy(new Error('source failed'));

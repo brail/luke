@@ -13,7 +13,7 @@ import { createHash, randomUUID } from 'crypto';
 import { createReadStream, createWriteStream, realpathSync } from 'fs';
 import { readdir, mkdir, unlink, stat, realpath } from 'fs/promises';
 import { join, dirname, resolve, basename, relative, isAbsolute, sep } from 'path';
-import { Transform, type TransformCallback } from 'stream';
+import { PassThrough, Transform, type TransformCallback } from 'stream';
 import { pipeline } from 'stream/promises';
 
 import type {
@@ -153,9 +153,6 @@ export class LocalFsProvider implements IStorageProvider {
   ): Promise<number> {
     let bytesWritten = 0;
 
-    // Create parent directory if it doesn't exist
-    await mkdir(dirname(targetPath), { recursive: true, mode: 0o700 });
-
     // `pipeline` also rejects on a source that has already failed or closed, which the source's own
     // events would no longer report, and destroys every stream when one of them fails.
     await pipeline(
@@ -181,6 +178,13 @@ export class LocalFsProvider implements IStorageProvider {
    * @returns The (generated or caller-supplied via `params.key`) key, SHA-256 checksum, and final byte size.
    */
   async put(params: StoragePutParams): Promise<StoragePutResult> {
+    // The caller's stream is listened to first, before any await (#325): one that fails while the
+    // directories are made fails this write, instead of emitting an 'error' nothing listens to,
+    // which the API's fatal handler turns into a process exit. Its failure reaches the write
+    // through `received`, which `pipeline` destroys with the same error.
+    const received = new PassThrough();
+    pipeline(params.stream, received).catch(() => { /* reported by the write reading `received` */ });
+
     // Use the caller-supplied key, if present; otherwise generate server-side with an extension
     const key = params.key ?? generateStorageKey(params.contentType);
 
@@ -189,9 +193,16 @@ export class LocalFsProvider implements IStorageProvider {
     const tmpFileName = `${randomUUID()}.part`;
     const tmpPath = join(params.bucket, '.tmp', tmpFileName);
 
-    // Validate and get canonical paths
-    const absFinalPath = this.validatePathSafety(finalPath);
-    const absTmpPath = this.validatePathSafety(tmpPath);
+    // Validate and get canonical paths; a refused path releases the caller's stream too.
+    let absFinalPath: string;
+    let absTmpPath: string;
+    try {
+      absFinalPath = this.validatePathSafety(finalPath);
+      absTmpPath = this.validatePathSafety(tmpPath);
+    } catch (error) {
+      received.destroy();
+      throw error;
+    }
 
     try {
       // Create parent directory for tmp
@@ -199,7 +210,7 @@ export class LocalFsProvider implements IStorageProvider {
 
       // Write to temp file
       const size = await this.writeStreamToFile(
-        params.stream,
+        received,
         absTmpPath,
         params.bypassSizeLimit ? null : this.maxFileSizeBytes
       );
@@ -220,6 +231,8 @@ export class LocalFsProvider implements IStorageProvider {
         size,
       };
     } catch (error) {
+      // A write that failed before reading it no longer holds the caller's stream.
+      received.destroy();
       // Cleanup
       try {
         await unlink(absTmpPath);
