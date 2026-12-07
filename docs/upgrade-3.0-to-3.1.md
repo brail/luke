@@ -68,7 +68,9 @@ What 3.1 changes for the operator so far:
   production, step 5 moves the sync to a dedicated mailbox.
 - **Google Calendar sync catches up by itself.** A sweep every 10 minutes publishes what a change's
   own sync missed, creating at most 5 new Google calendars per sweep, and removes the copies of
-  events unpublished or taken off a function, with an audit row (`GOOGLE_EVENTS_AUTO_DELETE`). A
+  events unpublished or taken off a function, with an audit row (`GOOGLE_EVENTS_AUTO_DELETE`). Once
+  an hour it also checks Luke's copies on Google: leftovers are removed, copies deleted by hand come
+  back, and the first check after the update writes Luke's labels onto events written before it. A
   set of removals too large for one calendar waits for an administrator's `Conferma eliminazioni`
   on the `Google Workspace` settings page. A restore asked for while a sync runs is refused: retry
   it a few minutes later.

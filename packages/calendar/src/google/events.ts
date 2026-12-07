@@ -118,19 +118,51 @@ export async function isEventGone(googleCalendarId: string, err: unknown): Promi
   }
 }
 
+/** A live event as `listEvents` returns it: its id, its etag and whatever labels it carries. */
+export interface ListedEvent {
+  id: string;
+  etag: string;
+  labels: Partial<EventLabels>;
+}
+
+/** Every live (not cancelled) event of a calendar, all pages: what the event audit compares with Luke. */
+export async function listEvents(googleCalendarId: string): Promise<ListedEvent[]> {
+  const client = getClient();
+  const events: ListedEvent[] = [];
+  let pageToken: string | undefined;
+  do {
+    const { data } = await client.events.list({
+      calendarId: googleCalendarId,
+      maxResults: 2500,
+      pageToken,
+      fields: 'items(id,etag,status,extendedProperties/private),nextPageToken',
+    });
+    for (const e of data.items ?? []) {
+      if (!e.id || !e.etag || e.status === 'cancelled') continue;
+      events.push({ id: e.id, etag: e.etag, labels: e.extendedProperties?.private ?? {} });
+    }
+    pageToken = data.nextPageToken ?? undefined;
+  } while (pageToken);
+  return events;
+}
+
 /**
- * Deletes a Google Calendar event.
+ * Deletes a Google Calendar event; with `etag`, only while it is still that version (`If-Match`):
+ * one changed since is kept, and the answer is `false`.
  * Idempotent: silently succeeds if the event is already gone (`isEventGone`). An event in a
  * calendar the caller can no longer reach is reported as not deleted, instead of being dropped
  * from Luke while it stays visible on Google.
  */
-export async function deleteEvent(
-  googleCalendarId: string,
-  googleEventId: string
-): Promise<void> {
+export async function deleteEvent(googleCalendarId: string, googleEventId: string, etag?: string): Promise<boolean> {
   try {
-    await getClient().events.delete({ calendarId: googleCalendarId, eventId: googleEventId });
+    await getClient().events.delete(
+      { calendarId: googleCalendarId, eventId: googleEventId },
+      etag === undefined ? undefined : { headers: { 'If-Match': etag } }
+    );
+    return true;
   } catch (err: unknown) {
+    if (etag !== undefined && googleErrorStatus(err) === 412) return false;
     if (!(await isEventGone(googleCalendarId, err))) throw err;
+    return true;
   }
 }

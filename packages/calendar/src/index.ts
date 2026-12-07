@@ -27,9 +27,11 @@ export {
   updateEvent,
   deleteEvent,
   googleEventIdFor,
+  listEvents,
   GOOGLE_EVENT_ID_GENERATIONS,
   type EventInput,
   type EventLabels,
+  type ListedEvent,
 } from './google/events.js';
 export {
   desiredFunctionIds,

@@ -14,6 +14,7 @@ import {
   syncMilestone,
   undesiredMappings,
   deleteEvent,
+  listEvents,
   buildCalendarSummary,
   calendarToken,
   createCalendar,
@@ -27,6 +28,7 @@ import {
   withRetry,
   type CalendarConfig,
   type GoogleEventMappingRecord,
+  type ListedEvent,
   type MilestoneForSync,
   type SyncContext,
 } from '@luke/calendar';
@@ -464,7 +466,7 @@ async function findOrCreateCalendar(
 const GOOGLE_DELETE_CONCURRENCY = 5;
 
 /** Runs `remove` on every item, `GOOGLE_DELETE_CONCURRENCY` at a time, each through `withRetry`. */
-function deleteAllOnGoogle<T>(items: T[], remove: (item: T) => Promise<void>) {
+function deleteAllOnGoogle<T, R>(items: T[], remove: (item: T) => Promise<R>) {
   const limit = pLimit(GOOGLE_DELETE_CONCURRENCY);
   return Promise.allSettled(items.map(item => limit(() => withRetry(() => remove(item)))));
 }
@@ -554,12 +556,104 @@ const MILESTONE_INCLUDE = {
   planningGroup: { select: { name: true } },
 } as const;
 
+/** How often the full pass over a calendar also audits its copies on Google (D4). */
+const AUDIT_INTERVAL_MS = 60 * 60 * 1000;
+// ponytail: in memory, one API replica (ADR-011); a restart audits every calendar at its next full pass.
+/** When each season calendar's copies were last audited. */
+const auditedAt = new Map<string, number>();
+
 /**
- * One pass over a season calendar (`scope`: every event, or some): reads events, mappings and
- * bindings, decides what to write and what to delete before calling Google, then writes event by
- * event and deletes what no calendar should show any more (`deleteDecided`). A refused event is
- * skipped and counted; a failure a retry could change (Google unreachable) ends the pass, the rest
- * waiting for the next one. Records the outcome as the `events` operation.
+ * Whether a full pass over the calendar audits now: once an hour, and while a deletion set waits
+ * for an administrator (its pass must find the audit's part of the set again, not drop it).
+ */
+const auditDue = (calendarId: string) =>
+  heldDeletions.has(calendarId) || Date.now() - (auditedAt.get(calendarId) ?? Number.NEGATIVE_INFINITY) >= AUDIT_INTERVAL_MS;
+
+/**
+ * The live events of each bound Google calendar, listed before the pass reads the database: a copy
+ * written after its listing is never taken for one Luke does not know. A calendar Google refuses to
+ * list is not audited (its refusal joins `failures`); Google unreachable throws, ending the pass.
+ */
+async function listBoundCalendars(
+  logger: SyncLogger,
+  calendarId: string,
+  googleCalendarIds: string[],
+  failures: unknown[]
+): Promise<Map<string, ListedEvent[]>> {
+  const listed = new Map<string, ListedEvent[]>();
+  for (const googleCalendarId of googleCalendarIds) {
+    try {
+      listed.set(googleCalendarId, await withRetry(() => listEvents(googleCalendarId)));
+    } catch (err) {
+      if (isRetryableGoogleError(err)) throw err;
+      failures.push(err);
+      logger.warn({ err, calendarId, googleCalendarId }, 'Google Calendar: events not listed; that calendar is not audited');
+    }
+  }
+  return listed;
+}
+
+const pairKey = (m: { eventId: string; companyFunctionId: string }) => `${m.eventId}:${m.companyFunctionId}`;
+const copyKey = (googleCalendarId: string, googleEventId: string) => `${googleCalendarId}/${googleEventId}`;
+
+/**
+ * The event audit (ADR-054, #110): compares the listed copies with Luke, our owner tag only.
+ * - A mapped copy carrying another hash, no label or another tag is rewritten (`forced`), and so is
+ *   a desired, live pair whose mapped copy is missing from its listed calendar (deleted by hand).
+ * - A labelled copy no mapping names is deleted (`copies`, with its etag), unless its pair is
+ *   desired, live and not mapped yet: the pass adopts it (409). That covers a copy whose cleanup
+ *   failed, a pair's other generation and a live copy of a cancelled event.
+ * - An unlabelled copy no mapping names is counted and left; another tag's copy is left.
+ */
+function auditCopies(
+  listed: Map<string, ListedEvent[]>,
+  milestones: MilestoneForSync[],
+  mappings: GoogleEventMappingRecord[],
+  ownerTag: string
+) {
+  const byId = new Map(milestones.map(m => [m.id, m]));
+  /** A pair a live copy should show: published to the function, and not cancelled. */
+  const wanted = (eventId: string, functionId: string) => {
+    const milestone = byId.get(eventId);
+    return milestone !== undefined && !milestone.cancelled && desiredFunctionIds(milestone).includes(functionId);
+  };
+  const mappedPairs = new Set(mappings.map(pairKey));
+  const byCopy = new Map(mappings.map(m => [copyKey(m.googleCalendarId, m.googleEventId), m]));
+  const forced = new Set<string>();
+  const copies: (DecidedCopy & { etag: string })[] = [];
+  let unlabelled = 0;
+  const live = new Set<string>();
+  for (const [googleCalendarId, events] of listed) {
+    for (const { id, etag, labels } of events) {
+      live.add(copyKey(googleCalendarId, id));
+      const mapping = byCopy.get(copyKey(googleCalendarId, id));
+      if (mapping) {
+        if (labels.lukeOwner !== ownerTag || labels.lukeHash !== mapping.contentHash) forced.add(pairKey(mapping));
+      } else if (labels.lukeOwner === undefined) {
+        unlabelled++;
+      } else if (labels.lukeOwner === ownerTag && labels.lukeEvent && labels.lukeFunction) {
+        const pair = { eventId: labels.lukeEvent, companyFunctionId: labels.lukeFunction };
+        if (wanted(pair.eventId, pair.companyFunctionId) && !mappedPairs.has(pairKey(pair))) continue;
+        copies.push({ ...pair, googleCalendarId, googleEventId: id, etag });
+      }
+    }
+  }
+  for (const m of mappings) {
+    const handDeleted = listed.has(m.googleCalendarId) && !live.has(copyKey(m.googleCalendarId, m.googleEventId))
+      && wanted(m.eventId, m.companyFunctionId);
+    if (handDeleted) forced.add(pairKey(m));
+  }
+  return { forced, copies, unlabelled };
+}
+
+/**
+ * One pass over a season calendar (`scope`: every event, or some): reads bindings, then — a full
+ * pass when the audit is due (`auditDue`) — lists their events on Google, then reads events and
+ * mappings, and decides what to write and what to delete before changing anything on Google. Writes
+ * event by event, then deletes what no calendar should show any more and what the audit found
+ * (`deleteDecided`). A refused event is skipped and counted; a failure a retry could change (Google
+ * unreachable) ends the pass, the rest waiting for the next one. Records the outcome as the
+ * `events` operation.
  */
 async function syncCalendarPass(
   prisma: PrismaClient,
@@ -569,11 +663,25 @@ async function syncCalendarPass(
   run: SyncRun
 ): Promise<PassResult> {
   const eventWhere = scope === 'all' ? { calendarId } : { calendarId, id: { in: [...scope] } };
-  const [events, mappings, bindings] = await Promise.all([
+  const bindings = await prisma.googleCalendarBinding.findMany({ where: { seasonCalendarId: calendarId, isProvisioned: true } });
+  const failures: unknown[] = [];
+  const listed = scope === 'all' && auditDue(calendarId)
+    ? await listBoundCalendars(logger, calendarId, bindings.map(b => b.googleCalendarId), failures)
+    : null;
+  const [events, storedMappings] = await Promise.all([
     prisma.calendarEvent.findMany({ where: eventWhere, include: MILESTONE_INCLUDE, orderBy: [{ startAt: 'asc' }, { id: 'asc' }] }),
     prisma.googleEventMapping.findMany({ where: { event: eventWhere } }),
-    prisma.googleCalendarBinding.findMany({ where: { seasonCalendarId: calendarId, isProvisioned: true } }),
   ]);
+  const failed = failedLastPass.get(calendarId) ?? new Set<string>();
+  const milestones = events
+    .map(mapMilestone)
+    .sort((a, b) => Number(failed.has(a.id)) - Number(failed.has(b.id)));
+  const audit = auditCopies(listed ?? new Map(), milestones, storedMappings, run.ownerTag);
+  if (audit.unlabelled > 0) {
+    logger.warn({ calendarId, count: audit.unlabelled }, 'Google Calendar: events Luke did not write in its calendars; left unchanged');
+  }
+  // A forced pair's recorded hash is ignored for this pass, so the pass writes it again.
+  const mappings = storedMappings.map(m => (audit.forced.has(pairKey(m)) ? { ...m, contentHash: '' } : m));
   const mappingsByEvent = new Map<string, typeof mappings>();
   for (const m of mappings) {
     const list = mappingsByEvent.get(m.eventId);
@@ -583,16 +691,11 @@ async function syncCalendarPass(
   const mappingsOf = (eventId: string) => mappingsByEvent.get(eventId) ?? [];
   const bindingOf = new Map(bindings.map(b => [b.companyFunctionId, b]));
   const bound = new Map(bindings.map(b => [b.companyFunctionId, b.googleCalendarId]));
-  const failed = failedLastPass.get(calendarId) ?? new Set<string>();
-  const milestones = events
-    .map(mapMilestone)
-    .sort((a, b) => Number(failed.has(a.id)) - Number(failed.has(b.id)));
   const toWrite = milestones.filter(m => needsWrite(m, mappingsOf(m.id), bound));
-  const toDelete = milestones.flatMap(m => undesiredMappings(m, mappingsOf(m.id)));
+  const toDelete: DecidedCopy[] = [...milestones.flatMap(m => undesiredMappings(m, mappingsOf(m.id))), ...audit.copies];
 
   const result: PassResult = { written: 0, deleted: 0, failed: 0, deferred: 0, held: 0 };
-  const failures: unknown[] = [];
-  let calledGoogle = false;
+  let calledGoogle = (listed?.size ?? 0) > 0;
   let outage = false;
   if (toWrite.length > 0) {
     const base = await buildSyncContext(calendarId, prisma, logger, run.ownerTag);
@@ -637,6 +740,8 @@ async function syncCalendarPass(
     result.held = deletion.held;
     failures.push(...deletion.failures);
     if (deletion.calledGoogle) calledGoogle = true;
+    // An audit counts once the pass acted on it: after an outage or under maintenance, the next pass audits again.
+    if (listed && !deletion.postponed) auditedAt.set(calendarId, Date.now());
   }
 
   if (failed.size > 0) failedLastPass.set(calendarId, failed);
@@ -666,11 +771,12 @@ interface HeldDeletion {
 /** Per season calendar, the deletion set the last full pass held. */
 const heldDeletions = new Map<string, HeldDeletion>();
 
-type DecidedCopy = Pick<GoogleEventMappingRecord, 'eventId' | 'companyFunctionId' | 'googleCalendarId' | 'googleEventId'>;
+/** A copy to delete; one the audit found carries the etag it was listed with, and is deleted only while unchanged. */
+type DecidedCopy = Pick<GoogleEventMappingRecord, 'eventId' | 'companyFunctionId' | 'googleCalendarId' | 'googleEventId'> & { etag?: string };
 
 /** The digest naming a deletion set, whatever its order: what an administrator confirms. */
 function digestOf(copies: DecidedCopy[]): string {
-  const keys = copies.map(c => `${c.eventId}:${c.companyFunctionId}:${c.googleEventId}`).sort();
+  const keys = copies.map(c => `${pairKey(c)}:${c.googleEventId}`).sort();
   return createHash('sha256').update(keys.join('\n')).digest('hex');
 }
 
@@ -690,8 +796,8 @@ async function overBrake(prisma: PrismaClient, calendarId: string, count: number
  * read, deletes nothing now (a later pass does). A set over the brake is deleted whole only once an
  * administrator confirmed its digest, otherwise held whole; a full pass (`full`) records the set it
  * holds, and drops a held set once its deletions fall under the brake. Each deletion is logged with
- * its ids and audited per calendar run; a copy Google does not confirm deleted keeps its mapping,
- * for the next pass.
+ * its ids and audited per calendar run and reason; a copy Google does not confirm deleted keeps its
+ * mapping, for the next pass. An audit copy changed since its listing (412) is kept until the next audit.
  */
 async function deleteDecided(
   prisma: PrismaClient,
@@ -699,7 +805,7 @@ async function deleteDecided(
   calendarId: string,
   copies: DecidedCopy[],
   full: boolean
-): Promise<{ deleted: number; held: number; failures: unknown[]; calledGoogle: boolean }> {
+): Promise<{ deleted: number; held: number; failures: unknown[]; calledGoogle: boolean; postponed?: true }> {
   // A full pass replaces the held set whatever it finds: a confirmation releases only that set, now.
   const before = full ? heldDeletions.get(calendarId) : undefined;
   if (copies.length === 0) {
@@ -708,7 +814,7 @@ async function deleteDecided(
   }
   if (await isMaintenanceActiveNow(prisma)) {
     logger.info({ calendarId, count: copies.length }, 'Google Calendar: deletions left for after maintenance');
-    return { deleted: 0, held: 0, failures: [], calledGoogle: false };
+    return { deleted: 0, held: 0, failures: [], calledGoogle: false, postponed: true };
   }
   if (full) heldDeletions.delete(calendarId);
   if (await overBrake(prisma, calendarId, copies.length)) {
@@ -720,17 +826,26 @@ async function deleteDecided(
       return { deleted: 0, held: copies.length, failures: [], calledGoogle: false };
     }
   }
-  const results = await deleteAllOnGoogle(copies, c => deleteEvent(c.googleCalendarId, c.googleEventId));
-  const done = copies.filter((_, i) => results[i].status === 'fulfilled');
+  const results = await deleteAllOnGoogle(copies, c => deleteEvent(c.googleCalendarId, c.googleEventId, c.etag));
+  const done = copies.filter((_, i) => {
+    const r = results[i];
+    return r.status === 'fulfilled' && r.value;
+  });
   if (done.length > 0) {
-    const keys = done.map(c => ({ eventId: c.eventId, companyFunctionId: c.companyFunctionId, googleEventId: c.googleEventId }));
+    const keys = done.map(c => ({
+      eventId: c.eventId, companyFunctionId: c.companyFunctionId, googleCalendarId: c.googleCalendarId, googleEventId: c.googleEventId,
+    }));
     // Only a mapping that still names the deleted copy: one rewritten meanwhile stays.
     await prisma.googleEventMapping.deleteMany({ where: { OR: keys } });
     logger.warn({ calendarId, copies: keys }, 'Google Calendar: copies no calendar should show deleted');
-    await logAudit({ prisma, logger }, {
-      action: 'GOOGLE_EVENTS_AUTO_DELETE', targetType: 'SeasonCalendar', targetId: calendarId, result: 'SUCCESS',
-      metadata: { count: done.length, reason: 'no-longer-published' },
-    });
+    const audited = done.filter(c => c.etag !== undefined).length;
+    for (const [reason, count] of [['no-longer-published', done.length - audited], ['audit', audited]] as const) {
+      if (count === 0) continue;
+      await logAudit({ prisma, logger }, {
+        action: 'GOOGLE_EVENTS_AUTO_DELETE', targetType: 'SeasonCalendar', targetId: calendarId, result: 'SUCCESS',
+        metadata: { count, reason },
+      });
+    }
   }
   return { deleted: done.length, held: 0, failures: rejectionsOf(results), calledGoogle: true };
 }
@@ -916,15 +1031,16 @@ export async function syncAllCalendars(prisma: PrismaClient, logger: SyncLogger)
 }
 
 /**
- * `Sincronizza`: one pass over every event of a calendar, answered with its counts. A pass already
- * running for the calendar answers `queued` and is asked for once more. Refused, saying why, during
- * a restore or maintenance.
+ * `Sincronizza`: one pass over every event of a calendar, with the event audit (whenever it last
+ * ran), answered with its counts. A pass already running for the calendar answers `queued` and is
+ * asked for once more. Refused, saying why, during a restore or maintenance.
  */
 export async function syncCalendarNow(
   prisma: PrismaClient,
   logger: SyncLogger,
   calendarId: string
 ): Promise<{ status: 'done'; synced: number; errors: number; held: number } | { status: 'queued' }> {
+  auditedAt.delete(calendarId);
   const outcome = await runPass(prisma, logger, calendarId, 'all');
   if (outcome === 'busy') {
     void requestGoogleSync(prisma, logger, calendarId, 'all');

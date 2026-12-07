@@ -133,8 +133,8 @@ while a sync runs is refused with
 
 ## Architecture
 
-- **Push-only for events**: Luke writes events to Google and never reads them
-  back. It does read calendar permissions: the sync lists each calendar's access
+- **Luke is the source of truth for events**: Luke writes them to Google and
+  reads them back only to audit its own copies (below). It also reads calendar permissions: the sync lists each calendar's access
   rules to keep its readers in step, and reads the domain rule to restrict it.
 - **Calendar ownership** follows the identity Luke authenticates as: the service
   account, the impersonated user, or the connected OAuth account. Readers are the
@@ -166,7 +166,21 @@ while a sync runs is refused with
 - **Removals the sync decides** (an event unpublished, or a function taken off its
   visibility) are made by the pass, after re-reading the maintenance state: under
   maintenance they wait for a later pass. Each pass that removes copies logs their
-  ids and writes a system audit row `GOOGLE_EVENTS_AUTO_DELETE` with their count.
+  ids and writes a system audit row `GOOGLE_EVENTS_AUTO_DELETE` with their count
+  and reason (`no-longer-published`, or `audit` for what the event audit found).
+- **The event audit** compares each season calendar's Google calendars with Luke
+  once an hour (in a pass over all its events, such as the 10-minute sweep's), at
+  every `Sincronizza`, and at every such pass while removals wait for an administrator. It lists the
+  events first, then reads Luke, and acts only on events carrying this instance's
+  labels: a copy of an event no longer in Luke, or a second copy of the same pair,
+  is removed (as a removal the sync decides, with the same brake), and only if it
+  has not changed on Google since the listing; a copy deleted by hand, or whose
+  labels differ from what Luke recorded, is written again. A copy edited by hand on
+  Google keeps its labels and is not detected: it is corrected when the event next
+  changes in Luke. Events Luke
+  did not write are left as they are; those without labels are counted in the API
+  log. A calendar Google refuses to list is skipped and recorded as a
+  `Sincronizzazione eventi` failure.
 - **Many removals wait for an administrator.** A pass that would remove more than
   10 copies from one season calendar, or at least 3 that are more than 20% of its
   copies, removes none of them. After the next full pass (the 10-minute sweep or
@@ -179,8 +193,9 @@ while a sync runs is refused with
   `Le eliminazioni in attesa sono cambiate: ricarica la pagina`. The confirmation is
   audited (`GOOGLE_CLEANUP_CONFIRMED`). Held sets and confirmations live in the API
   process: after a restart the next sweep holds the set again.
-- **An event deleted by hand on Google** comes back the next time it changes in
-  Luke: Luke is the source of truth for what it publishes.
+- **An event deleted by hand on Google** comes back at the next event audit
+  (within the hour, or at once with `Sincronizza`): Luke is the source of truth for
+  what it publishes.
 - **One calendar** per season calendar (brand × season) and company function,
   named `Luke • {brandCode} • {seasonCode} • {function name}`.
 - **Idempotent sync** ([ADR-054](decisions/054-google-calendar-sync-owned-labelled-and-convergent.md)):

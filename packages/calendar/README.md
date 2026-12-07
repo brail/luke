@@ -50,7 +50,8 @@ Google Cloud project, service account and Workspace configuration: [`docs/google
 | `createEvent(calendarId, eventId, input)` | function | Creates an event under the id the caller chose; Google answers 409 `duplicate` when the id is taken, a deleted event's included |
 | `googleEventIdFor(ownerTag, eventId, functionId, generation)` / `GOOGLE_EVENT_ID_GENERATIONS` | function / constant | The id of a pair's copy, generation 0 to 7: hex SHA-256, stable across runs, inside Google's id alphabet |
 | `updateEvent(calendarId, eventId, input)` | function | Replaces the whole event body — this is an `events.update`, not a patch |
-| `deleteEvent(calendarId, eventId)` | function | Deletes an event; idempotent on a 410, or a 404 while its calendar still answers, so a re-run, or an event deleted by hand on Google, succeeds. A 404 for a calendar the caller can no longer reach is rethrown |
+| `deleteEvent(calendarId, eventId, etag?)` | function | Deletes an event — with `etag`, only while it is that version (`If-Match`; a 412 answers `false` and the event stays); idempotent on a 410, or a 404 while its calendar still answers, so a re-run, or an event deleted by hand on Google, succeeds. A 404 for a calendar the caller can no longer reach is rethrown |
+| `listEvents(calendarId)` / `ListedEvent` | function / type | Every live event of a calendar, all pages: id, etag and private labels (empty when it carries none) — what the event audit compares with Luke |
 
 ### Sync engine
 

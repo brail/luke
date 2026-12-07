@@ -493,6 +493,187 @@ describe('the deletion brake (ADR-054, #110)', () => {
   });
 });
 
+describe('the event audit (K1a3a)', () => {
+  /** The Google calendar of the test function, once a pass bound it. */
+  const boundCalendar = () => [...google.calendars.values()][0];
+
+  /** A copy on Google that no pass wrote: `labels` are its private extended properties, if any. */
+  function putCopy(id: string, labels?: Record<string, string>) {
+    boundCalendar().events.set(id, {
+      id, etag: `"put-${id.slice(0, 8)}"`,
+      body: { id, status: 'confirmed', summary: 'Copy', extendedProperties: labels ? { private: labels } : undefined },
+    });
+  }
+
+  /** An event published and synced, then deleted from Luke without its copy (a crash, a failed cleanup). */
+  async function orphanCopy() {
+    const event = await newEvent();
+    await kick([event.id]);
+    await prisma.calendarEvent.delete({ where: { id: event.id } });
+    return idOf(event.id);
+  }
+
+  const listings = () => google.apiRequests('GET', /\/events$/).length;
+
+  it('removes a copy whose cleanup failed, audited as the audit\'s (G5)', async () => {
+    await orphanCopy();
+
+    await syncCalendarNow(prisma, logger, place.calendarId);
+
+    expect(liveIds()).toEqual([]);
+    expect(await prisma.auditLog.findFirst({ where: { action: 'GOOGLE_EVENTS_AUTO_DELETE' } }))
+      .toMatchObject({ actorId: null, metadata: expect.objectContaining({ count: 1, reason: 'audit' }) });
+  });
+
+  it('keeps a copy edited on Google after the listing (G7, If-Match)', async () => {
+    const copy = await orphanCopy();
+    beforeFirst('DELETE', /\/events\//, () => {
+      const event = boundCalendar().events.get(copy);
+      if (event) event.etag = '"edited"';
+    });
+
+    await syncCalendarNow(prisma, logger, place.calendarId);
+
+    expect(liveIds()).toEqual([copy]);
+  });
+
+  it('writes again a copy deleted by hand, its hash unchanged (G7)', async () => {
+    const event = await newEvent();
+    await kick([event.id]);
+    const copy = await idOf(event.id);
+    const stored = boundCalendar().events.get(copy);
+    if (stored) stored.body = { ...stored.body, status: 'cancelled' };
+
+    await syncCalendarNow(prisma, logger, place.calendarId);
+
+    expect(liveIds()).toEqual([copy]);
+  });
+
+  it('keeps an event created between the listing and the database read (G7)', async () => {
+    const tag = await ensureGoogleOwnerTag(prisma, logger);
+    await kick([(await newEvent()).id]);
+    let late = '';
+    beforeFirst('GET', /\/events$/, async () => {
+      const event = await newEvent();
+      late = await idOf(event.id);
+      putCopy(late, { lukeOwner: tag, lukeEvent: event.id, lukeFunction: fnId, lukeHash: 'h' });
+    });
+
+    await syncCalendarNow(prisma, logger, place.calendarId);
+
+    expect(liveIds()).toContain(late);
+  });
+
+  it('leaves an unmapped copy of a published event for the pass to adopt, even when its write is refused', async () => {
+    const tag = await ensureGoogleOwnerTag(prisma, logger);
+    await kick([(await newEvent()).id]);
+    const event = await newEvent();
+    const copy = await idOf(event.id);
+    putCopy(copy, { lukeOwner: tag, lukeEvent: event.id, lukeFunction: fnId, lukeHash: 'h' });
+    google.fail('POST', /\/events$/, { status: 400, reason: 'invalid' });
+
+    await syncCalendarNow(prisma, logger, place.calendarId);
+
+    expect(liveIds()).toContain(copy);
+  });
+
+  it('removes a live unmapped copy of a cancelled event', async () => {
+    const tag = await ensureGoogleOwnerTag(prisma, logger);
+    await kick([(await newEvent()).id]);
+    const event = await newEvent();
+    const copy = await idOf(event.id);
+    putCopy(copy, { lukeOwner: tag, lukeEvent: event.id, lukeFunction: fnId, lukeHash: 'h' });
+    await prisma.calendarEvent.update({ where: { id: event.id }, data: { cancelledAt: new Date() } });
+
+    await syncCalendarNow(prisma, logger, place.calendarId);
+
+    expect(liveIds()).not.toContain(copy);
+  });
+
+  it('audits again at the next pass when an outage ended the audited one', async () => {
+    const event = await newEvent();
+    await kick([event.id]);
+    await prisma.calendarEvent.delete({ where: { id: event.id } });
+    const fresh = await newEvent();
+    google.fail('POST', /\/events$/, { status: 503, times: 3 });
+
+    await syncAllCalendars(prisma, logger);
+    expect(liveIds()).toHaveLength(1);
+    await syncAllCalendars(prisma, logger);
+
+    expect(liveIds()).toEqual([await idOf(fresh.id)]);
+  });
+
+  it('leaves one copy of a pair when a freed id and a later generation are both live (G13)', async () => {
+    const event = await newEvent();
+    await kick([event.id]);
+    const [first, third] = [await idOf(event.id, fnId, 0), await idOf(event.id, fnId, 2)];
+    const original = boundCalendar().events.get(first);
+    boundCalendar().events.set(third, { id: third, etag: '"g2"', body: { ...original?.body, id: third } });
+    await prisma.googleEventMapping.updateMany({ where: { eventId: event.id }, data: { googleEventId: third } });
+
+    await syncCalendarNow(prisma, logger, place.calendarId);
+
+    expect(liveIds()).toEqual([third]);
+  });
+
+  it('leaves another tag\'s copies, and unlabelled copies Luke never mapped (G9)', async () => {
+    await kick([(await newEvent()).id]);
+    putCopy('a'.repeat(64), { lukeOwner: '00000000-0000-4000-8000-000000000000', lukeEvent: 'e', lukeFunction: fnId, lukeHash: 'h' });
+    putCopy('b'.repeat(64));
+
+    await syncCalendarNow(prisma, logger, place.calendarId);
+
+    expect(liveIds()).toEqual(expect.arrayContaining(['a'.repeat(64), 'b'.repeat(64)]));
+    expect(liveIds()).toHaveLength(3);
+  });
+
+  it('writes back the labels of a mapped copy that lost them (made before K1a)', async () => {
+    const event = await newEvent();
+    await kick([event.id]);
+    const copy = await idOf(event.id);
+    const stored = boundCalendar().events.get(copy);
+    if (stored) stored.body = { ...stored.body, extendedProperties: undefined };
+
+    await syncCalendarNow(prisma, logger, place.calendarId);
+
+    expect(boundCalendar().events.get(copy)?.body.extendedProperties)
+      .toEqual({ private: expect.objectContaining({ lukeOwner: await ensureGoogleOwnerTag(prisma, logger), lukeEvent: event.id }) });
+  });
+
+  it('holds audit deletions over the brake', async () => {
+    for (let i = 0; i < 11; i++) await orphanCopy();
+
+    expect(await syncCalendarNow(prisma, logger, place.calendarId)).toMatchObject({ held: 11 });
+
+    expect(liveIds()).toHaveLength(11);
+    // The sweep's next full pass keeps the held set instead of dropping it.
+    await syncAllCalendars(prisma, logger);
+    const admin = await createCallerAs('admin');
+    expect(await admin.integrations.google.getHeldDeletions()).toEqual([expect.objectContaining({ count: 11 })]);
+  });
+
+  it('runs in the sweep once an hour per calendar, and on every Sincronizza', async () => {
+    await kick([(await newEvent()).id]);
+
+    await syncAllCalendars(prisma, logger);
+    await syncAllCalendars(prisma, logger);
+    expect(listings()).toBe(1);
+
+    await syncCalendarNow(prisma, logger, place.calendarId);
+    expect(listings()).toBe(2);
+
+    const now = Date.now();
+    vi.spyOn(Date, 'now').mockReturnValue(now + 61 * 60 * 1000);
+    try {
+      await syncAllCalendars(prisma, logger);
+    } finally {
+      vi.restoreAllMocks();
+    }
+    expect(listings()).toBe(3);
+  });
+});
+
 describe('convergence', () => {
   /** Deterministic pseudo-random numbers in [0, 1) (mulberry32). */
   function random(seed: number) {

@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 
-import { createEvent, deleteEvent, googleEventIdFor, updateEvent } from '../events.js';
+import { createEvent, deleteEvent, googleEventIdFor, listEvents, updateEvent } from '../events.js';
 
 import type { EventInput } from '../events.js';
 
@@ -9,6 +9,7 @@ const { events, calendars } = vi.hoisted(() => ({
     insert: vi.fn(),
     update: vi.fn(),
     delete: vi.fn(),
+    list: vi.fn(),
   },
   calendars: { get: vi.fn() },
 }));
@@ -136,7 +137,7 @@ describe('deleteEvent', () => {
       Object.assign(new Error('Gone'), { code: 410 })
     );
 
-    await expect(deleteEvent('cal-1', 'gev-1')).resolves.toBeUndefined();
+    await expect(deleteEvent('cal-1', 'gev-1')).resolves.toBe(true);
     expect(calendars.get).not.toHaveBeenCalled();
   });
 
@@ -144,7 +145,7 @@ describe('deleteEvent', () => {
     events.delete.mockRejectedValue(Object.assign(new Error('Not Found'), { code: 404 }));
     calendars.get.mockResolvedValue({ data: { id: 'cal-1' } });
 
-    await expect(deleteEvent('cal-1', 'gev-1')).resolves.toBeUndefined();
+    await expect(deleteEvent('cal-1', 'gev-1')).resolves.toBe(true);
     expect(calendars.get).toHaveBeenCalledWith({ calendarId: 'cal-1' });
   });
 
@@ -170,5 +171,45 @@ describe('deleteEvent', () => {
     );
 
     await expect(deleteEvent('cal-1', 'gev-1')).rejects.toThrow('Boom');
+  });
+});
+
+describe('listEvents', () => {
+  it('reads every page and keeps live events with an id and an etag, labels or none', async () => {
+    events.list
+      .mockResolvedValueOnce({ data: {
+        items: [
+          { id: 'a', etag: '"1"', status: 'confirmed', extendedProperties: { private: { lukeOwner: 'tag-1' } } },
+          { id: 'b', etag: '"2"', status: 'cancelled' },
+        ],
+        nextPageToken: 'p2',
+      } })
+      .mockResolvedValueOnce({ data: { items: [{ id: 'c', etag: '"3"', status: 'confirmed' }, { etag: '"4"' }] } });
+
+    expect(await listEvents('cal-1')).toEqual([
+      { id: 'a', etag: '"1"', labels: { lukeOwner: 'tag-1' } },
+      { id: 'c', etag: '"3"', labels: {} },
+    ]);
+    expect(events.list.mock.calls[1]![0]).toMatchObject({ calendarId: 'cal-1', pageToken: 'p2' });
+  });
+});
+
+describe('deleteEvent with an etag', () => {
+  it('deletes only the version the etag names', async () => {
+    expect(await deleteEvent('cal-1', 'gev-1', '"7"')).toBe(true);
+
+    expect(events.delete).toHaveBeenCalledWith({ calendarId: 'cal-1', eventId: 'gev-1' }, { headers: { 'If-Match': '"7"' } });
+  });
+
+  it('keeps an event changed since it was listed: 412 answers false', async () => {
+    events.delete.mockRejectedValue(Object.assign(new Error('conditionNotMet'), { code: 412 }));
+
+    expect(await deleteEvent('cal-1', 'gev-1', '"7"')).toBe(false);
+  });
+
+  it('counts an event already gone as deleted', async () => {
+    events.delete.mockRejectedValue(Object.assign(new Error('deleted'), { code: 410 }));
+
+    expect(await deleteEvent('cal-1', 'gev-1', '"7"')).toBe(true);
   });
 });
