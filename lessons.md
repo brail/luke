@@ -1285,3 +1285,14 @@ classified config too.
 **Rule.** Any edit under `tools/` runs `pnpm test:tools` with the other gates,
 before asking to commit. A new entry in `SURFACES` comes with the same entry in
 the `validRepo.ts` fixture.
+
+### A changed export re-runs the monorepo typecheck, not only its package's (2026-12-07)
+
+K1a3a changed `deleteEvent` in `@luke/calendar` to return a boolean after `/simplify`.
+The gates were re-run as one `&&` chain that stopped at a failing unit test; the second
+run left out `typecheck:test`, so a `vi.spyOn(calendar, 'deleteEvent').mockResolvedValue(undefined)`
+in another API spec failed only in the pre-push hook, after the commit.
+
+**Rule.** After a change to an exported signature, before asking to commit, run the root
+`pnpm typecheck` and `pnpm typecheck:test` (every consumer, test projects included), each as
+its own command whose result is read, not as a link in a chain that can stop early.
