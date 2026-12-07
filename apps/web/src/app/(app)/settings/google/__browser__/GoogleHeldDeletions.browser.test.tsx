@@ -16,18 +16,18 @@ vi.mock('../../../../../hooks/useFormatDate', () => ({
 
 // The API answers in JSON: the instant arrives as an ISO string.
 const HELD = {
-  calendarId: '7b0c9f9e-2f4e-4d8a-9a51-3f0f4c2b9a10',
+  unit: '7b0c9f9e-2f4e-4d8a-9a51-3f0f4c2b9a10',
   label: 'Acme · FW27',
   count: 14,
   digest: 'a'.repeat(64),
   heldAt: '2026-12-06T18:00:00.000Z',
 };
 
-function renderHeld(canConfirm: boolean, onConfirm = vi.fn()) {
+function renderHeld(canConfirm: boolean, onConfirm = vi.fn(), held: object = HELD) {
   return render(
     <TooltipProvider>
       {/* Typed as the router's output (a Date); the wire carries the ISO string. */}
-      <GoogleHeldDeletions held={[HELD as never]} canConfirm={canConfirm} onConfirm={onConfirm} isPending={false} />
+      <GoogleHeldDeletions held={[held as never]} canConfirm={canConfirm} onConfirm={onConfirm} isPending={false} />
     </TooltipProvider>
   );
 }
@@ -47,7 +47,19 @@ test('an administrator confirms the set shown, through the dialog', async () => 
   await expect.element(screen.getByText(/Elimina 14 copie di eventi da Google Calendar per Acme · FW27/)).toBeVisible();
   await screen.getByRole('button', { name: 'Elimina da Google' }).click();
 
-  expect(onConfirm).toHaveBeenCalledExactlyOnceWith({ calendarId: HELD.calendarId, digest: HELD.digest });
+  expect(onConfirm).toHaveBeenCalledExactlyOnceWith({ unit: HELD.unit, digest: HELD.digest });
+});
+
+test('the calendar GC\'s set counts calendars, and says nothing in Luke changes', async () => {
+  const onConfirm = vi.fn();
+  const screen = await renderHeld(true, onConfirm, { ...HELD, unit: 'calendars', label: 'Calendari Google', count: 4 });
+
+  await expect.element(screen.getByText(`4 calendari · in attesa dal [${HELD.heldAt}]`)).toBeVisible();
+  await screen.getByRole('button', { name: 'Conferma eliminazioni' }).click();
+  await expect.element(screen.getByText(/Elimina da Google 4 calendari che Luke non usa più/)).toBeVisible();
+  await screen.getByRole('button', { name: 'Elimina da Google' }).click();
+
+  expect(onConfirm).toHaveBeenCalledExactlyOnceWith({ unit: 'calendars', digest: HELD.digest });
 });
 
 test('without *:* the button is disabled and says why', async () => {

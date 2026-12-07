@@ -3,6 +3,7 @@
 import { useState } from 'react';
 
 import type { RouterOutputs } from '@luke/api';
+import { GOOGLE_CALENDARS_UNIT } from '@luke/core';
 
 import { ConfirmDialog } from '../../../../components/ConfirmDialog';
 import { PermissionButton } from '../../../../components/PermissionButton';
@@ -11,9 +12,20 @@ import { useFormatDate } from '../../../../hooks/useFormatDate';
 
 type HeldDeletion = RouterOutputs['integrations']['google']['getHeldDeletions'][number];
 
+/** What a held set deletes, counted: a season calendar's event copies, or the calendar GC's calendars. */
+const sizeOf = (held: HeldDeletion) =>
+  held.unit === GOOGLE_CALENDARS_UNIT ? `${held.count} calendari` : `${held.count} copie`;
+
+/** What confirming a held set does, in the dialog. */
+const consequenceOf = (held: HeldDeletion) =>
+  held.unit === GOOGLE_CALENDARS_UNIT
+    ? `Elimina da Google ${held.count} calendari che Luke non usa più. Nessun dato di Luke cambia.`
+    : `Elimina ${held.count} copie di eventi da Google Calendar per ${held.label}. Gli eventi restano in Luke.`;
+
 /**
- * The Google Calendar deletions the brake holds, one row per season calendar: nothing is deleted
- * until an administrator confirms the set shown (ADR-054, #110). Nothing when no set is held.
+ * The Google Calendar deletions the brake holds: one row per season calendar's event copies, one
+ * for the calendars the GC would delete. Nothing is deleted until an administrator confirms the set
+ * shown (ADR-054, #110). Nothing when no set is held.
  */
 export function GoogleHeldDeletions({
   held,
@@ -23,7 +35,7 @@ export function GoogleHeldDeletions({
 }: {
   held: HeldDeletion[];
   canConfirm: boolean;
-  onConfirm: (unit: { calendarId: string; digest: string }) => void;
+  onConfirm: (unit: { unit: string; digest: string }) => void;
   isPending: boolean;
 }) {
   const fmt = useFormatDate();
@@ -33,15 +45,15 @@ export function GoogleHeldDeletions({
   return (
     <SectionCard
       title="Eliminazioni in attesa di conferma"
-      description="Copie di eventi che Luke eliminerebbe da Google Calendar: sono troppe per farlo senza la conferma di un amministratore."
+      description="Copie di eventi o calendari che Luke eliminerebbe da Google Calendar: sono troppi per farlo senza la conferma di un amministratore."
     >
       <ul className="space-y-3">
         {held.map(unit => (
-          <li key={unit.calendarId} className="flex items-center justify-between gap-4 text-sm">
+          <li key={unit.unit} className="flex items-center justify-between gap-4 text-sm">
             <div className="space-y-1">
               <p className="font-medium">{unit.label}</p>
               <p className="text-muted-foreground">
-                {unit.count} copie · in attesa dal {fmt.dateTime(unit.heldAt)}
+                {sizeOf(unit)} · in attesa dal {fmt.dateTime(unit.heldAt)}
               </p>
             </div>
             <PermissionButton
@@ -61,15 +73,11 @@ export function GoogleHeldDeletions({
         open={confirming !== null}
         onOpenChange={open => !open && setConfirming(null)}
         title="Conferma eliminazioni"
-        description={
-          confirming
-            ? `Elimina ${confirming.count} copie di eventi da Google Calendar per ${confirming.label}. Gli eventi restano in Luke.`
-            : ''
-        }
+        description={confirming ? consequenceOf(confirming) : ''}
         confirmText="Elimina da Google"
         isLoading={isPending}
         onConfirm={() => {
-          if (confirming) onConfirm({ calendarId: confirming.calendarId, digest: confirming.digest });
+          if (confirming) onConfirm({ unit: confirming.unit, digest: confirming.digest });
           setConfirming(null);
         }}
       />

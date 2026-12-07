@@ -17,6 +17,7 @@ export {
   listOwnedCalendars,
   ownedByLuke,
   parseCalendarToken,
+  setCalendarDescription,
   type CalendarToken,
   type OwnedCalendarEntry,
 } from './google/calendars.js';

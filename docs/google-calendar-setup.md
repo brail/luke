@@ -94,7 +94,7 @@ domain-wide delegation (Google's `unauthorized_client`) means the sync fails too
 
 Once a sync has run, the `Stato sincronizzazione` block on the same page shows,
 for each operation (`Sincronizzazione eventi`, `Lettori dei calendari`,
-`Eliminazioni`), the time of its last success and of its last failure, with the
+`Eliminazioni`, `Pulizia dei calendari`), the time of its last success and of its last failure, with the
 failure's message; a stored credential Luke cannot read counts as a failure too.
 An operation that has neither failed nor sent Google a request is not listed: a
 sync with nothing to change sends none. A failure also notifies the
@@ -113,7 +113,7 @@ initials prefix its title). Changes arriving while a calendar's sync runs are
 gathered into one more pass.
 
 The API also sweeps every calendar 30 seconds after it starts and then every
-10 minutes: whatever a change's own sync missed (a restart, Google unreachable,
+10 minutes, after the calendar GC (below): whatever a change's own sync missed (a restart, Google unreachable,
 another sync busy on the calendar, maintenance) reaches Google there. A pass skips
 an event Google refuses and writes the rest; Google unreachable ends the pass, and
 the event that failed is tried last next time. Each sweep creates at most 5 new
@@ -156,9 +156,10 @@ while a sync runs is refused with
   recognised and not added again. If the same address is added on two passes in a
   row, Google did not keep it: the API log warns and the sync status shows a
   `Lettori dei calendari` failure.
-- **Deleting a purged calendar** also needs only the credentials. A calendar Google
-  refuses to delete is logged by id, recorded as an `Eliminazioni` failure, and
-  keeps its sharing until removed by hand. A calendar or event already gone from
+- **Deleting a purged calendar** also needs only the credentials. The purge answers
+  without waiting for Google: its calendars and copies are deleted right after. A
+  calendar Google refuses to delete is logged by id, recorded as an `Eliminazioni`
+  failure, and removed by the next calendar GC; a copy, by the next event audit. A calendar or event already gone from
   Google, deleted there by hand for example, counts as deleted: here, and when the
   sync removes an event (unpublished, or a function taken off its visibility). An
   event in a calendar Luke can no longer reach (another identity owns it) is not:
@@ -193,6 +194,31 @@ while a sync runs is refused with
   `Le eliminazioni in attesa sono cambiate: ricarica la pagina`. The confirmation is
   audited (`GOOGLE_CLEANUP_CONFIRMED`). Held sets and confirmations live in the API
   process: after a restart the next sweep holds the set again.
+- **The calendar GC** runs at every sweep, whenever Google credentials are
+  configured, even with event sync turned off. It lists the calendars Luke's
+  identity owns first, then reads Luke. A calendar bound to a company function is
+  never deleted; if its description does not carry this instance's token (made
+  before tokens, edited, or another instance's), the GC replaces the description.
+  A calendar carrying this instance's token, owned by Luke's identity and bound to
+  nothing is deleted when its brand and season or its function are gone, or when
+  another calendar is already bound for them (a leftover of two syncs at once);
+  otherwise, once two GCs in a row found it unbound, it is adopted: shared with its
+  readers and bound. If the calendar bound for them is not among Luke's (reported
+  as a binding whose calendar is not found), the others are left alone. Each deletion is logged and audited as the system's
+  (`GOOGLE_CALENDAR_AUTO_DELETE`, reason `owner-gone` or `unbound-duplicate`). More
+  than 3 deletions, or at least 2 that are more than 20% of the calendars Luke owns,
+  wait for an administrator as one set, `Calendari Google`, under
+  `Eliminazioni in attesa di conferma`; once confirmed, the next sweep deletes them
+  (within 10 minutes). A GC failure is recorded as `Pulizia dei calendari`.
+- **The GC report**: the `Pulizia dei calendari` card on the `Google Workspace`
+  settings page lists, after each check, what the GC found and left unchanged:
+  calendars carrying this instance's token but owned by another account, bound
+  calendars Luke's identity does not own, bindings whose calendar is not among
+  Luke's, calendars event copies point at with no binding, and calendars Luke made
+  before tokens (named `Luke • …`, owned by Luke, without a token, bound to
+  nothing). The same lists are logged when they change. Nothing in them is removed
+  automatically; the report lives in the API process, and the card is not shown
+  after a restart until the next sweep.
 - **An event deleted by hand on Google** comes back at the next event audit
   (within the hour, or at once with `Sincronizza`): Luke is the source of truth for
   what it publishes.
@@ -204,7 +230,8 @@ while a sync runs is refused with
   carries private properties naming them, so a lost answer or two syncs at once
   end in one event. Each calendar Luke creates carries
   `Gestito da Luke — non modificare · luke:<tag>:<calendar>:<function>` in its
-  description: do not edit it, or Luke no longer recognises the calendar as its
+  description: do not edit it. On a calendar bound to a function the next calendar
+  GC writes it back; on any other, Luke no longer recognises the calendar as its
   own. A calendar counts as Luke's only when Google also reports Luke's identity
   as its owner.
 - **Owner tag**: `integrations.google.ownerTag` is created by the first sync after

@@ -74,6 +74,12 @@ What 3.1 changes for the operator so far:
   set of removals too large for one calendar waits for an administrator's `Conferma eliminazioni`
   on the `Google Workspace` settings page. A restore asked for while a sync runs is refused: retry
   it a few minutes later.
+- **Google calendars Luke no longer uses are cleaned up.** Every sweep, Luke writes its token onto
+  the calendars it made before this update, adopts a calendar a crash left unbound, and deletes one
+  whose brand and season or function is gone, or that duplicates a bound one (more than 3 at once,
+  or fewer on a small installation, wait for `Conferma eliminazioni`). Calendars Luke made before tokens and no longer binds are only
+  listed, under `Pulizia dei calendari` on the `Google Workspace` settings page: after the update,
+  read that card to see how many there are.
 
 ## 1. Shell variables
 

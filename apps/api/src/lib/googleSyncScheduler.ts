@@ -1,6 +1,6 @@
 import type { PrismaClient } from '@luke/db';
 
-import { syncAllCalendars } from '../services/googleCalendarSync.service';
+import { sweepGoogle } from '../services/googleCalendarSync.service';
 
 import { GOOGLE_SYNC_RUNNING, tryClaimBackupWork } from './backup/exclusion';
 import { guardMaintenance } from './maintenanceMode';
@@ -15,17 +15,17 @@ const TICK_INTERVAL_MS = 10 * 60 * 1000;
 const FIRST_RUN_DELAY_MS = 30_000;
 
 /**
- * Registers the Google Calendar sweep (`syncAllCalendars`) as a Fastify plugin: once shortly after
- * start-up, then every 10 minutes. Skipped during maintenance and while a restore runs; holds the
- * restore claim for the whole sweep, so a restore asked for meanwhile is refused with
- * `GOOGLE_SYNC_RUNNING` (ADR-054). Without Google credentials, or with event sync off, it does
- * nothing.
+ * Registers the Google Calendar sweep (`sweepGoogle`: the calendar GC, then a pass over every season
+ * calendar) as a Fastify plugin: once shortly after start-up, then every 10 minutes. Skipped during
+ * maintenance and while a restore runs; holds the restore claim for the whole sweep, so a restore
+ * asked for meanwhile is refused with `GOOGLE_SYNC_RUNNING` (ADR-054). Without Google credentials it
+ * does nothing; with event sync off, only the GC runs.
  */
 export function registerGoogleSyncScheduler(fastify: FastifyInstance, prisma: PrismaClient): void {
   let firstRun: ReturnType<typeof setTimeout> | null = null;
   let timer: ReturnType<typeof setInterval> | null = null;
 
-  const sweep = withSchedulerLock(prisma, 'google-sync', () => syncAllCalendars(prisma, fastify.log));
+  const sweep = withSchedulerLock(prisma, 'google-sync', () => sweepGoogle(prisma, fastify.log));
   const guardedTick = guardMaintenance(prisma, async () => {
     // Taken before the lock, as the backup tick: a restore must not start while the sweep reads.
     const claim = tryClaimBackupWork(undefined, GOOGLE_SYNC_RUNNING);

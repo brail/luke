@@ -35,15 +35,22 @@ export const googleWorkspaceConfigSchema = z.discriminatedUnion('authMode', [
 ]);
 export type GoogleWorkspaceConfig = z.infer<typeof googleWorkspaceConfigSchema>;
 
+/** The held unit of the calendar GC's deletions: one for every Google calendar (ADR-054). */
+export const GOOGLE_CALENDARS_UNIT = 'calendars';
+
 /**
  * What `integrations.google.confirmCleanup` accepts: the held deletion sets an administrator
- * releases, each named by its season calendar and the digest of the set shown to them.
+ * releases, each named by its unit — a season calendar's event copies, or `GOOGLE_CALENDARS_UNIT` —
+ * and the digest of the set shown to them.
  */
 export const googleCleanupConfirmInputSchema = z.object({
   units: z
-    .array(z.object({ calendarId: z.uuid(), digest: z.string().regex(/^[0-9a-f]{64}$/) }))
+    .array(z.object({
+      unit: z.union([z.uuid(), z.literal(GOOGLE_CALENDARS_UNIT)]),
+      digest: z.string().regex(/^[0-9a-f]{64}$/),
+    }))
     .min(1)
     .max(100)
-    .refine(units => new Set(units.map(u => u.calendarId)).size === units.length, 'Calendario ripetuto'),
+    .refine(units => new Set(units.map(u => u.unit)).size === units.length, 'Unità ripetuta'),
 });
 export type GoogleCleanupConfirmInput = z.infer<typeof googleCleanupConfirmInputSchema>;

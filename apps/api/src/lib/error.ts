@@ -65,6 +65,8 @@ export const FOREIGN_KEYS = {
   closureVendor: 'vendor_closure_periods_vendorId_fkey',
   eventNoteEvent: 'calendar_event_personal_notes_eventId_fkey',
   eventPlanningGroup: 'calendar_events_planningGroupId_fkey',
+  googleBindingCalendar: 'google_calendar_bindings_seasonCalendarId_fkey',
+  googleBindingFunction: 'google_calendar_bindings_companyFunctionId_fkey',
   googleMappingEvent: 'google_event_mappings_eventId_fkey',
   layoutBrand: 'collection_layouts_brandId_fkey',
   layoutSeason: 'collection_layouts_seasonId_fkey',

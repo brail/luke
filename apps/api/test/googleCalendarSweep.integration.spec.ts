@@ -7,9 +7,11 @@
  * that re-reads maintenance past its cache; a restore and a sync exclude each other.
  */
 
+import { randomUUID } from 'node:crypto';
+
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { GOOGLE_EVENT_ID_GENERATIONS, googleEventIdFor, setGoogleFetchImplementation } from '@luke/calendar';
+import { calendarToken, GOOGLE_EVENT_ID_GENERATIONS, googleEventIdFor, setGoogleFetchImplementation } from '@luke/calendar';
 import type { PrismaClient } from '@luke/db';
 
 import { claimRestore, GOOGLE_SYNC_RUNNING, RESTORE_RUNNING } from '../src/lib/backup/exclusion';
@@ -22,6 +24,7 @@ import {
   requestGoogleSync,
   syncAllCalendars,
   syncCalendarNow,
+  sweepGoogle,
 } from '../src/services/googleCalendarSync.service';
 
 import { createCallerAs, createTestContext, createTestUser, grantEditor, setupTestDb } from './helpers';
@@ -346,7 +349,7 @@ describe('the deletion brake (ADR-054, #110)', () => {
     expect(liveIds()).toHaveLength(11);
     expect(await prisma.googleEventMapping.count()).toBe(11);
     expect(await admin.integrations.google.getHeldDeletions()).toEqual([
-      { calendarId: place.calendarId, label: expect.any(String), count: 11, digest: expect.stringMatching(/^[0-9a-f]{64}$/), heldAt: expect.any(Date) },
+      { unit: place.calendarId, label: expect.any(String), count: 11, digest: expect.stringMatching(/^[0-9a-f]{64}$/), heldAt: expect.any(Date) },
     ]);
     expect(await prisma.notification.count({ where: { title: HELD_TITLE } })).toBe(1);
   });
@@ -373,7 +376,7 @@ describe('the deletion brake (ADR-054, #110)', () => {
     await published(11);
     await kick('all');
 
-    await expect(admin.integrations.google.confirmCleanup({ units: [{ calendarId: place.calendarId, digest: 'f'.repeat(64) }] }))
+    await expect(admin.integrations.google.confirmCleanup({ units: [{ unit: place.calendarId, digest: 'f'.repeat(64) }] }))
       .rejects.toMatchObject({ code: 'CONFLICT' });
 
     await kick('all');
@@ -387,7 +390,7 @@ describe('the deletion brake (ADR-054, #110)', () => {
     await kick('all');
     const [held] = await admin.integrations.google.getHeldDeletions();
 
-    expect(await admin.integrations.google.confirmCleanup({ units: [{ calendarId: held.calendarId, digest: held.digest }] }))
+    expect(await admin.integrations.google.confirmCleanup({ units: [{ unit: held.unit, digest: held.digest }] }))
       .toEqual({ confirmed: 1 });
     expect(await admin.integrations.google.getHeldDeletions()).toEqual([]);
     await kick([]);
@@ -416,7 +419,7 @@ describe('the deletion brake (ADR-054, #110)', () => {
     await prisma.schedulerLock.create({
       data: { name: `google-sync:${place.calendarId}`, heldBy: 'another-instance', expiresAt: new Date(Date.now() + 60_000) },
     });
-    await admin.integrations.google.confirmCleanup({ units: [{ calendarId: held.calendarId, digest: held.digest }] });
+    await admin.integrations.google.confirmCleanup({ units: [{ unit: held.unit, digest: held.digest }] });
     await kick([]);
     // Confirmed, not yet deleted: the set has left the list already.
     expect(await admin.integrations.google.getHeldDeletions()).toEqual([]);
@@ -462,7 +465,7 @@ describe('the deletion brake (ADR-054, #110)', () => {
     await published(11);
     await kick('all');
     const [held] = await admin.integrations.google.getHeldDeletions();
-    const unit = { calendarId: held.calendarId, digest: held.digest };
+    const unit = { unit: held.unit, digest: held.digest };
 
     await expect(admin.integrations.google.confirmCleanup({ units: [unit, unit] })).rejects.toMatchObject({ code: 'BAD_REQUEST' });
     vi.spyOn(prisma.auditLog, 'create').mockRejectedValueOnce(new Error('database unreachable'));
@@ -478,7 +481,7 @@ describe('the deletion brake (ADR-054, #110)', () => {
     grantEditor('config:update');
     const editor = await createCallerAs('editor');
     const viewer = await createCallerAs('viewer');
-    const unit = { calendarId: place.calendarId, digest: 'f'.repeat(64) };
+    const unit = { unit: place.calendarId, digest: 'f'.repeat(64) };
 
     await expect(editor.integrations.google.confirmCleanup({ units: [unit] })).rejects.toMatchObject({ code: 'FORBIDDEN' });
     await expect(viewer.integrations.google.confirmCleanup({ units: [unit] })).rejects.toMatchObject({ code: 'FORBIDDEN' });
@@ -685,13 +688,17 @@ describe('convergence', () => {
     };
   }
 
-  it('changes, lost answers and overlapping syncs end, after two sweeps, in exactly the desired copies', async () => {
+  it('changes, lost answers, overlapping syncs and calendar leftovers end, after two sweeps, in exactly the desired copies and calendars', async () => {
     const next = random(110);
     const pick = <T,>(items: T[]) => items[Math.floor(next() * items.length)];
     const { user: other } = await createTestUser('viewer');
     const { functionId: otherFn } = await grantBrandAccess(prisma, { brandIds: [place.brandId], userIds: [other.id as string], label: 'GS2' });
     const events: string[] = [];
     const syncs: Promise<void>[] = [];
+    // Leftovers of crashes: a calendar made for a pair but never bound, one whose season calendar was purged.
+    const ownerTag = await ensureGoogleOwnerTag(prisma, logger);
+    google.addCalendar({ description: calendarToken({ ownerTag, seasonCalendarId: place.calendarId, functionId: otherFn }) });
+    google.addCalendar({ description: calendarToken({ ownerTag, seasonCalendarId: randomUUID(), functionId: fnId }) });
 
     for (let step = 0; step < 40; step++) {
       const roll = next();
@@ -711,8 +718,8 @@ describe('convergence', () => {
       if (next() < 0.6) syncs.push(kick([pick(events)]));
     }
     await Promise.all(syncs);
-    await syncAllCalendars(prisma, logger);
-    await syncAllCalendars(prisma, logger);
+    await sweepGoogle(prisma, logger);
+    await sweepGoogle(prisma, logger);
 
     const rows = await prisma.calendarEvent.findMany({ include: { visibilities: true } });
     const desired = (await Promise.all(rows.filter(e => e.publishExternally).flatMap(e =>
@@ -720,5 +727,7 @@ describe('convergence', () => {
     ))).sort();
     expect(liveIds().sort()).toEqual(desired);
     expect(await prisma.googleEventMapping.count()).toBe(desired.length);
+    const bound = (await prisma.googleCalendarBinding.findMany()).map(b => b.googleCalendarId).sort();
+    expect([...google.calendars.keys()].sort()).toEqual(bound);
   });
 });

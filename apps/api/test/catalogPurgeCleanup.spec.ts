@@ -1,6 +1,7 @@
 /**
  * After a purge commits, its stored files and Google copies go one by one: a failure is logged and
- * never stops the next item or fails the purge.
+ * never stops the next item or fails the purge. The Google deletes are started, not awaited: what
+ * they leave is the calendar GC's and the event audit's (ADR-054).
  */
 
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -9,8 +10,8 @@ import type { Context } from '../src/lib/context';
 
 vi.mock('../src/storage', () => ({ deleteObjectByKey: vi.fn() }));
 vi.mock('../src/services/googleCalendarSync.service', () => ({
-  deleteGoogleCopies: vi.fn(),
-  deleteGoogleCalendars: vi.fn(),
+  deleteGoogleCopies: vi.fn(() => Promise.resolve()),
+  deleteGoogleCalendars: vi.fn(() => Promise.resolve()),
 }));
 
 const { deleteObjectByKey } = await import('../src/storage');
@@ -52,6 +53,14 @@ describe('cleanUpAfterPurge', () => {
 
     expect(deleteObjectByKey).toHaveBeenCalledTimes(2);
     expect(deleteGoogleCalendars).toHaveBeenCalled();
-    expect(logger.warn).toHaveBeenCalledTimes(3);
+    await vi.waitFor(() => expect(logger.warn).toHaveBeenCalledTimes(3));
+  });
+
+  it('does not wait for Google', async () => {
+    vi.mocked(deleteGoogleCopies).mockReturnValueOnce(new Promise(() => {}));
+    vi.mocked(deleteGoogleCalendars).mockReturnValueOnce(new Promise(() => {}));
+
+    await expect(cleanUpAfterPurge(ctx, leftovers)).resolves.toBeUndefined();
+    expect(deleteObjectByKey).toHaveBeenCalledTimes(2);
   });
 });

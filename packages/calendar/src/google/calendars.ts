@@ -49,7 +49,7 @@ export function parseCalendarToken(description: string | null | undefined): Cale
 }
 
 /** The fields of a calendar list entry that decide whether it is Luke's. */
-export type OwnedCalendarEntry = Pick<calendar_v3.Schema$CalendarListEntry, 'id' | 'description' | 'dataOwner'>;
+export type OwnedCalendarEntry = Pick<calendar_v3.Schema$CalendarListEntry, 'id' | 'summary' | 'description' | 'dataOwner'>;
 
 /**
  * Whether a calendar is Luke's to adopt or delete: its token carries `ownerTag` **and** Google
@@ -74,6 +74,11 @@ export async function listOwnedCalendars(): Promise<OwnedCalendarEntry[]> {
     pageToken = data.nextPageToken ?? undefined;
   } while (pageToken);
   return entries;
+}
+
+/** Replaces a calendar's description: how a calendar made before its token was written gets one. */
+export async function setCalendarDescription(googleCalendarId: string, description: string): Promise<void> {
+  await getClient().calendars.patch({ calendarId: googleCalendarId, requestBody: { description } });
 }
 
 /**

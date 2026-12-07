@@ -403,7 +403,9 @@ function purgeFailure(err: unknown): TRPCError | null {
 
 /**
  * Best effort, after the commit: a failure here leaves an orphan and a log line, never a failed
- * purge, and never stops the next item. Exported for its unit test.
+ * purge, and never stops the next item. The Google deletes are started, not awaited: the admin's
+ * request does not wait for Google, and what Google refuses is left to the calendar GC (calendars)
+ * and the event audit (copies) (ADR-054, #110). Exported for its unit test.
  */
 export async function cleanUpAfterPurge(
   ctx: Context,
@@ -413,21 +415,18 @@ export async function cleanUpAfterPurge(
     googleCalendarIds: string[];
   }
 ) {
+  // One after the other, as before: together they would double the Google requests in flight.
+  void (async () => {
+    await deleteGoogleCopies(leftovers.googleCopies, ctx.prisma, ctx.logger).catch((err: unknown) =>
+      ctx.logger.warn({ err, count: leftovers.googleCopies.length }, 'Purge: Google event copies left behind'));
+    await deleteGoogleCalendars(leftovers.googleCalendarIds, ctx.prisma, ctx.logger).catch((err: unknown) =>
+      ctx.logger.warn({ err, count: leftovers.googleCalendarIds.length }, 'Purge: Google calendars left behind'));
+  })();
   for (const file of leftovers.files) {
     try {
       await deleteObjectByKey(ctx, file);
     } catch (err) {
       ctx.logger.warn({ err, ...file }, 'Purge: stored file left behind');
     }
-  }
-  try {
-    await deleteGoogleCopies(leftovers.googleCopies, ctx.prisma, ctx.logger);
-  } catch (err) {
-    ctx.logger.warn({ err, count: leftovers.googleCopies.length }, 'Purge: Google event copies left behind');
-  }
-  try {
-    await deleteGoogleCalendars(leftovers.googleCalendarIds, ctx.prisma, ctx.logger);
-  } catch (err) {
-    ctx.logger.warn({ err, count: leftovers.googleCalendarIds.length }, 'Purge: Google calendars left behind');
   }
 }

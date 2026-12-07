@@ -7,7 +7,7 @@ import { useEffect, useState } from 'react';
 import { useForm, useWatch, type UseFormReturn } from 'react-hook-form';
 import { toast } from 'sonner';
 
-import { googleWorkspaceConfigSchema, type GoogleWorkspaceConfig } from '@luke/core';
+import { GOOGLE_CALENDARS_UNIT, googleWorkspaceConfigSchema, type GoogleWorkspaceConfig } from '@luke/core';
 
 import { SectionCard } from '../../../../components/SectionCard';
 import { KeyValueGrid } from '../../../../components/settings/KeyValueGrid';
@@ -41,6 +41,7 @@ import { usePermission } from '../../../../hooks/usePermission';
 import { trpc } from '../../../../lib/trpc';
 import { getTrpcErrorMessage } from '../../../../lib/trpcErrorMessages';
 
+import { GoogleCleanupReport } from './GoogleCleanupReport';
 import { GoogleHeldDeletions } from './GoogleHeldDeletions';
 import { GoogleSyncStatus } from './GoogleSyncStatus';
 import { useGoogleOAuthCallback } from './useGoogleOAuthCallback';
@@ -82,9 +83,13 @@ export default function GoogleWorkspacePage() {
   // Its own query: a new `config` resets the form, a status refresh must not.
   const { data: syncStatus, error: syncStatusError } = trpc.integrations.google.getSyncStatus.useQuery();
   const { data: heldDeletions, error: heldDeletionsError } = trpc.integrations.google.getHeldDeletions.useQuery();
+  const { data: cleanupReport, error: cleanupReportError } = trpc.integrations.google.getCleanupReport.useQuery();
   const confirmCleanup = trpc.integrations.google.confirmCleanup.useMutation({
-    onSuccess: () => {
-      toast.success('Eliminazioni confermate: la sincronizzazione le esegue ora');
+    // Copies go in a pass asked for now; calendars at the next sweep (every 10 minutes).
+    onSuccess: (_, { units }) => {
+      toast.success(units.some(u => u.unit === GOOGLE_CALENDARS_UNIT)
+        ? 'Eliminazioni confermate: avverranno alla prossima sincronizzazione, entro 10 minuti'
+        : 'Eliminazioni confermate: la sincronizzazione le esegue ora');
       void utils.integrations.google.getHeldDeletions.invalidate();
     },
     // A set that changed since it was shown is refused (`CONFLICT`) with its own reason.
@@ -514,6 +519,14 @@ export default function GoogleWorkspacePage() {
               </AlertDescription>
             </Alert>
           )}
+          {cleanupReportError && (
+            <Alert variant="destructive">
+              <AlertDescription>
+                Esito della pulizia dei calendari non disponibile: {getTrpcErrorMessage(cleanupReportError)}
+              </AlertDescription>
+            </Alert>
+          )}
+          {cleanupReport !== undefined && <GoogleCleanupReport report={cleanupReport} />}
           {heldDeletions && (
             <GoogleHeldDeletions
               held={heldDeletions}

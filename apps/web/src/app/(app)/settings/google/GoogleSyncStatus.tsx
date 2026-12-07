@@ -12,6 +12,7 @@ const OPERATION_LABELS: Record<SyncStatus['operation'], string> = {
   events: 'Sincronizzazione eventi',
   readers: 'Lettori dei calendari',
   delete: 'Eliminazioni',
+  cleanup: 'Pulizia dei calendari',
 };
 
 /** The error is red until a later success of the same operation, which mutes it without clearing it. */

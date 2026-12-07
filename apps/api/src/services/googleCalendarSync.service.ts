@@ -23,6 +23,7 @@ import {
   listOwnedCalendars,
   ownedByLuke,
   parseCalendarToken,
+  setCalendarDescription,
   syncCalendarAcl,
   googleErrorStatus,
   withRetry,
@@ -32,7 +33,7 @@ import {
   type MilestoneForSync,
   type SyncContext,
 } from '@luke/calendar';
-import { planningGroupName, toErrorMessage, type Role } from '@luke/core';
+import { GOOGLE_CALENDARS_UNIT, planningGroupName, toErrorMessage, type Role } from '@luke/core';
 import type { PrismaClient } from '@luke/db';
 
 import { APPROVED_USER_WHERE } from '../lib/approvedUsers.js';
@@ -131,10 +132,10 @@ export async function getConfiguredGoogleClient(
 
 /**
  * The Google operations whose last outcome is kept, one `IntegrationStatus` row each: event sync
- * (single events and calendar reconcile), reader reconcile, deletes. Separate rows, so the reader
- * job's success every 10 minutes cannot hide a failing event sync.
+ * (single events and calendar reconcile), reader reconcile, deletes, the calendar GC. Separate rows,
+ * so the reader job's success every 10 minutes cannot hide a failing event sync.
  */
-const GOOGLE_SYNC_OPERATIONS = ['events', 'readers', 'delete'] as const;
+const GOOGLE_SYNC_OPERATIONS = ['events', 'readers', 'delete', 'cleanup'] as const;
 type GoogleSyncOperation = (typeof GOOGLE_SYNC_OPERATIONS)[number];
 
 const statusKey = (operation: GoogleSyncOperation) => `google-calendar:${operation}` as const;
@@ -143,6 +144,7 @@ const FAILURE_TITLES: Record<GoogleSyncOperation, string> = {
   events: 'Google Calendar: sincronizzazione eventi non riuscita',
   readers: 'Google Calendar: lettori dei calendari non aggiornati',
   delete: 'Google Calendar: eliminazioni non riuscite',
+  cleanup: 'Google Calendar: pulizia dei calendari non riuscita',
 };
 
 const MAX_ERROR_LENGTH = 500;
@@ -161,8 +163,7 @@ const rejectionsOf = (results: PromiseSettledResult<unknown>[]): unknown[] =>
 /**
  * Keeps the last outcome of `operation`: a success stores its time; a failure its time and message,
  * and tells the admins at most once per `SYSTEM_FAILURE_DEDUP_MS` and operation; 'none' stores
- * nothing. Never throws (`cleanUpAfterPurge` awaits the deletes): a failed write or notice is
- * logged, and the sync's own result stands.
+ * nothing. Never throws: a failed write or notice is logged, and the sync's own result stands.
  */
 async function recordGoogleOutcome(
   prisma: PrismaClient,
@@ -381,32 +382,7 @@ export async function buildSyncContext(
         { ownerTag, seasonCalendarId: calendarId, functionId: companyFunctionId },
         summary
       );
-      try {
-        // A refused reader change is retried by the next `reconcileGoogleReaders` pass; a calendar
-        // whose ACL could not be read or whose domain rule could not be pinned is not bound.
-        await syncCalendarAcl(googleCalendarId, await getCalendarReaderEmails(companyFunctionId, cal.brandId, prisma));
-      } catch (err) {
-        // No binding will point at it: delete it rather than leave it with the org's default
-        // sharing, out of every reconcile — only one this call created; an adopted one may be
-        // another runner's. Best effort: the sync's own error is the one reported.
-        if (created) {
-          await withRetry(() => deleteCalendar(googleCalendarId)).catch((deleteErr: unknown) =>
-            logger.warn({ err: deleteErr, googleCalendarId }, 'Google Calendar: a calendar left unshared was not deleted'));
-        }
-        throw err;
-      }
-
-      // Insert if absent: of two concurrent provisioners, the first bind wins and the other uses it.
-      await prisma.googleCalendarBinding.createMany({
-        data: [{ ...pair, googleCalendarId, isProvisioned: true }],
-        skipDuplicates: true,
-      });
-      const bound = await prisma.googleCalendarBinding.findUniqueOrThrow({ where: { seasonCalendarId_companyFunctionId: pair } });
-      if (bound.googleCalendarId !== googleCalendarId && created) {
-        await withRetry(() => deleteCalendar(googleCalendarId)).catch(err =>
-          logger.warn({ err, googleCalendarId }, 'Google Calendar: a calendar that lost its bind was not deleted'));
-      }
-      return bound;
+      return bindCalendar(prisma, logger, { ...pair, brandId: cal.brandId }, googleCalendarId, created);
     },
 
     getMappings: (eventId) =>
@@ -455,6 +431,42 @@ async function findOrCreateCalendar(
     const { id } = await createCalendar(summary, calendarToken(token));
     return { googleCalendarId: id, created: true };
   });
+}
+
+/**
+ * Binds a Google calendar to its pair: shares it with the pair's readers, then binds it unless
+ * another runner bound one first (insert if absent), and returns the binding that holds. A calendar
+ * this caller `created` is deleted when it cannot be shared or lost the bind: no binding will point
+ * at it, and an unshared one would keep the organisation's default sharing. An adopted calendar is
+ * never deleted here: it may be another runner's.
+ */
+async function bindCalendar(
+  prisma: PrismaClient,
+  logger: SyncLogger,
+  pair: { seasonCalendarId: string; companyFunctionId: string; brandId: string },
+  googleCalendarId: string,
+  created: boolean
+) {
+  const { brandId, ...key } = pair;
+  try {
+    // A refused reader change is retried by the next `reconcileGoogleReaders` pass; a calendar
+    // whose ACL could not be read or whose domain rule could not be pinned is not bound.
+    await syncCalendarAcl(googleCalendarId, await getCalendarReaderEmails(key.companyFunctionId, brandId, prisma));
+  } catch (err) {
+    // Best effort: the sync's own error is the one reported.
+    if (created) {
+      await withRetry(() => deleteCalendar(googleCalendarId)).catch((deleteErr: unknown) =>
+        logger.warn({ err: deleteErr, googleCalendarId }, 'Google Calendar: a calendar left unshared was not deleted'));
+    }
+    throw err;
+  }
+  await prisma.googleCalendarBinding.createMany({ data: [{ ...key, googleCalendarId, isProvisioned: true }], skipDuplicates: true });
+  const bound = await prisma.googleCalendarBinding.findUniqueOrThrow({ where: { seasonCalendarId_companyFunctionId: key } });
+  if (bound.googleCalendarId !== googleCalendarId && created) {
+    await withRetry(() => deleteCalendar(googleCalendarId)).catch((err: unknown) =>
+      logger.warn({ err, googleCalendarId }, 'Google Calendar: a calendar that lost its bind was not deleted'));
+  }
+  return bound;
 }
 
 // ─── Sync operations ─────────────────────────────────────────────────────────
@@ -768,16 +780,15 @@ interface HeldDeletion {
 }
 
 // ponytail: per process, one API replica (ADR-011): a restart forgets it, and the next full pass holds again.
-/** Per season calendar, the deletion set the last full pass held. */
+/** Per unit — a season calendar's copies, or the calendar GC's calendars (`GOOGLE_CALENDARS_UNIT`) — the set the last full run held. */
 const heldDeletions = new Map<string, HeldDeletion>();
 
 /** A copy to delete; one the audit found carries the etag it was listed with, and is deleted only while unchanged. */
 type DecidedCopy = Pick<GoogleEventMappingRecord, 'eventId' | 'companyFunctionId' | 'googleCalendarId' | 'googleEventId'> & { etag?: string };
 
-/** The digest naming a deletion set, whatever its order: what an administrator confirms. */
-function digestOf(copies: DecidedCopy[]): string {
-  const keys = copies.map(c => `${pairKey(c)}:${c.googleEventId}`).sort();
-  return createHash('sha256').update(keys.join('\n')).digest('hex');
+/** The digest naming a deletion set by its keys, whatever their order: what an administrator confirms. */
+function digestOf(keys: string[]): string {
+  return createHash('sha256').update([...keys].sort().join('\n')).digest('hex');
 }
 
 /** Whether the brake holds `count` deletions: more than 10, or at least 3 and more than 20 % of the calendar's copies. */
@@ -790,14 +801,44 @@ async function overBrake(prisma: PrismaClient, calendarId: string, count: number
 }
 
 /**
+ * What the brake lets a non-empty deletion set of `unit` do (ADR-054): `'postponed'` under
+ * maintenance, re-read past its cache (or a state that cannot be read); `'held'` over the brake
+ * unless an administrator confirmed exactly this set; `'delete'` otherwise. With `record` (a full
+ * run over the unit) the run replaces the unit's held set: it drops it, and holds and announces the
+ * set it holds (`notice`: the admins' message).
+ */
+async function gateDeletions(
+  prisma: PrismaClient,
+  logger: SyncLogger,
+  unit: string,
+  keys: string[],
+  options: { record: boolean; overBrake: () => Promise<boolean>; notice: () => Promise<string> }
+): Promise<'delete' | 'held' | 'postponed'> {
+  // A confirmation releases only the set it named, at the next run that reaches here.
+  const before = options.record ? heldDeletions.get(unit) : undefined;
+  if (await isMaintenanceActiveNow(prisma)) {
+    logger.info({ unit, count: keys.length }, 'Google Calendar: deletions left for after maintenance');
+    return 'postponed';
+  }
+  if (options.record) heldDeletions.delete(unit);
+  if (!(await options.overBrake())) return 'delete';
+  const digest = digestOf(keys);
+  if (before?.confirmed && before.digest === digest) return 'delete';
+  logger.warn({ unit, count: keys.length }, 'Google Calendar: deletions held for an administrator');
+  if (options.record) {
+    const heldAt = before?.digest === digest ? before.heldAt : new Date();
+    await holdDeletions(prisma, logger, unit, { digest, count: keys.length, heldAt, confirmed: false }, options.notice);
+  }
+  return 'held';
+}
+
+/**
  * The one way a deletion decided by comparing Luke with Google reaches Google (ADR-054): copies no
  * calendar should show any more. Explicit deletes (an event deleted, a purge) keep their own path.
- * Re-reads maintenance past its cache right before deleting: maintenance, or a state that cannot be
- * read, deletes nothing now (a later pass does). A set over the brake is deleted whole only once an
- * administrator confirmed its digest, otherwise held whole; a full pass (`full`) records the set it
- * holds, and drops a held set once its deletions fall under the brake. Each deletion is logged with
- * its ids and audited per calendar run and reason; a copy Google does not confirm deleted keeps its
- * mapping, for the next pass. An audit copy changed since its listing (412) is kept until the next audit.
+ * Goes through the brake (`gateDeletions`); a full pass (`full`) records the set it holds, and drops
+ * a held set once its deletions fall under the brake. Each deletion is logged with its ids and
+ * audited per calendar run and reason; a copy Google does not confirm deleted keeps its mapping, for
+ * the next pass. An audit copy changed since its listing (412) is kept until the next audit.
  */
 async function deleteDecided(
   prisma: PrismaClient,
@@ -806,26 +847,23 @@ async function deleteDecided(
   copies: DecidedCopy[],
   full: boolean
 ): Promise<{ deleted: number; held: number; failures: unknown[]; calledGoogle: boolean; postponed?: true }> {
-  // A full pass replaces the held set whatever it finds: a confirmation releases only that set, now.
-  const before = full ? heldDeletions.get(calendarId) : undefined;
   if (copies.length === 0) {
     if (full) heldDeletions.delete(calendarId);
     return { deleted: 0, held: 0, failures: [], calledGoogle: false };
   }
-  if (await isMaintenanceActiveNow(prisma)) {
-    logger.info({ calendarId, count: copies.length }, 'Google Calendar: deletions left for after maintenance');
-    return { deleted: 0, held: 0, failures: [], calledGoogle: false, postponed: true };
-  }
-  if (full) heldDeletions.delete(calendarId);
-  if (await overBrake(prisma, calendarId, copies.length)) {
-    const digest = digestOf(copies);
-    if (!(before?.confirmed && before.digest === digest)) {
-      logger.warn({ calendarId, count: copies.length }, 'Google Calendar: deletions held for an administrator');
-      const heldAt = before?.digest === digest ? before.heldAt : new Date();
-      if (full) await holdDeletions(prisma, logger, calendarId, { digest, count: copies.length, heldAt, confirmed: false });
-      return { deleted: 0, held: copies.length, failures: [], calledGoogle: false };
-    }
-  }
+  const gate = await gateDeletions(prisma, logger, calendarId, copies.map(c => `${pairKey(c)}:${c.googleEventId}`), {
+    record: full,
+    overBrake: () => overBrake(prisma, calendarId, copies.length),
+    notice: async () => {
+      const calendar = await prisma.seasonCalendar.findUniqueOrThrow({
+        where: { id: calendarId },
+        select: { brand: { select: { name: true } }, season: { select: { name: true } } },
+      });
+      return `${brandSeasonLabel(calendar)}: ${copies.length} copie di eventi da eliminare da Google Calendar attendono la conferma di un amministratore.`;
+    },
+  });
+  if (gate === 'postponed') return { deleted: 0, held: 0, failures: [], calledGoogle: false, postponed: true };
+  if (gate === 'held') return { deleted: 0, held: copies.length, failures: [], calledGoogle: false };
   const results = await deleteAllOnGoogle(copies, c => deleteEvent(c.googleCalendarId, c.googleEventId, c.etag));
   const done = copies.filter((_, i) => {
     const r = results[i];
@@ -850,38 +888,34 @@ async function deleteDecided(
   return { deleted: done.length, held: 0, failures: rejectionsOf(results), calledGoogle: true };
 }
 
-/** Records a held set and tells the admins, once per window. */
-async function holdDeletions(prisma: PrismaClient, logger: SyncLogger, calendarId: string, held: HeldDeletion) {
-  heldDeletions.set(calendarId, held);
-  const { count } = held;
-  // The notice is a courtesy: its failure must not fail the pass, which held the set already.
-  await notifyDeduped(prisma, `google-sync:held-deletions:${calendarId}`, SYSTEM_FAILURE_DEDUP_MS, async () => {
-    const calendar = await prisma.seasonCalendar.findUniqueOrThrow({
-      where: { id: calendarId },
-      select: { brand: { select: { name: true } }, season: { select: { name: true } } },
-    });
-    return notifyAdmins(prisma, {
-      category: 'SYSTEM',
-      title: 'Google Calendar: eliminazioni in attesa di conferma',
-      message: `${brandSeasonLabel(calendar)}: ${count} copie di eventi da eliminare da Google Calendar attendono la conferma di un amministratore.`,
-      link: '/settings/google',
-    });
-  }).catch((err: unknown) => logger.error({ err, calendarId }, 'Google Calendar: held-deletions notice not sent'));
+/** Records a held set and tells the admins `message()`, once per window and unit. */
+async function holdDeletions(prisma: PrismaClient, logger: SyncLogger, unit: string, held: HeldDeletion, message: () => Promise<string>) {
+  heldDeletions.set(unit, held);
+  // The notice is a courtesy: its failure must not fail the run, which held the set already.
+  await notifyDeduped(prisma, `google-sync:held-deletions:${unit}`, SYSTEM_FAILURE_DEDUP_MS, async () => notifyAdmins(prisma, {
+    category: 'SYSTEM',
+    title: 'Google Calendar: eliminazioni in attesa di conferma',
+    message: await message(),
+    link: '/settings/google',
+  })).catch((err: unknown) => logger.error({ err, unit }, 'Google Calendar: held-deletions notice not sent'));
 }
 
-/** The held deletion sets not yet confirmed, labelled by brand and season, for the Google settings page. */
+/**
+ * The held deletion sets not yet confirmed, for the Google settings page: each season calendar's
+ * event copies, labelled by brand and season, then the calendar GC's set (`GOOGLE_CALENDARS_UNIT`).
+ */
 export async function listHeldDeletions(prisma: PrismaClient) {
   const waiting = [...heldDeletions].filter(([, held]) => !held.confirmed);
-  if (waiting.length === 0) return [];
-  const calendars = await prisma.seasonCalendar.findMany({
-    where: { id: { in: waiting.map(([calendarId]) => calendarId) } },
+  const calendars = waiting.length === 0 ? [] : await prisma.seasonCalendar.findMany({
+    where: { id: { in: waiting.map(([unit]) => unit).filter(unit => unit !== GOOGLE_CALENDARS_UNIT) } },
     select: { id: true, brand: { select: { name: true } }, season: { select: { name: true } } },
   });
-  const labels = new Map(calendars.map(calendar => [calendar.id, brandSeasonLabel(calendar)]));
+  const labels = new Map<string, string>(calendars.map(calendar => [calendar.id, brandSeasonLabel(calendar)]));
+  labels.set(GOOGLE_CALENDARS_UNIT, 'Calendari Google');
   // A calendar purged meanwhile has no label, and nothing left to confirm.
-  return waiting.flatMap(([calendarId, { count, digest, heldAt }]) => {
-    const label = labels.get(calendarId);
-    return label ? [{ calendarId, label, count, digest, heldAt }] : [];
+  return waiting.flatMap(([unit, { count, digest, heldAt }]) => {
+    const label = labels.get(unit);
+    return label ? [{ unit, label, count, digest, heldAt }] : [];
   });
 }
 
@@ -891,28 +925,28 @@ const HELD_DELETIONS_CHANGED = 'Le eliminazioni in attesa sono cambiate: ricaric
 /**
  * Releases held deletion sets (ADR-054, #110): each unit must name the digest held now, or nothing is
  * recorded. `audit` records each release first: a release that cannot be audited does not happen.
- * Then the sets leave the held list, and the pass asked for here over each calendar deletes its
- * set once (a set that changed meanwhile is held again).
+ * Then the sets leave the held list: the pass asked for here over each season calendar deletes its
+ * copies once, the next sweep's GC the calendars (a set that changed meanwhile is held again).
  *
  * @throws {TRPCError} CONFLICT `HELD_DELETIONS_CHANGED` when a unit's set changed or is gone.
  */
 export async function confirmHeldDeletions(
   prisma: PrismaClient,
   logger: SyncLogger,
-  units: { calendarId: string; digest: string }[],
-  audit: (unit: { calendarId: string; count: number }) => Promise<void>
+  units: { unit: string; digest: string }[],
+  audit: (unit: { unit: string; count: number }) => Promise<void>
 ): Promise<number> {
-  const confirmed = units.map(unit => {
-    const held = heldDeletions.get(unit.calendarId);
-    if (!held || held.confirmed || held.digest !== unit.digest) {
+  const confirmed = units.map(({ unit, digest }) => {
+    const held = heldDeletions.get(unit);
+    if (!held || held.confirmed || held.digest !== digest) {
       throw new TRPCError({ code: 'CONFLICT', message: HELD_DELETIONS_CHANGED });
     }
-    return { calendarId: unit.calendarId, count: held.count, held };
+    return { unit, count: held.count, held };
   });
-  for (const { calendarId, count } of confirmed) await audit({ calendarId, count });
-  for (const { calendarId, held } of confirmed) {
+  for (const { unit, count } of confirmed) await audit({ unit, count });
+  for (const { unit, held } of confirmed) {
     held.confirmed = true;
-    void requestGoogleSync(prisma, logger, calendarId, 'all');
+    if (unit !== GOOGLE_CALENDARS_UNIT) void requestGoogleSync(prisma, logger, unit, 'all');
   }
   return confirmed.length;
 }
@@ -1049,6 +1083,225 @@ export async function syncCalendarNow(
   if (outcome === null) return { status: 'done', synced: 0, errors: 0, held: 0 };
   if ('refused' in outcome) throw new TRPCError({ code: 'CONFLICT', message: outcome.refused });
   return { status: 'done', synced: outcome.written, errors: outcome.failed, held: outcome.held };
+}
+
+/**
+ * The sweep (`googleSyncScheduler.ts`): the calendar GC, then a pass over every season calendar. A
+ * failed GC is recorded as its own operation and does not stop the passes.
+ */
+export async function sweepGoogle(prisma: PrismaClient, logger: SyncLogger): Promise<void> {
+  await collectGoogleCalendars(prisma, logger).catch((err: unknown) => logger.error({ err }, 'Google Calendar: calendar GC failed'));
+  await syncAllCalendars(prisma, logger);
+}
+
+// ─── Calendar GC (ADR-054, #110) ──────────────────────────────────────────────
+
+/** Calendar deletions one GC run makes alone; beyond, it holds them for an administrator. */
+const BRAKE_MAX_CALENDARS = 3;
+const BRAKE_MIN_CALENDARS = 2;
+
+/** Why the GC deletes a calendar: its pair is bound to another one, or its season calendar or function is gone. */
+type CalendarDeleteReason = 'unbound-duplicate' | 'owner-gone';
+
+// ponytail: per process: after a restart, adoption waits one more sweep.
+/** Luke's unbound calendars the last GC would have adopted: adoptable at the next one. */
+let unboundAtLastGc = new Set<string>();
+
+/** A calendar a report names: its Google id, and its name in Google or the pair its binding names. */
+interface ReportedCalendar {
+  googleCalendarId: string;
+  label: string | null;
+}
+
+/**
+ * What the calendar GC found and does not change (ADR-054): calendars carrying this instance's tag
+ * under another data owner, bound calendars Luke's identity does not own, bindings whose calendar
+ * is not in the identity's list, calendars event copies point at with no binding, and calendars
+ * made before tokens (`Luke • ` name, Luke's identity as data owner, no token, unbound).
+ */
+export interface GoogleCleanupReport {
+  checkedAt: Date;
+  forgedTokens: ReportedCalendar[];
+  boundNotOwned: ReportedCalendar[];
+  bindingsNotListed: ReportedCalendar[];
+  mappedUnbound: ReportedCalendar[];
+  legacyOrphans: ReportedCalendar[];
+}
+
+// ponytail: per process, one API replica (ADR-011): empty until the first GC after a restart.
+let lastReport: GoogleCleanupReport | null = null;
+/** The last report's lists, serialised: logged again only when they change. */
+let lastReportKey = '';
+
+/** The last GC's report, `null` before the first GC of this process. */
+export const getGoogleCleanupReport = () => lastReport;
+
+/** Prefix of the name Luke gave its calendars before they carried a token (`buildCalendarSummary`). */
+const LEGACY_SUMMARY_PREFIX = 'Luke • ';
+
+/**
+ * The calendar GC (ADR-054, #110), every sweep, with credentials only (event sync may be off).
+ * Lists the identity's calendars **before** reading the database, so a calendar bound meanwhile is
+ * never taken for an orphan. A bound calendar is never deleted: Luke's own gets its token back when
+ * it lacks it. A calendar `ownedByLuke` and unbound is deleted when its pair is bound to another
+ * calendar or its season calendar or function is gone, otherwise adopted (shared and bound, the
+ * lowest id per pair) once two GCs in a row found it unbound. A pair whose binding names a calendar
+ * Luke cannot list keeps its other calendars. Deletions go through the calendar brake; the rest is
+ * reported, never changed.
+ */
+export async function collectGoogleCalendars(prisma: PrismaClient, logger: SyncLogger): Promise<void> {
+  if (!(await googleClientFor(prisma, logger, 'cleanup', { requireSyncEnabled: false }))) return;
+  const failures: unknown[] = [];
+  await failureRecorded(prisma, logger, 'cleanup', async () => {
+    const identity = await getGoogleIdentity();
+    const ownerTag = await ensureGoogleOwnerTag(prisma, logger);
+    const listed = (await withRetry(() => listOwnedCalendars()))
+      .flatMap(entry => (entry.id ? [{ ...entry, id: entry.id }] : []))
+      .sort((a, b) => a.id.localeCompare(b.id));
+    const tokens = listed.flatMap(entry => {
+      const token = parseCalendarToken(entry.description);
+      return token?.ownerTag === ownerTag ? [token] : [];
+    });
+    const [bindings, seasonCalendars, functions, mapped] = await Promise.all([
+      prisma.googleCalendarBinding.findMany({
+        select: {
+          seasonCalendarId: true, companyFunctionId: true, googleCalendarId: true,
+          seasonCalendar: { select: { brand: { select: { name: true } }, season: { select: { name: true } } } },
+          companyFunction: { select: { name: true } },
+        },
+      }),
+      prisma.seasonCalendar.findMany({ where: { id: { in: tokens.map(t => t.seasonCalendarId) } }, select: { id: true, brandId: true } }),
+      prisma.companyFunction.findMany({ where: { id: { in: tokens.map(t => t.functionId) } }, select: { id: true } }),
+      prisma.googleEventMapping.groupBy({ by: ['googleCalendarId'] }),
+    ]);
+
+    const bindingOf = new Map(bindings.map(b => [b.googleCalendarId, b]));
+    const pairOf = (seasonCalendarId: string, functionId: string) => `${seasonCalendarId}:${functionId}`;
+    const boundCalendarOfPair = new Map(bindings.map(b => [pairOf(b.seasonCalendarId, b.companyFunctionId), b.googleCalendarId]));
+    const listedIds = new Set(listed.map(entry => entry.id));
+    const unboundNow = new Set<string>();
+    const brandOf = new Map(seasonCalendars.map(c => [c.id, c.brandId]));
+    const functionIds = new Set(functions.map(f => f.id));
+    const report: Omit<GoogleCleanupReport, 'checkedAt'> = {
+      forgedTokens: [], boundNotOwned: [], bindingsNotListed: [], mappedUnbound: [], legacyOrphans: [],
+    };
+    const candidates: { googleCalendarId: string; reason: CalendarDeleteReason }[] = [];
+    const adopted = new Set<string>();
+    let owned = 0;
+
+    for (const entry of listed) {
+      const token = parseCalendarToken(entry.description);
+      const isOwner = entry.dataOwner?.toLowerCase() === identity;
+      const reported = { googleCalendarId: entry.id, label: entry.summary ?? null };
+      const ours = token !== null && ownedByLuke(entry, identity, ownerTag);
+      if (ours) owned++;
+      const binding = bindingOf.get(entry.id);
+      if (binding) {
+        if (!isOwner) report.boundNotOwned.push(reported);
+        else if (token?.ownerTag !== ownerTag) {
+          const description = calendarToken({ ownerTag, seasonCalendarId: binding.seasonCalendarId, functionId: binding.companyFunctionId });
+          await withRetry(() => setCalendarDescription(entry.id, description)).catch((err: unknown) => {
+            failures.push(err);
+            logger.warn({ err, googleCalendarId: entry.id }, 'Google Calendar: token not written on a bound calendar');
+          });
+        }
+        continue;
+      }
+      if (!token || !ours) {
+        if (token?.ownerTag === ownerTag) report.forgedTokens.push(reported);
+        else if (!token && isOwner && entry.summary?.startsWith(LEGACY_SUMMARY_PREFIX)) report.legacyOrphans.push(reported);
+        continue;
+      }
+      const pair = pairOf(token.seasonCalendarId, token.functionId);
+      const brandId = brandOf.get(token.seasonCalendarId);
+      const boundCalendar = boundCalendarOfPair.get(pair);
+      // The pair's binding names a calendar Luke cannot list (reported below): this one may be all it has left.
+      if (boundCalendar !== undefined && !listedIds.has(boundCalendar)) continue;
+      if (boundCalendar !== undefined || adopted.has(pair)) {
+        candidates.push({ googleCalendarId: entry.id, reason: 'unbound-duplicate' });
+      } else if (brandId === undefined || !functionIds.has(token.functionId)) {
+        candidates.push({ googleCalendarId: entry.id, reason: 'owner-gone' });
+      } else {
+        unboundNow.add(entry.id);
+        // Adopted only once a previous GC saw it unbound too: a provisioner still sharing a calendar it
+        // just made deletes it if the sharing fails, which would leave an adopted binding on nothing.
+        if (!unboundAtLastGc.has(entry.id)) continue;
+        const key = { seasonCalendarId: token.seasonCalendarId, companyFunctionId: token.functionId, brandId };
+        // The lowest id per pair is adopted; a higher one is a duplicate, deleted with this run's deletions.
+        try {
+          const bound = await bindCalendar(prisma, logger, key, entry.id, false);
+          adopted.add(pair);
+          logger.info({ googleCalendarId: entry.id, adopted: bound.googleCalendarId === entry.id }, 'Google Calendar: unbound calendar adopted');
+        } catch (err) {
+          // Purged after the read: the next GC finds the pair gone and deletes the calendar.
+          if (isForeignKeyViolation(err, FOREIGN_KEYS.googleBindingCalendar, FOREIGN_KEYS.googleBindingFunction)) continue;
+          failures.push(err);
+          logger.warn({ err, googleCalendarId: entry.id }, 'Google Calendar: unbound calendar not adopted');
+        }
+      }
+    }
+    unboundAtLastGc = unboundNow;
+
+    for (const b of bindings) {
+      if (listedIds.has(b.googleCalendarId)) continue;
+      report.bindingsNotListed.push({
+        googleCalendarId: b.googleCalendarId,
+        label: `${brandSeasonLabel(b.seasonCalendar)} · ${b.companyFunction.name}`,
+      });
+    }
+    for (const { googleCalendarId } of mapped) {
+      if (!bindingOf.has(googleCalendarId)) report.mappedUnbound.push({ googleCalendarId, label: null });
+    }
+    recordReport(logger, report);
+
+    failures.push(...(await deleteDecidedCalendars(prisma, logger, candidates, owned)));
+  });
+  await recordGoogleOutcome(prisma, logger, 'cleanup', outcomeOf(failures, true));
+}
+
+/** Keeps the report for the settings page, and logs it when it changed and is not empty. */
+function recordReport(logger: SyncLogger, report: Omit<GoogleCleanupReport, 'checkedAt'>) {
+  const key = JSON.stringify(report);
+  if (key !== lastReportKey && Object.values(report).some(list => list.length > 0)) {
+    logger.warn(report, 'Google Calendar: calendars the GC reports and leaves unchanged');
+  }
+  lastReportKey = key;
+  lastReport = { checkedAt: new Date(), ...report };
+}
+
+/**
+ * The calendar GC's deletions (ADR-054): as `deleteDecided` for copies, maintenance re-read past
+ * its cache first, then the brake — more than 3, or at least 2 and more than 20 % of the calendars
+ * Luke owns under its tag — holding the whole set until an administrator confirms its digest. Each
+ * deleted calendar is logged and audited as the system's. Returns Google's refusals.
+ */
+async function deleteDecidedCalendars(
+  prisma: PrismaClient,
+  logger: SyncLogger,
+  candidates: { googleCalendarId: string; reason: CalendarDeleteReason }[],
+  owned: number
+): Promise<unknown[]> {
+  if (candidates.length === 0) {
+    heldDeletions.delete(GOOGLE_CALENDARS_UNIT);
+    return [];
+  }
+  const count = candidates.length;
+  const gate = await gateDeletions(prisma, logger, GOOGLE_CALENDARS_UNIT, candidates.map(c => c.googleCalendarId), {
+    record: true,
+    overBrake: async () => count > BRAKE_MAX_CALENDARS || (count >= BRAKE_MIN_CALENDARS && count > BRAKE_MAX_SHARE * owned),
+    notice: async () => `${count} calendari Google che Luke non usa più attendono la conferma di un amministratore per essere eliminati.`,
+  });
+  if (gate !== 'delete') return [];
+  const results = await deleteAllOnGoogle(candidates, c => deleteCalendar(c.googleCalendarId));
+  const done = candidates.filter((_, i) => results[i].status === 'fulfilled');
+  if (done.length > 0) logger.warn({ calendars: done }, 'Google Calendar: calendars Luke no longer uses deleted');
+  for (const { googleCalendarId, reason } of done) {
+    await logAudit({ prisma, logger }, {
+      action: 'GOOGLE_CALENDAR_AUTO_DELETE', targetType: 'GoogleCalendar', targetId: googleCalendarId, result: 'SUCCESS',
+      metadata: { reason },
+    });
+  }
+  return rejectionsOf(results);
 }
 
 // ─── Reader reconcile ─────────────────────────────────────────────────────────
