@@ -31,7 +31,7 @@ export const RESTORE_ALREADY_RUNNING = 'Un ripristino è già in corso';
 /** A restore refused because backup work runs. */
 export const BACKUP_WORK_RUNNING = "Un'operazione sui backup è in corso: riprova il ripristino quando è terminata";
 
-/** A restore refused because a Google Calendar sync runs (owner D13, #110). */
+/** A restore refused because a Google Calendar sync runs (ADR-054, #110). */
 export const GOOGLE_SYNC_RUNNING =
   'Una sincronizzazione con Google Calendar è in corso: riprova il ripristino tra qualche minuto';
 

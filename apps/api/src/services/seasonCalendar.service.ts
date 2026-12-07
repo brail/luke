@@ -654,7 +654,7 @@ export async function updateMilestone(
   // row stored before a rule existed must stay editable until its dates are moved.
   if (!sameEventDates(next, read)) assertEventDates(next);
   return ctx.prisma.$transaction(async tx => {
-    // A frozen group's events keep their phase (#110, owner D1): clearing it would make a frozen
+    // A frozen group's events keep their phase (#110): clearing it would make a frozen
     // phase event deletable. The dialog resends the phase on every save, so the freeze lock (global)
     // is taken only for a real change; under it the phase and the freeze are read again, so a
     // freeze cannot land between check and write (rule 3).

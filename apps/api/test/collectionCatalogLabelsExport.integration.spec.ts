@@ -1,7 +1,7 @@
 /**
  * Exports print a catalog value as its item's label (#245), read live from the catalog: a label
  * renamed after the data was written prints renamed, a deactivated item still prints its label, marked (#251), and
- * nothing in the rows changes. A revision prints today's labels for the values it captured (D3); a
+ * nothing in the rows changes. A revision prints today's labels for the values it captured; a
  * value no item has, such as an automatic revision type, prints as itself.
  *
  * Integration tier: the labels come from `collection_catalog_items`, the values from a revision

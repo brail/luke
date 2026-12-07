@@ -531,7 +531,7 @@ export async function deleteGoogleCalendars(
 
 // ─── Sync runs: pass, changes, sweep (#110, ADR-054) ──────────────────────────
 
-/** A sync refused while maintenance is active (owner D8). */
+/** A sync refused while maintenance is active (ADR-054). */
 export const GOOGLE_SYNC_MAINTENANCE = 'Manutenzione attiva: la sincronizzazione riprende al termine';
 
 /** What a run reads once from the configuration, however many calendars it syncs (the client is built with it). */
@@ -568,7 +568,7 @@ const MILESTONE_INCLUDE = {
   planningGroup: { select: { name: true } },
 } as const;
 
-/** How often the full pass over a calendar also audits its copies on Google (D4). */
+/** How often the full pass over a calendar also audits its copies on Google (ADR-054). */
 const AUDIT_INTERVAL_MS = 60 * 60 * 1000;
 // ponytail: in memory, one API replica (ADR-011); a restart audits every calendar at its next full pass.
 /** When each season calendar's copies were last audited. */
@@ -1038,7 +1038,7 @@ export function requestGoogleSync(
   return drain;
 }
 
-/** New Google calendars one sweep may create: Google blocks an account that creates many in a short time (D5). */
+/** New Google calendars one sweep may create: Google blocks an account that creates many in a short time. */
 const SWEEP_NEW_CALENDARS = 5;
 /** No new season calendar is started after this long: a sweep ends well before the next one is due. */
 const SWEEP_BUDGET_MS = 5 * 60 * 1000;

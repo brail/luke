@@ -8,7 +8,7 @@ import { withSchedulerLock } from './schedulerLock';
 
 import type { FastifyInstance } from 'fastify';
 
-/** The sweep's pace: what a change's own sync missed reaches Google within it (owner D4, #110). */
+/** The sweep's pace: what a change's own sync missed reaches Google within it (ADR-054, #110). */
 const TICK_INTERVAL_MS = 10 * 60 * 1000;
 
 /** First sweep soon after start-up: changes whose sync a restart cut off do not wait a whole tick. */
