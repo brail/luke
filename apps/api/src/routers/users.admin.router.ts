@@ -239,7 +239,7 @@ export const usersAdminRouter = router({
     }),
 
   /**
-   * Rejects and permanently deletes a pending LDAP user.
+   * Rejects and permanently deletes a pending LDAP user, in one transaction with its audit row.
    *
    * @auth {users:delete}
    * @input {UserIdSchema}
@@ -247,30 +247,31 @@ export const usersAdminRouter = router({
    */
   rejectPending: protectedProcedure
     .use(requirePermission('users:delete'))
+    .use(withRateLimit('userMutations'))
     .input(UserIdSchema)
     .mutation(async ({ input, ctx }) => {
-      // Conditional delete (rule 3): an approval landing first makes the user no longer pending, and
-      // the rejection then deletes nothing. The guard does not count a pending admin, so rejecting
-      // one never touches its lock. `user` is only the audit's snapshot.
-      const user = await ctx.prisma.user.findFirst({ where: { id: input.id, pendingApproval: true } });
-      const { count } = await ctx.prisma.user.deleteMany({ where: { id: input.id, pendingApproval: true } });
-
-      if (!user || count === 0) {
-        throw new TRPCError({
-          code: 'NOT_FOUND',
-          message: 'Utente in attesa non trovato',
-        });
-      }
-
-      await logAudit(ctx, {
-        action: 'USER_REJECTED',
-        targetType: 'User',
-        targetId: input.id,
-        result: 'SUCCESS',
-        metadata: {
-          deletedUsername: user.username,
-          deletedEmail: user.email,
-        },
+      const user = await ctx.prisma.$transaction(async tx => {
+        // The lock of `approvePending` (rule 3): of an approval and a rejection, the second finds the
+        // user no longer pending, or gone. Read under the lock, the row recorded is the row deleted —
+        // an address the user submitted meanwhile included. The guard does not count a pending
+        // admin, so rejecting one never takes its lock.
+        await lockUserEmail(tx, input.id);
+        const pending = await tx.user.findUnique({ where: { id: input.id } });
+        if (!pending || !pending.pendingApproval) {
+          throw new TRPCError({ code: 'NOT_FOUND', message: 'Utente in attesa non trovato' });
+        }
+        await tx.user.delete({ where: { id: input.id } });
+        await logAudit(ctx, {
+          action: 'USER_REJECTED',
+          targetType: 'User',
+          targetId: input.id,
+          result: 'SUCCESS',
+          metadata: {
+            deletedUsername: pending.username,
+            deletedEmail: pending.email,
+          },
+        }, { tx });
+        return pending;
       });
 
       return { success: true, message: `Utente ${user.username} rifiutato ed eliminato` };
