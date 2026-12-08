@@ -75,14 +75,18 @@ export async function insertEventVisibilities(tx: Prisma.TransactionClient, even
  * Replaces an existing event's functions, writing only the change. Only an added function must be
  * active: one the event had before #237 may stay. The caller holds the event row.
  *
+ * @param current - The functions the event has, when the caller already read them under that row.
  * @returns The functions the event had before.
  */
 export async function replaceEventVisibilities(
   tx: Prisma.TransactionClient,
   eventId: string,
-  functionIds: readonly string[]
+  functionIds: readonly string[],
+  current?: readonly string[]
 ): Promise<string[]> {
-  const before = (await tx.calendarEventVisibility.findMany({ where: { eventId }, select: { functionId: true } })).map(v => v.functionId);
+  const before = current
+    ? [...current]
+    : (await tx.calendarEventVisibility.findMany({ where: { eventId }, select: { functionId: true } })).map(v => v.functionId);
   const added = [...new Set(functionIds)].filter(id => !before.includes(id));
   await lockActiveFunctions(tx, [{ id: eventId, functionIds: added }]);
   await tx.calendarEventVisibility.deleteMany({ where: { eventId, functionId: { notIn: [...functionIds] } } });

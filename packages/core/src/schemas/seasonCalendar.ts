@@ -3,7 +3,6 @@ import { z } from 'zod';
 import { calendarDaysBetween } from '../utils/dateUtils.js';
 import { partialWithoutDefaults } from '../utils/zod.js';
 
-import { CalendarEventUserVisibilityInputSchema } from './company.js';
 import { CalendarDateSchema, CalendarInstantSchema } from './dates.js';
 import { MandatoryReasonSchema } from './reason.js';
 
@@ -150,22 +149,33 @@ export type EventDatesExpected = z.infer<typeof EventDatesExpectedSchema>;
  */
 const ConfirmHidesFromCallerSchema = z.boolean().optional();
 
-/** What `seasonCalendar.createMilestone` accepts. */
+/**
+ * People a save shares the event with, or stops sharing it with, by name (#256): what the dialog changed,
+ * not the whole list, so a share someone else added meanwhile stays. Omitted is no change (no default:
+ * an update input fills in nothing, #225).
+ */
+const ShareUserIdsSchema = z.array(z.uuid()).optional();
+
+/** What `seasonCalendar.createMilestone` accepts: the event, and the people it is shared with from the start. */
 export const CalendarEventCreateInputSchema = CalendarEventBaseSchema.extend({
+  grantUserIds: ShareUserIdsSchema,
   confirmHidesFromCaller: ConfirmHidesFromCallerSchema,
 });
 
-/** What `seasonCalendar.updateMilestone` accepts: the fields to change and the dates they rest on. */
+/**
+ * What `seasonCalendar.updateMilestone` accepts: the fields to change and the dates they rest on, and the
+ * shares the same save adds and removes — one write for the whole event dialog (#256).
+ */
 export const CalendarEventUpdateInputSchema = z.object({
   id: z.uuid(),
   data: partialWithoutDefaults(CalendarEventBaseSchema).omit({ planningGroupId: true }),
   expected: EventDatesExpectedSchema,
+  grantUserIds: ShareUserIdsSchema,
+  revokeUserIds: ShareUserIdsSchema,
   confirmHidesFromCaller: ConfirmHidesFromCallerSchema,
-});
-
-/** What `seasonCalendar.revokeUserVisibility` accepts: revoking one's own grant can hide the event too. */
-export const CalendarEventUserVisibilityRevokeInputSchema = CalendarEventUserVisibilityInputSchema.extend({
-  confirmHidesFromCaller: ConfirmHidesFromCallerSchema,
+}).refine(input => !input.grantUserIds?.some(id => input.revokeUserIds?.includes(id)), {
+  path: ['revokeUserIds'],
+  message: 'Una persona non può essere aggiunta e tolta nello stesso salvataggio',
 });
 
 /**

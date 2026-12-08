@@ -187,6 +187,10 @@ const SAFE_KEY_LIST = [
   'eventDeleted',
   // A write the caller confirmed past the "it leaves your calendar" prompt (#199).
   'confirmedHidesFromCaller',
+  // How many personal shares the event dialog's save added and removed (#256): counts only, the people
+  // are in the save's `CALENDAR_EVENT_USER_VISIBILITY_*` rows.
+  'grantedCount',
+  'revokedCount',
   'safetySnapshotId',
   'scope',
   'trigger',

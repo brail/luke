@@ -1,21 +1,34 @@
 'use client';
 
-import { useEffect, useState } from 'react';
-import { toast } from 'sonner';
+import { useState } from 'react';
 
-import { Button } from '../../../../components/ui/button';
 import { Checkbox } from '../../../../components/ui/checkbox';
 import { Label } from '../../../../components/ui/label';
 import { trpc } from '../../../../lib/trpc';
 import { getTrpcErrorMessage } from '../../../../lib/trpcErrorMessages';
 
-import { useHideFromSaverPrompt } from './useHideFromSaverPrompt';
+/** The personal shares the event dialog's save adds and removes (#256). */
+export interface ShareDelta {
+  grant: string[];
+  revoke: string[];
+}
+
+export const NO_SHARE_CHANGE: ShareDelta = { grant: [], revoke: [] };
+
+export const hasShareChange = (delta: ShareDelta) => delta.grant.length > 0 || delta.revoke.length > 0;
+
+interface Person { id: string; username: string; firstName: string; lastName: string }
 
 interface Props {
-  eventId: string;
-  readOnly?: boolean;
-  /** After the user revoked their own last way to the event: they can no longer see it. */
-  onLostAccess?: () => void;
+  /** The event's planning group, the dialog's choice at creation: nothing is shown without one. */
+  planningGroupId?: string;
+  /** The dialog's draft functions: who they reach is not offered. */
+  visibilityFunctionIds: string[];
+  /** The event being edited; none at creation. */
+  eventId?: string;
+  delta: ShareDelta;
+  onChange: (delta: ShareDelta) => void;
+  disabled?: boolean;
 }
 
 function displayName(u: { firstName: string; lastName: string; username: string }) {
@@ -24,74 +37,39 @@ function displayName(u: { firstName: string; lastName: string; username: string 
 }
 
 /**
- * "Condivisa con" section of the event dialog — grants or revokes
- * `CalendarEventUserVisibility` for individual users outside the event's visible functions.
- * The candidate pool (`listGrantCandidates`) is already scoped to users with access to the
- * event's brand, so nobody offered here can be rejected on save (see `grantUserVisibility`'s
- * own brand-access validation), and leaves out who already sees the event as saved, unless
- * already granted.
+ * "Condivisa con" section of the event dialog: who the event is shared with by name, outside its
+ * functions, among those with access to its brand. It saves nothing itself: it edits the dialog's share
+ * delta, which the dialog's one `Salva` sends with the event (#256). The candidates
+ * (`listGrantCandidates`) follow the draft functions and may arrive in any order, so the delta is kept
+ * against each person's saved share, never rebuilt from an answer; a person the user ticked stays listed
+ * even once a draft function reaches them, so the pending share can still be undone.
  */
-export function CalendarEventShareSection({ eventId, readOnly = false, onLostAccess }: Props) {
-  const utils = trpc.useUtils();
-  const { data: candidates, isLoading, error } = trpc.seasonCalendar.listGrantCandidates.useQuery({ eventId });
+export function CalendarEventShareSection({ planningGroupId, visibilityFunctionIds, eventId, delta, onChange, disabled = false }: Props) {
+  const { data: candidates, isLoading, error } = trpc.seasonCalendar.listGrantCandidates.useQuery(
+    // Sorted: the answer does not depend on the order the functions were ticked in.
+    { planningGroupId: planningGroupId ?? '', visibilityFunctionIds: [...visibilityFunctionIds].sort(), eventId },
+    // The list changes with every function ticked: keep the previous one on screen meanwhile.
+    { enabled: !!planningGroupId, placeholderData: previous => previous },
+  );
+  // Everyone ever listed, so a pending grant keeps its name once an answer leaves them out.
+  const [known, setKnown] = useState<Map<string, Person>>(new Map());
+  if (candidates?.some(c => !known.has(c.id))) {
+    setKnown(prev => new Map([...prev, ...candidates.map(c => [c.id, c] as const)]));
+  }
 
-  const [localGrantedIds, setLocalGrantedIds] = useState<string[]>([]);
+  const savedShare = new Set((candidates ?? []).filter(c => c.alreadyGranted).map(c => c.id));
+  const listed = new Set((candidates ?? []).map(c => c.id));
+  const rows = [...listed, ...delta.grant.filter(id => !listed.has(id))].flatMap(id => known.get(id) ?? []);
+  const isShared = (id: string) => delta.grant.includes(id) || (savedShare.has(id) && !delta.revoke.includes(id));
 
-  useEffect(() => {
-    if (candidates) setLocalGrantedIds(candidates.filter(c => c.alreadyGranted).map(c => c.id));
-  }, [candidates]);
-
-  // Their errors are handled where they are called: refusing one's own last grant asks instead (#199).
-  const grantMutation = trpc.seasonCalendar.grantUserVisibility.useMutation();
-  const revokeMutation = trpc.seasonCalendar.revokeUserVisibility.useMutation();
-  const hideFromSaver = useHideFromSaverPrompt('Revoca comunque');
-  const isPending = grantMutation.isPending || revokeMutation.isPending;
-
-  const originalIds = (candidates ?? []).filter(c => c.alreadyGranted).map(c => c.id);
-  const hasChanges = originalIds.length !== localGrantedIds.length
-    || originalIds.some(id => !localGrantedIds.includes(id));
-
-  const refresh = () => Promise.all([
-    utils.seasonCalendar.listGrantCandidates.invalidate({ eventId }),
-    utils.seasonCalendar.listMilestones.invalidate(),
-  ]);
-
-  const handleSave = async () => {
-    const toAdd = localGrantedIds.filter(id => !originalIds.includes(id));
-    const toRemove = originalIds.filter(id => !localGrantedIds.includes(id));
-    try {
-      // The grant first: a user who sees the event only through a grant may be revoking their own,
-      // and from then on cannot reach the event.
-      if (toAdd.length > 0) await grantMutation.mutateAsync({ eventId, userIds: toAdd });
-      if (toRemove.length > 0) await revokeMutation.mutateAsync({ eventId, userIds: toRemove });
-    } catch (err) {
-      if (!hideFromSaver.ask(err, () => void revokeConfirmed(toRemove))) toast.error(getTrpcErrorMessage(err));
-      // Grants may have landed before the revoke failed: show what is saved.
-      if (toAdd.length > 0) await refresh();
-      return;
-    }
-    toast.success('Condivisione aggiornata');
-    await refresh();
+  // A saved share flips in `revoke`, any other person in `grant`: ticking again undoes the change.
+  const toggle = (id: string) => {
+    const key = savedShare.has(id) ? 'revoke' : 'grant';
+    const ids = delta[key];
+    onChange({ ...delta, [key]: ids.includes(id) ? ids.filter(x => x !== id) : [...ids, id] });
   };
 
-  /** The revoke the user confirmed after being told the event leaves their calendar. */
-  const revokeConfirmed = async (userIds: string[]) => {
-    try {
-      await revokeMutation.mutateAsync({ eventId, userIds, confirmHidesFromCaller: true });
-    } catch (err) {
-      toast.error(getTrpcErrorMessage(err));
-      return;
-    }
-    toast.success('Condivisione aggiornata');
-    // The event is gone for this user: its share list can no longer be read, the calendar can.
-    await utils.seasonCalendar.listMilestones.invalidate();
-    onLostAccess?.();
-  };
-
-  const toggle = (id: string) =>
-    setLocalGrantedIds(prev => (prev.includes(id) ? prev.filter(x => x !== id) : [...prev, id]));
-
-  if (isLoading) return null;
+  if (!planningGroupId || isLoading) return null;
 
   return (
     <div className="space-y-1.5">
@@ -101,29 +79,21 @@ export function CalendarEventShareSection({ eventId, readOnly = false, onLostAcc
       </p>
       {error ? (
         <p className="text-xs text-destructive">{getTrpcErrorMessage(error)}</p>
-      ) : (candidates ?? []).length === 0 ? (
+      ) : rows.length === 0 && visibilityFunctionIds.length === 0 ? (
+        <p className="text-xs text-muted-foreground">Scegli prima a quali funzioni è visibile l&apos;evento.</p>
+      ) : rows.length === 0 ? (
         <p className="text-xs text-muted-foreground">Nessuno da aggiungere: chi ha accesso a questo brand vede già l&apos;evento.</p>
       ) : (
         <div className="max-h-40 divide-y overflow-y-auto rounded-md border">
-          {(candidates ?? []).map(u => (
+          {rows.map(u => (
             <label key={u.id} className="flex cursor-pointer items-center gap-2 px-2.5 py-1.5 text-sm hover:bg-muted/40">
-              <Checkbox
-                checked={localGrantedIds.includes(u.id)}
-                onCheckedChange={() => toggle(u.id)}
-                disabled={readOnly}
-              />
+              <Checkbox checked={isShared(u.id)} onCheckedChange={() => toggle(u.id)} disabled={disabled} />
               <span className="flex-1 truncate">{displayName(u)}</span>
               <span className="text-xs text-muted-foreground">{u.username}</span>
             </label>
           ))}
         </div>
       )}
-      {!readOnly && hasChanges && (
-        <Button type="button" size="sm" variant="outline" onClick={() => void handleSave()} disabled={isPending}>
-          {isPending ? 'Salvataggio…' : 'Salva condivisioni'}
-        </Button>
-      )}
-      {hideFromSaver.prompt}
     </div>
   );
 }

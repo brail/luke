@@ -24,6 +24,7 @@ import {
   createTestUser,
   expectToThrow,
   setupTestDb,
+  shareEvent,
 } from './helpers';
 import { createCalendarFixture, expectedOf, grantBrandAccess } from './helpers/calendarFixture';
 
@@ -224,7 +225,7 @@ describe('the whole-brand fallback: only with no visibility rows at all', () => 
 
   it('an event with no function cannot be shared with a person: it would stop reaching the brand', async () => {
     await expectToThrow(
-      createCallerWithSession(adminNoTeam.session).seasonCalendar.grantUserVisibility({ eventId: zeroRow, userIds: [sharedWith.id] }),
+      shareEvent(createCallerWithSession(adminNoTeam.session), prisma, zeroRow, { grant: [sharedWith.id] }),
       { code: 'PRECONDITION_FAILED' }
     );
     expect(await prisma.calendarEventUserVisibility.count({ where: { eventId: zeroRow } })).toBe(0);
@@ -234,7 +235,7 @@ describe('the whole-brand fallback: only with no visibility rows at all', () => 
     const shared = await event(calendarA, groupA, 'Shared with two', []);
     await prisma.calendarEventUserVisibility.create({ data: { eventId: shared, userId: sharedWith.id, grantedBy: adminNoTeam.id } });
 
-    await createCallerWithSession(adminNoTeam.session).seasonCalendar.grantUserVisibility({ eventId: shared, userIds: [f2InA.id] });
+    await shareEvent(createCallerWithSession(adminNoTeam.session), prisma, shared, { grant: [f2InA.id] });
 
     expect((await resolveEventAudienceOne(shared, prisma)).sort()).toEqual([sharedWith.id, f2InA.id].sort());
   });
@@ -254,7 +255,7 @@ describe('the whole-brand fallback: only with no visibility rows at all', () => 
 
   it('the last person of a person-only event cannot be removed: it would reach the whole brand', async () => {
     await expectToThrow(
-      createCallerWithSession(adminNoTeam.session).seasonCalendar.revokeUserVisibility({ eventId: personOnly, userIds: [sharedWith.id] }),
+      shareEvent(createCallerWithSession(adminNoTeam.session), prisma, personOnly, { revoke: [sharedWith.id] }),
       { code: 'PRECONDITION_FAILED' }
     );
     expect(await prisma.calendarEventUserVisibility.count({ where: { eventId: personOnly } })).toBe(1);
@@ -304,8 +305,8 @@ describe('revoking a share tells only who lost the event (#110)', () => {
       await prisma.calendarEventUserVisibility.create({ data: { eventId: shared, userId, grantedBy: adminMatching.id } });
     }
 
-    await createCallerWithSession(adminMatching.session).seasonCalendar.revokeUserVisibility({
-      eventId: shared, userIds: [sharedWith.id, adminNoTeam.id, f2InA.id, noBrand.id],
+    await shareEvent(createCallerWithSession(adminMatching.session), prisma, shared, {
+      revoke: [sharedWith.id, adminNoTeam.id, f2InA.id, noBrand.id],
     });
 
     const notified = await prisma.notification.findMany({

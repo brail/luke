@@ -362,6 +362,7 @@ export {
   defaultPlanningGroupOf,
   expectedOf,
   grantBrandAccess,
+  shareEvent,
   type CalendarFixture,
   type CalendarFixtureOptions,
   type BrandAccessGrant,

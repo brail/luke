@@ -53,3 +53,9 @@ ADR-014's sub-decisions 3 (the per-person grant as the only escape hatch, brand 
 - **Snapshot transition.** A deletion snapshot taken before this change, still inside the digest window when it ships, was resolved with ADR-014's predicate; it is delivered as stored, with the brand re-check.
 - **An event with no visibility row cannot be shared with a person** until it has a function, and **a user who is the only person of such an event cannot be deleted** until it has one.
 - **A role without either export permission can no longer export.** Every built-in role holds both, so nobody loses access.
+
+## Errata
+
+Appended under [ADR-047](047-documentation-architecture-decisions-in-force-index-by-area-and-short-records.md); the sections above are unchanged.
+
+- **2026-12-08 — Decision, sub-decision 2, the procedures named.** `grantUserVisibility` and `revokeUserVisibility` no longer exist (#256): the rules they enforced — no per-person row on an event with no visibility row at all, and never removing the last per-person row of an event with no function row, under the event's row lock — are enforced by the event dialog's one save (`seasonCalendar.createMilestone` / `updateMilestone` with `grantUserIds` / `revokeUserIds`), judged on the state that save leaves.

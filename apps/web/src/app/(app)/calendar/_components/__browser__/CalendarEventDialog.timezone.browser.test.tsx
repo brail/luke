@@ -46,8 +46,6 @@ vi.mock('../../../../../lib/trpc', async () => {
       uncancelMilestone: { useMutation: idleMutation },
       rescheduleMilestone: { useMutation: idleMutation },
       listGrantCandidates: { useQuery: () => emptyList },
-      grantUserVisibility: { useMutation: idleMutation },
-      revokeUserVisibility: { useMutation: idleMutation },
     },
     useUtils: () => ({}),
   } };

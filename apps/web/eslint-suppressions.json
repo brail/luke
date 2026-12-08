@@ -14,11 +14,6 @@
       "count": 1
     }
   },
-  "src/app/(app)/calendar/_components/CalendarEventShareSection.tsx": {
-    "react-hooks/set-state-in-effect": {
-      "count": 1
-    }
-  },
   "src/app/(app)/calendar/page.tsx": {
     "react-hooks/set-state-in-effect": {
       "count": 1

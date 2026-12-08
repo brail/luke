@@ -31,6 +31,7 @@ import {
   expectToThrow,
   grantBrandAccess,
   setupTestDb,
+  shareEvent,
 } from './helpers';
 
 import type { UserSession } from '../src/lib/auth';
@@ -274,11 +275,22 @@ describe('invariants', () => {
   });
 });
 
-describe('grantUserVisibility — brand validation (plan B)', () => {
+/** The share picker as the event dialog opens on `eventId`: the event's group and its saved functions (#256). */
+async function pickerOf(caller: ReturnType<typeof createCallerWithSession>, eventId: string) {
+  const event = await prisma.calendarEvent.findUniqueOrThrow({
+    where: { id: eventId },
+    select: { planningGroupId: true, visibilities: { select: { functionId: true } } },
+  });
+  return caller.seasonCalendar.listGrantCandidates({
+    planningGroupId: event.planningGroupId, visibilityFunctionIds: event.visibilities.map(v => v.functionId), eventId,
+  });
+}
+
+describe('a share — brand validation (plan B)', () => {
   it('rejects the grant to a user without access to the event brand', async () => {
     const caller = createCallerWithSession(adminWithTeamSession);
     await expectToThrow(
-      caller.seasonCalendar.grantUserVisibility({ eventId: eventY, userIds: [userX] }),
+      shareEvent(caller, prisma, eventY, { grant: [userX] }),
       { code: 'BAD_REQUEST' }
     );
   });
@@ -286,8 +298,7 @@ describe('grantUserVisibility — brand validation (plan B)', () => {
   it('accepts the grant to a user with access to the event brand', async () => {
     const caller = createCallerWithSession(adminWithTeamSession);
     try {
-      const result = await caller.seasonCalendar.grantUserVisibility({ eventId: eventY, userIds: [userC] });
-      expect(result.ok).toBe(true);
+      await shareEvent(caller, prisma, eventY, { grant: [userC] });
       const audience = await resolveEventAudienceOne(eventY, prisma);
       expect(audience).toContain(userC);
     } finally {
@@ -299,7 +310,7 @@ describe('grantUserVisibility — brand validation (plan B)', () => {
 describe('listGrantCandidates — the share picker', () => {
   it('leaves out who already sees the event through their function, and keeps the rest', async () => {
     const caller = createCallerWithSession(adminWithTeamSession);
-    const ids = (await caller.seasonCalendar.listGrantCandidates({ eventId: eventY })).map(c => c.id);
+    const ids = (await pickerOf(caller, eventY)).map(c => c.id);
     expect(ids).not.toContain(userY); // fnA in brandY: already in the audience
     expect(ids).toContain(userC); // brandY through another function
     expect(ids).toContain(adminNoTeamId); // reads everything, but is notified only once shared
@@ -307,14 +318,14 @@ describe('listGrantCandidates — the share picker', () => {
 
   it('offers nobody on an event with no function: the whole brand already sees it', async () => {
     const caller = createCallerWithSession(adminWithTeamSession);
-    await expect(caller.seasonCalendar.listGrantCandidates({ eventId: eventNoVis })).resolves.toEqual([]);
+    await expect(pickerOf(caller, eventNoVis)).resolves.toEqual([]);
   });
 
   it('keeps someone already shared with, so the share can be revoked', async () => {
     await prisma.calendarEventUserVisibility.create({ data: { eventId: eventY, userId: userC } });
     try {
       const caller = createCallerWithSession(adminWithTeamSession);
-      const candidates = await caller.seasonCalendar.listGrantCandidates({ eventId: eventY });
+      const candidates = await pickerOf(caller, eventY);
       expect(candidates.find(c => c.id === userC)?.alreadyGranted).toBe(true);
     } finally {
       await prisma.calendarEventUserVisibility.delete({ where: { eventId_userId: { eventId: eventY, userId: userC } } }).catch(() => {});
@@ -322,7 +333,7 @@ describe('listGrantCandidates — the share picker', () => {
   });
 });
 
-describe("share procedures — the caller's brand boundary", () => {
+describe("the share picker and a share — the caller's brand boundary", () => {
   let editorXSession: UserSession; // teamCX: fnC, brandX — may update calendars, not brandY's
 
   beforeAll(async () => {
@@ -333,19 +344,19 @@ describe("share procedures — the caller's brand boundary", () => {
 
   it('refuses to list, grant, revoke or note on an event of a brand the caller has no access to', async () => {
     const viewer = createCallerWithSession(userXSession); // brandX only
-    await expectToThrow(viewer.seasonCalendar.listGrantCandidates({ eventId: eventY }), { code: 'FORBIDDEN' });
+    await expectToThrow(pickerOf(viewer, eventY), { code: 'FORBIDDEN' });
     await expectToThrow(viewer.seasonCalendar.upsertNote({ eventId: eventY, body: 'note' }), { code: 'FORBIDDEN' });
     await expectToThrow(viewer.seasonCalendar.deleteNote({ eventId: eventY }), { code: 'FORBIDDEN' });
     expect(await prisma.calendarEventPersonalNote.count({ where: { eventId: eventY } })).toBe(0);
 
     const editor = createCallerWithSession(editorXSession);
-    await expectToThrow(editor.seasonCalendar.grantUserVisibility({ eventId: eventY, userIds: [userC] }), { code: 'FORBIDDEN' });
+    await expectToThrow(shareEvent(editor, prisma, eventY, { grant: [userC] }), { code: 'FORBIDDEN' });
     expect(await prisma.calendarEventUserVisibility.count({ where: { eventId: eventY } })).toBe(0);
 
     // An existing share, so a refused revoke has something it must leave in place.
     await prisma.calendarEventUserVisibility.create({ data: { eventId: eventY, userId: userC } });
     try {
-      await expectToThrow(editor.seasonCalendar.revokeUserVisibility({ eventId: eventY, userIds: [userC] }), { code: 'FORBIDDEN' });
+      await expectToThrow(shareEvent(editor, prisma, eventY, { revoke: [userC] }), { code: 'FORBIDDEN' });
       expect(await prisma.calendarEventUserVisibility.count({ where: { eventId: eventY } })).toBe(1);
     } finally {
       await prisma.calendarEventUserVisibility.delete({ where: { eventId_userId: { eventId: eventY, userId: userC } } }).catch(() => {});
@@ -404,9 +415,9 @@ describe('an event by id answers as the list does', () => {
     ['cancelMilestone', (c, id) => c.seasonCalendar.cancelMilestone({ id, reason: 'Non serve più' })],
     ['upsertNote', (c, id) => c.seasonCalendar.upsertNote({ eventId: id, body: 'note' })],
     ['deleteNote', (c, id) => c.seasonCalendar.deleteNote({ eventId: id })],
-    ['listGrantCandidates', (c, id) => c.seasonCalendar.listGrantCandidates({ eventId: id })],
-    ['grantUserVisibility', (c, id) => c.seasonCalendar.grantUserVisibility({ eventId: id, userIds: [grantedId] })],
-    ['revokeUserVisibility', (c, id) => c.seasonCalendar.revokeUserVisibility({ eventId: id, userIds: [grantedId] })],
+    ['listGrantCandidates', (c, id) => c.seasonCalendar.listGrantCandidates({ planningGroupId: groupId, visibilityFunctionIds: [fnC], eventId: id })],
+    ['updateMilestone (a share)', (c, id) => c.seasonCalendar.updateMilestone({ id, data: {}, expected, grantUserIds: [grantedId] })],
+    ['updateMilestone (a revoke)', (c, id) => c.seasonCalendar.updateMilestone({ id, data: {}, expected, revokeUserIds: [grantedId] })],
   ];
 
   beforeAll(async () => {
@@ -452,7 +463,7 @@ describe('an event by id answers as the list does', () => {
   describe('who can reach it', () => {
     async function reaches(session: UserSession, eventId: string) {
       const caller = createCallerWithSession(session);
-      await expect(caller.seasonCalendar.listGrantCandidates({ eventId })).resolves.toBeDefined();
+      await expect(pickerOf(caller, eventId)).resolves.toBeDefined();
       await expect(caller.seasonCalendar.upsertNote({ eventId, body: 'note' })).resolves.toBeDefined();
     }
 

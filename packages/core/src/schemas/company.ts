@@ -79,9 +79,3 @@ export const CompanyTeamMembershipUpdateRoleInputSchema = z.object({
 });
 export type CompanyTeamMembershipUpdateRoleInput = z.infer<typeof CompanyTeamMembershipUpdateRoleInputSchema>;
 
-/** Input schema for granting calendar event visibility to specific users. */
-export const CalendarEventUserVisibilityInputSchema = z.object({
-  eventId: z.uuid(),
-  userIds: z.array(z.uuid()).min(1),
-});
-export type CalendarEventUserVisibilityInput = z.infer<typeof CalendarEventUserVisibilityInputSchema>;

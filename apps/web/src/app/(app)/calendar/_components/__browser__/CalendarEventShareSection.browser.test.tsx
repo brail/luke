@@ -1,125 +1,59 @@
-import { afterEach, expect, test, vi } from 'vitest';
+import { expect, test, vi } from 'vitest';
 import { render } from 'vitest-browser-react';
 
-import { CalendarEventShareSection } from '../CalendarEventShareSection';
+import { CalendarEventShareSection, NO_SHARE_CHANGE, type ShareDelta } from '../CalendarEventShareSection';
 
 /**
- * Revoking one's own grant when it is the last way to the event: the server refuses it until
- * confirmed (#199), the section asks, and a confirmed revoke tells the dialog the user lost access.
+ * "Condivisa con" saves nothing itself (#256): ticking edits the dialog's share delta — a person not
+ * shared with is granted, a saved share is revoked, and undoing either takes it back out of the delta.
  */
 
-const HIDDEN_MESSAGE =
-  "Così l'evento non comparirà nel tuo calendario: non fai parte di nessuna delle sue funzioni e non ti è condiviso.";
-const ME = '00000000-0000-4000-8000-0000000000aa';
-
 const h = vi.hoisted(() => ({
-  revokeMock: vi.fn(),
-  toastError: vi.fn(),
   candidates: {
     data: [
-      {
-        id: '00000000-0000-4000-8000-0000000000aa',
-        firstName: 'Io',
-        lastName: 'Stesso',
-        username: 'io',
-        alreadyGranted: true,
-      },
+      { id: '00000000-0000-4000-8000-0000000000a1', firstName: 'Anna', lastName: 'Rossi', username: 'anna', alreadyGranted: false },
+      { id: '00000000-0000-4000-8000-0000000000a2', firstName: 'Bruno', lastName: 'Verdi', username: 'bruno', alreadyGranted: true },
     ],
     isLoading: false,
     error: null,
   },
 }));
 
-type RevokeVariables = { userIds: string[]; confirmHidesFromCaller?: boolean };
+vi.mock('../../../../../lib/trpc', () => ({
+  trpc: { seasonCalendar: { listGrantCandidates: { useQuery: () => h.candidates } } },
+}));
 
-vi.mock('../../../../../lib/trpc', async () => {
-  const { TRPCClientError } = await import('@trpc/client');
-  // `TRPCClientError` keeps the response shape it is given; the prompt reads only `data.code`.
-  const refusal = () =>
-    TRPCClientError.from({
-      error: {
-        code: -1,
-        message: HIDDEN_MESSAGE,
-        data: { code: 'PRECONDITION_REQUIRED' },
-      },
-    } as never);
-  return {
-    trpc: {
-      seasonCalendar: {
-        listGrantCandidates: { useQuery: () => h.candidates },
-        grantUserVisibility: {
-          useMutation: () => ({
-            mutateAsync: async () => undefined,
-            isPending: false,
-          }),
-        },
-        revokeUserVisibility: {
-          // Answers as the server does: an unconfirmed revoke of one's own last grant is refused.
-          useMutation: () => ({
-            mutateAsync: async (variables: RevokeVariables) => {
-              h.revokeMock(variables);
-              if (!variables.confirmHidesFromCaller) throw refusal();
-            },
-            isPending: false,
-          }),
-        },
-      },
-      useUtils: () => ({
-        seasonCalendar: {
-          listGrantCandidates: { invalidate: async () => {} },
-          listMilestones: { invalidate: async () => {} },
-        },
-      }),
-    },
-  };
-});
-vi.mock('sonner', () => ({ toast: { error: h.toastError, success: vi.fn() } }));
+const [ANNA, BRUNO] = h.candidates.data.map(c => c.id);
 
-afterEach(() => {
-  h.revokeMock.mockReset();
-  h.toastError.mockReset();
-});
-
-async function revokeOwnGrant(onLostAccess: () => void) {
+async function renderSection(delta: ShareDelta, onChange = vi.fn()) {
   const screen = await render(
-    <CalendarEventShareSection eventId="e1" onLostAccess={onLostAccess} />
+    <CalendarEventShareSection planningGroupId="g1" visibilityFunctionIds={[]} eventId="e1" delta={delta} onChange={onChange} />
   );
-  await screen.getByRole('checkbox').click();
-  await screen.getByRole('button', { name: 'Salva condivisioni' }).click();
-  await expect.element(screen.getByText(HIDDEN_MESSAGE)).toBeVisible();
-  return screen;
+  return { screen, onChange };
 }
 
-test("revoking one's own last grant asks first, without an error toast", async () => {
-  await revokeOwnGrant(vi.fn());
+test('shows saved shares ticked, and saves nothing itself', async () => {
+  const { screen } = await renderSection(NO_SHARE_CHANGE);
 
-  expect(h.revokeMock).toHaveBeenCalledWith({ eventId: 'e1', userIds: [ME] });
-  expect(h.toastError).not.toHaveBeenCalled();
+  await expect.element(screen.getByRole('checkbox', { name: /Bruno Verdi/ })).toBeChecked();
+  await expect.element(screen.getByRole('checkbox', { name: /Anna Rossi/ })).not.toBeChecked();
+  expect(screen.getByRole('button').query()).toBeNull();
 });
 
-test('confirming revokes it, marked as confirmed, and reports the lost access', async () => {
-  const onLostAccess = vi.fn();
-  const screen = await revokeOwnGrant(onLostAccess);
+test('ticking a person grants, unticking a saved share revokes', async () => {
+  const { screen, onChange } = await renderSection(NO_SHARE_CHANGE);
 
-  await screen.getByRole('button', { name: 'Revoca comunque' }).click();
-
-  await expect.poll(() => onLostAccess.mock.calls.length).toBe(1);
-  expect(h.revokeMock).toHaveBeenLastCalledWith({
-    eventId: 'e1',
-    userIds: [ME],
-    confirmHidesFromCaller: true,
-  });
+  await screen.getByRole('checkbox', { name: /Anna Rossi/ }).click();
+  expect(onChange).toHaveBeenLastCalledWith({ grant: [ANNA], revoke: [] });
+  await screen.getByRole('checkbox', { name: /Bruno Verdi/ }).click();
+  expect(onChange).toHaveBeenLastCalledWith({ grant: [], revoke: [BRUNO] });
 });
 
-test('Annulla revokes nothing more', async () => {
-  const onLostAccess = vi.fn();
-  const screen = await revokeOwnGrant(onLostAccess);
+test('undoing a pending change takes it out of the delta', async () => {
+  const { screen, onChange } = await renderSection({ grant: [ANNA], revoke: [BRUNO] });
 
-  await screen.getByRole('button', { name: 'Annulla' }).click();
-
-  await expect
-    .element(screen.getByText(HIDDEN_MESSAGE))
-    .not.toBeInTheDocument();
-  expect(h.revokeMock).toHaveBeenCalledTimes(1);
-  expect(onLostAccess).not.toHaveBeenCalled();
+  await screen.getByRole('checkbox', { name: /Anna Rossi/ }).click();
+  expect(onChange).toHaveBeenLastCalledWith({ grant: [], revoke: [BRUNO] });
+  await screen.getByRole('checkbox', { name: /Bruno Verdi/ }).click();
+  expect(onChange).toHaveBeenLastCalledWith({ grant: [ANNA], revoke: [] });
 });

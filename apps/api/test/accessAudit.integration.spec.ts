@@ -18,7 +18,7 @@ import * as auditLog from '../src/lib/auditLog';
 import { CRITICAL_AUDIT_ACTIONS } from '../src/lib/auditLog';
 import { deleteConfig } from '../src/lib/configManager';
 
-import { createCallerWithSession, createTestUser, expectedOf, expectToThrow, setupTestDb } from './helpers';
+import { createCallerWithSession, createTestUser, expectedOf, expectToThrow, setupTestDb, shareEvent } from './helpers';
 import { createCalendarFixture, createTestEvent, createTestTemplate, grantBrandAccess } from './helpers/calendarFixture';
 import { whileHeld } from './helpers/heldTransaction';
 
@@ -293,7 +293,7 @@ describe('a per-person share of a calendar event', () => {
     const [already, joining] = await people(2);
     await prisma.calendarEventUserVisibility.create({ data: { eventId, userId: already, grantedBy: admin.user.id } });
 
-    await asAdmin().seasonCalendar.grantUserVisibility({ eventId, userIds: [already, joining] });
+    await shareEvent(asAdmin(), prisma, eventId, { grant: [already, joining] });
 
     expect(await rowsOf('CALENDAR_EVENT_USER_VISIBILITY_GRANTED', `${eventId}:${already}`)).toHaveLength(0);
     expect(await only('CALENDAR_EVENT_USER_VISIBILITY_GRANTED', `${eventId}:${joining}`)).toEqual({ eventId, userId: joining });
@@ -306,7 +306,7 @@ describe('a per-person share of a calendar event', () => {
     const [shared, stranger] = await people(2);
     await prisma.calendarEventUserVisibility.create({ data: { eventId, userId: shared, grantedBy: admin.user.id } });
 
-    await asAdmin().seasonCalendar.revokeUserVisibility({ eventId, userIds: [shared, stranger] });
+    await shareEvent(asAdmin(), prisma, eventId, { revoke: [shared, stranger] });
 
     expect(await only('CALENDAR_EVENT_USER_VISIBILITY_REVOKED', `${eventId}:${shared}`)).toEqual({ eventId, userId: shared });
     expect(await rowsOf('CALENDAR_EVENT_USER_VISIBILITY_REVOKED', `${eventId}:${stranger}`)).toHaveLength(0);
@@ -318,7 +318,7 @@ describe('a per-person share of a calendar event', () => {
     const [refused] = await people(1);
     failAuditFor('CALENDAR_EVENT_USER_VISIBILITY_GRANTED');
 
-    await expect(asAdmin().seasonCalendar.grantUserVisibility({ eventId, userIds: [refused] })).rejects.toThrow();
+    await expect(shareEvent(asAdmin(), prisma, eventId, { grant: [refused] })).rejects.toThrow();
 
     expect(await prisma.calendarEventUserVisibility.count({ where: { eventId, userId: refused } })).toBe(0);
   });
@@ -328,7 +328,7 @@ describe('a per-person share of a calendar event', () => {
     await prisma.calendarEventUserVisibility.create({ data: { eventId, userId: kept, grantedBy: admin.user.id } });
     failAuditFor('CALENDAR_EVENT_USER_VISIBILITY_REVOKED');
 
-    await expect(asAdmin().seasonCalendar.revokeUserVisibility({ eventId, userIds: [kept] })).rejects.toThrow();
+    await expect(shareEvent(asAdmin(), prisma, eventId, { revoke: [kept] })).rejects.toThrow();
 
     expect(await prisma.calendarEventUserVisibility.count({ where: { eventId, userId: kept } })).toBe(1);
   });

@@ -50,8 +50,8 @@ export function teamGrantsFunctionAndBrand(functionId: string, brandId: string):
  * (brand-unrestricted). Users that are inactive or pending approval are omitted from the map
  * entirely — a caller must treat "not in the map" as "no access", not as "the empty set".
  *
- * Accepts a transaction client too: `grantUserVisibility` validates brand access as a
- * check-then-act inside its own `$transaction`.
+ * Accepts a transaction client too: the event dialog's save validates a grantee's brand access
+ * inside its own `$transaction` (`applyEventShares`, #256).
  */
 export async function resolveBrandAccess(
   userIds: string[],
@@ -123,8 +123,8 @@ async function usersWithBrandAccess(
 
 /**
  * Active, non-pending users with access to `brandId` (admins included) — the candidate pool for
- * `grantUserVisibility`'s picker. Same `P_access` boundary the grant itself validates against on
- * save, so nobody offered in the picker can then be rejected.
+ * the share picker (`listGrantCandidates`). Same `P_access` boundary the save validates a grantee
+ * against, so nobody offered in the picker can then be rejected.
  */
 export async function listUsersWithBrandAccess(
   brandId: string,
@@ -147,6 +147,27 @@ export async function listUsersWithBrandAccess(
   const byId = new Map(admins.map(u => [u.id, u]));
   for (const m of memberships) byId.set(m.user.id, m.user);
   return [...byId.values()];
+}
+
+/**
+ * Who `functionIds` reach on `brandId` (ADR-041): the approved members of an active team holding one of
+ * those functions and that brand — the team arm of `resolveEventAudience`, for functions not yet saved
+ * on any event (the event dialog's draft, #256).
+ */
+export async function usersReachedByFunctions(
+  functionIds: readonly string[],
+  brandId: string,
+  prisma: PrismaClient
+): Promise<Set<string>> {
+  if (functionIds.length === 0) return new Set();
+  const memberships = await prisma.companyTeamMembership.findMany({
+    where: {
+      team: { OR: functionIds.map(functionId => teamGrantsFunctionAndBrand(functionId, brandId)) },
+      user: APPROVED_USER_WHERE,
+    },
+    select: { userId: true },
+  });
+  return new Set(memberships.map(m => m.userId));
 }
 
 /**

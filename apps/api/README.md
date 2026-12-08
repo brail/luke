@@ -245,7 +245,7 @@ same transaction as the change, so the change is not saved without its row:
 | `COMPANY_TEAM_DELETED` | `company.team.delete` | `functionId`, `brandIds`, and `userIds`: the members whose access the deletion ends |
 | `COMPANY_TEAM_MEMBER_ADDED` / `_REMOVED` | `company.team.addMembers` / `removeMembers`, `users.approvePending` | `teamId`, `userId`; `role` when added |
 | `COMPANY_TEAM_MEMBER_ROLE_UPDATED` | `company.team.updateMemberRole` | `teamId`, `userId`, `oldRole`, `newRole` |
-| `CALENDAR_EVENT_USER_VISIBILITY_GRANTED` / `_REVOKED` | `seasonCalendar.grantUserVisibility` / `revokeUserVisibility` — only the shares really created or removed | `eventId`, `userId` |
+| `CALENDAR_EVENT_USER_VISIBILITY_GRANTED` / `_REVOKED` | `seasonCalendar.createMilestone` / `updateMilestone` with `grantUserIds` / `revokeUserIds` (#256), in the save's transaction — only the shares really created or removed | `eventId`, `userId`; `confirmedHidesFromCaller` on `_REVOKED` when the saver removes their own share past the #199 prompt |
 | `CALENDAR_EVENT_VISIBILITY_CHANGED` | `seasonCalendar.createMilestone`, `updateMilestone` (when the set changes), `applyTemplate` and `cloneFromBrandSeason` (per event created with functions), `deleteMilestone(s)` (per event deleted) | `oldVisibilityFunctionIds`/`newVisibilityFunctionIds`, sorted; `eventDeleted` on a deletion, which also ends the event's per-person shares |
 | `SECTION_ACCESS_UPDATED` | `sectionAccess.set`, `users.approvePending` (one per override); target `UserSectionAccess` `${userId}:${section}` | `targetUserId`, `section`, `enabled` (`null`: the override was removed) |
 | `CONFIG_UPSERT` on `rbac.sectionAccessDefaults` | `sectionAccess.setRoleDefaults` | `sectionAccessDefaults`: the whole stored map |
@@ -696,6 +696,10 @@ order, since a writer that took them the other way round would deadlock.
 
 Backup work and Google Calendar sync (#110) are kept apart from restores in the API process, not in
 the database (`src/lib/backup/exclusion.ts`, #308): `pg_restore` replaces any lock kept there.
+
+### Calendar event save
+
+The event dialog saves once (#256): `seasonCalendar.createMilestone` / `updateMilestone` write the event, its functions and the personal shares the dialog changed (`grantUserIds`, `revokeUserIds`, never the whole list) in one transaction, under the event's row lock, with the access-history rows and the event's own `CALENDAR_EVENT_CREATE` / `_UPDATE` row. What runs after the commit — SSE, notices, the Google sync request — is caught and logged per effect and cannot turn a saved change into a failure. The share picker, `listGrantCandidates`, follows the dialog's draft functions and requires `season_calendar:update`, the permission of the save it serves.
 
 ### All-day event dates
 

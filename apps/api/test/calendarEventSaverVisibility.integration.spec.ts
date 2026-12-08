@@ -1,8 +1,8 @@
 /**
  * `createMilestone` and `updateMilestone` refuse, with PRECONDITION_REQUIRED, a save after which the
  * saver could no longer see the event — visible only to functions they are not in, not shared with
- * them — unless the request confirms it (`confirmHidesFromCaller`, #199); so does
- * `revokeUserVisibility` when the caller revokes their own last way to the event. The refusal
+ * them — unless the request confirms it (`confirmHidesFromCaller`, #199); so does a save that only
+ * revokes the caller's own last way to the event (#256). The refusal
  * leaves nothing behind; admins, who see every event, are never asked.
  */
 
@@ -23,6 +23,7 @@ import {
   expectedOf,
   grantBrandAccess,
   setupTestDb,
+  shareEvent,
 } from './helpers';
 
 import type { UserSession } from '../src/lib/auth';
@@ -213,7 +214,7 @@ describe('updateMilestone — new functions that would hide the event from the s
   });
 });
 
-describe('revokeUserVisibility — the caller revoking their own last way to the event', () => {
+describe('a save revoking the caller\'s own last way to the event', () => {
   function revokedRows(eventId: string, userId: string) {
     return prisma.auditLog.count({ where: { action: 'CALENDAR_EVENT_USER_VISIBILITY_REVOKED', targetId: `${eventId}:${userId}` } });
   }
@@ -226,7 +227,7 @@ describe('revokeUserVisibility — the caller revoking their own last way to the
     const event = await createEvent([otherFunctionId], [editorId]);
 
     await expect(
-      asEditor().seasonCalendar.revokeUserVisibility({ eventId: event.id, userIds: [editorId] })
+      shareEvent(asEditor(), prisma, event.id, { revoke: [editorId] })
     ).rejects.toMatchObject({ code: 'PRECONDITION_REQUIRED', message: expect.stringContaining('non comparirà nel tuo calendario') });
 
     expect(await grantOf(event.id, editorId)).toBe(1);
@@ -236,7 +237,7 @@ describe('revokeUserVisibility — the caller revoking their own last way to the
   it('is revoked once confirmed, the confirmation marked on the caller\'s row only', async () => {
     const event = await createEvent([otherFunctionId], [editorId, adminId]);
 
-    await asEditor().seasonCalendar.revokeUserVisibility({ eventId: event.id, userIds: [editorId, adminId], confirmHidesFromCaller: true });
+    await shareEvent(asEditor(), prisma, event.id, { revoke: [editorId, adminId], confirmHidesFromCaller: true });
 
     expect(await grantOf(event.id, editorId)).toBe(0);
     expect(await revokedRows(event.id, editorId)).toBe(1);
@@ -247,7 +248,7 @@ describe('revokeUserVisibility — the caller revoking their own last way to the
   it('needs no confirmation when the caller still sees the event through a function', async () => {
     const event = await createEvent([editorFunctionId], [editorId]);
 
-    await asEditor().seasonCalendar.revokeUserVisibility({ eventId: event.id, userIds: [editorId] });
+    await shareEvent(asEditor(), prisma, event.id, { revoke: [editorId] });
 
     expect(await grantOf(event.id, editorId)).toBe(0);
   });
@@ -255,7 +256,7 @@ describe('revokeUserVisibility — the caller revoking their own last way to the
   it('needs no confirmation to revoke someone else\'s grant', async () => {
     const event = await createEvent([otherFunctionId], [editorId, adminId]);
 
-    await asEditor().seasonCalendar.revokeUserVisibility({ eventId: event.id, userIds: [adminId] });
+    await shareEvent(asEditor(), prisma, event.id, { revoke: [adminId] });
 
     expect(await grantOf(event.id, adminId)).toBe(0);
     expect(await grantOf(event.id, editorId)).toBe(1);
@@ -264,7 +265,7 @@ describe('revokeUserVisibility — the caller revoking their own last way to the
   it('needs no confirmation from an admin, who sees every event', async () => {
     const event = await createEvent([otherFunctionId], [adminId]);
 
-    await asAdmin().seasonCalendar.revokeUserVisibility({ eventId: event.id, userIds: [adminId] });
+    await shareEvent(asAdmin(), prisma, event.id, { revoke: [adminId] });
 
     expect(await grantOf(event.id, adminId)).toBe(0);
   });

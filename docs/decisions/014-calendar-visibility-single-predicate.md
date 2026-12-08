@@ -103,3 +103,9 @@ Four sub-decisions fell out of unifying the two directions:
   (`getUserAllowedIds`) and one per-request memoization slot on the tRPC `Context`. That refactor
   changed no observable behavior (verified by the full existing test suite passing unmodified) and
   is not itself a decision — it's recorded here only as a pointer, since it touches the same files.
+
+## Errata
+
+Appended under [ADR-047](047-documentation-architecture-decisions-in-force-index-by-area-and-short-records.md); the sections above are unchanged.
+
+- **2026-12-08 — Decision, sub-decision 3, "validated at grant time (`grantUserVisibility`)" and the picker `CalendarEventShareSection`.** `grantUserVisibility` and `revokeUserVisibility` no longer exist (#256): a person is shared with or unshared by the event dialog's one save, `seasonCalendar.createMilestone` / `updateMilestone` with `grantUserIds` / `revokeUserIds`, which validates brand access in that save's transaction. `CalendarEventShareSection` is now a part of the dialog that saves nothing itself.

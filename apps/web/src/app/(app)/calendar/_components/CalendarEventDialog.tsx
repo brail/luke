@@ -19,6 +19,7 @@ import {
 } from '@luke/core';
 
 import { CalendarDaysRelevanceSelect, NO_RELEVANCE_VALUE } from '../../../../components/CalendarDaysRelevanceSelect';
+import { ChoiceDialog } from '../../../../components/ChoiceDialog';
 import { ConfirmDialog } from '../../../../components/ConfirmDialog';
 import { LastModifiedBy } from '../../../../components/LastModifiedBy';
 import { PermissionButton } from '../../../../components/PermissionButton';
@@ -66,7 +67,7 @@ import { getTrpcErrorMessage } from '../../../../lib/trpcErrorMessages';
 import { cn } from '../../../../lib/utils';
 import { DELETE_BLOCK_REASON, eventDays, eventDeleteBlock, expectedDates, isStaleListError } from '../utils';
 
-import { CalendarEventShareSection } from './CalendarEventShareSection';
+import { CalendarEventShareSection, hasShareChange, NO_SHARE_CHANGE, type ShareDelta } from './CalendarEventShareSection';
 import { type CalendarEventItem } from './types';
 import { useHideFromSaverPrompt } from './useHideFromSaverPrompt';
 
@@ -85,6 +86,8 @@ interface ExistingEvent {
   calendarDaysRelevance?: string | null;
   publishExternally: boolean;
   visibilities: { functionId: string }[];
+  /** Its planning group: the share picker's scope (#256). */
+  planningGroupId?: string;
   planningGroupName?: string;
   planningGroupFrozenAt?: Date | string | null;
   dateLocked?: boolean;
@@ -279,6 +282,10 @@ export function CalendarEventDialog({
   const planningGroupId = form.watch('planningGroupId');
 
   const [deleteOpen, setDeleteOpen] = useState(false);
+  // The shares this save adds and removes, sent with the event by the one `Salva` (#256).
+  const [shareDelta, setShareDelta] = useState<ShareDelta>(NO_SHARE_CHANGE);
+  // Closing with unsaved changes asks first (#256).
+  const [leaving, setLeaving] = useState(false);
   // A save that would take the event out of the saver's own calendar asks first (#199).
   const hideFromSaver = useHideFromSaverPrompt('Salva comunque');
   const [cancelOpen, setCancelOpen] = useState(false);
@@ -314,6 +321,7 @@ export function CalendarEventDialog({
       ? rangeFromEvent(event.startAt, event.endAt, event.allDay, zone)
       : rangeFromStart(defaultDate ?? '', defaultTime ?? '09:00');
     rangeTouched.current = { ...UNTOUCHED_SIDES };
+    setShareDelta(NO_SHARE_CHANGE);
     form.reset({
       title: event?.title ?? '',
       description: event?.description ?? '',
@@ -333,7 +341,7 @@ export function CalendarEventDialog({
     const next = visibilityFunctionIds.includes(fnId)
       ? visibilityFunctionIds.filter(k => k !== fnId)
       : [...visibilityFunctionIds, fnId];
-    form.setValue('visibilityFunctionIds', next, { shouldValidate: true });
+    form.setValue('visibilityFunctionIds', next, { shouldValidate: true, shouldDirty: true });
   };
 
   /** Routes one range edit through the linked/clamp rule, then writes all four fields back. */
@@ -344,10 +352,11 @@ export function CalendarEventDialog({
       side, patch, v.allDay, rangeTouched.current
     );
     rangeTouched.current = touched;
-    form.setValue('startDate', next.startDate, { shouldValidate: true });
-    form.setValue('startTime', next.startTime);
-    form.setValue('endDate', next.endDate);
-    form.setValue('endTime', next.endTime);
+    // Dirty: a user's edit, which the leave confirmation must see (`reset` fills them clean).
+    form.setValue('startDate', next.startDate, { shouldValidate: true, shouldDirty: true });
+    form.setValue('startTime', next.startTime, { shouldDirty: true });
+    form.setValue('endDate', next.endDate, { shouldDirty: true });
+    form.setValue('endTime', next.endTime, { shouldDirty: true });
   };
 
   const applyRescheduleRange = (side: RangeSide, patch: Partial<DateRangeState>) => {
@@ -398,11 +407,11 @@ export function CalendarEventDialog({
 
   const utils = trpc.useUtils();
   const updateMutation = trpc.seasonCalendar.updateMilestone.useMutation({
-    onSuccess: (_data, variables) => {
+    onSuccess: () => {
       toast.success('Evento aggiornato');
       // The share picker leaves out who sees the event through its functions, which may have
       // changed: stale for the next opening, not refetched by the dialog that is closing.
-      void utils.seasonCalendar.listGrantCandidates.invalidate({ eventId: variables.id }, { refetchType: 'none' });
+      void utils.seasonCalendar.listGrantCandidates.invalidate(undefined, { refetchType: 'none' });
       onSaved();
       onClose();
     },
@@ -529,10 +538,21 @@ export function CalendarEventDialog({
       const { title: _title, phaseId: _phaseId, startAt: _startAt, endAt: _endAt, allDay: _allDay, ...unlockedPayload } = payload;
       const updatePayload = isDateLocked ? unlockedPayload : payload;
       // The form was filled from `event`: its dates are what this save is based on.
-      updateMutation.mutate({ id: event.id, data: updatePayload, expected: expectedDates(event) });
+      updateMutation.mutate({
+        id: event.id, data: updatePayload, expected: expectedDates(event),
+        grantUserIds: shareDelta.grant, revokeUserIds: shareDelta.revoke,
+      });
     } else {
-      submitCreate({ planningGroupId: data.planningGroupId, ...payload });
+      submitCreate({ planningGroupId: data.planningGroupId, ...payload, grantUserIds: shareDelta.grant });
     }
+  };
+
+  // Not while a save runs: its outcome belongs to this dialog.
+  const isDirty = form.formState.isDirty || hasShareChange(shareDelta);
+  const leave = () => {
+    if (isPending) return;
+    if (isDirty) setLeaving(true);
+    else onClose();
   };
 
   // Until the reader zone is known nothing here can be read or typed: the page opens the dialog
@@ -629,7 +649,7 @@ export function CalendarEventDialog({
 
   return (
     <>
-      <Dialog open={open} onOpenChange={v => { if (!v) onClose(); }}>
+      <Dialog open={open} onOpenChange={v => { if (!v) leave(); }}>
         <DialogContent className="sm:max-w-[680px] max-h-[90vh] p-0 gap-0 flex flex-col"> {/* px/vh: dialog width tuned to content, vh cap has no Tailwind scale equivalent */}
           <DialogHeader className="px-6 py-4 border-b shrink-0">
             <DialogTitle className="flex items-center gap-2">
@@ -737,9 +757,14 @@ export function CalendarEventDialog({
               )}
             />
 
-            {isEdit && event?.id && (
-              <CalendarEventShareSection eventId={event.id} readOnly={readOnly} onLostAccess={() => { onSaved(); onClose(); }} />
-            )}
+            <CalendarEventShareSection
+              planningGroupId={isEdit ? event.planningGroupId : effectivePlanningGroupId}
+              visibilityFunctionIds={visibilityFunctionIds}
+              eventId={event?.id}
+              delta={shareDelta}
+              onChange={setShareDelta}
+              disabled={readOnly || isPending}
+            />
 
             <FormField
               control={form.control}
@@ -865,7 +890,7 @@ export function CalendarEventDialog({
                 )}
               </div>
             )}
-            <Button type="button" variant="outline" onClick={onClose} disabled={isPending}>Chiudi</Button>
+            <Button type="button" variant="outline" onClick={leave} disabled={isPending}>Chiudi</Button>
             <Button type="submit" disabled={isPending}>
               {isPending ? 'Salvataggio…' : isEdit ? 'Salva' : 'Crea'}
             </Button>
@@ -876,6 +901,18 @@ export function CalendarEventDialog({
       </Dialog>
 
       {hideFromSaver.prompt}
+
+      <ChoiceDialog
+        open={leaving}
+        onOpenChange={next => { if (!next) setLeaving(false); }}
+        title="Modifiche non salvate"
+        description="L'evento ha modifiche non salvate. Vuoi salvarle prima di chiudere?"
+        cancelText="Resta"
+        secondaryText="Scarta"
+        onSecondary={() => { setLeaving(false); onClose(); }}
+        primaryText="Salva"
+        onPrimary={() => { setLeaving(false); void form.handleSubmit(handleSubmit)(); }}
+      />
 
       {isEdit && (
         <ConfirmDialog

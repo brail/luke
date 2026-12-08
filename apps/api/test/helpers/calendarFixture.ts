@@ -21,6 +21,8 @@ import type { Prisma, PrismaClient } from '@luke/db';
 
 import { resolveDefaultPlanningGroupId } from '../../src/services/seasonCalendar.service';
 
+import type { AppRouter } from '../../src/routers/index';
+
 export interface CalendarFixture {
   /** Short uppercase suffix used in every generated code/name, so parallel specs cannot collide. */
   uid: string;
@@ -196,6 +198,26 @@ export async function grantBrandAccess(
 export async function expectedOf(prisma: PrismaClient, eventId: string) {
   const event = await prisma.calendarEvent.findUniqueOrThrow({ where: { id: eventId }, select: { startAt: true, endAt: true, allDay: true } });
   return { startAt: event.startAt.toISOString(), endAt: event.endAt?.toISOString() ?? null, allDay: event.allDay };
+}
+
+/**
+ * Saves only a change of an event's personal shares, as the event dialog's `Salva` does when nothing else
+ * changed (#256): `updateMilestone` with no field, the event's current dates as `expected`.
+ */
+export async function shareEvent(
+  caller: Pick<ReturnType<AppRouter['createCaller']>, 'seasonCalendar'>,
+  prisma: PrismaClient,
+  eventId: string,
+  delta: { grant?: string[]; revoke?: string[]; confirmHidesFromCaller?: boolean },
+) {
+  return caller.seasonCalendar.updateMilestone({
+    id: eventId,
+    data: {},
+    expected: await expectedOf(prisma, eventId),
+    grantUserIds: delta.grant,
+    revokeUserIds: delta.revoke,
+    confirmHidesFromCaller: delta.confirmHidesFromCaller,
+  });
 }
 
 /**

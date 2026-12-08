@@ -17,15 +17,16 @@ import {
   type CloneSeasonCalendarInput,
   type EventDatesExpected,
 } from '@luke/core';
-import { Prisma, type CalendarDaysRelevance, type PrismaClient } from '@luke/db';
+import { Prisma, type CalendarDaysRelevance, type CalendarEvent, type PrismaClient } from '@luke/db';
 
 import { logAudit, logAuditMany, type AuditContext } from '../lib/auditLog';
 import { getConfigOrDefault } from '../lib/configManager';
 import { FOREIGN_KEYS, isForeignKeyViolation, isRecordNotFound, refuseOnRetiredPhase, RETIRED_PHASE_CHOSEN } from '../lib/error';
 import { rootLogger } from '../lib/logger';
+import { PERSON_REFERENCE_SELECT } from '../lib/personReference';
 
 import { callerEventVisibility, type BrandScopeCtx } from './brandScope.service';
-import { eventVisibilityWhere } from './calendarAudience.service';
+import { eventVisibilityWhere, hasBrandAccess, resolveBrandAccess } from './calendarAudience.service';
 import { visibilityOf } from './eventMasking.service';
 import {
   assertTemplateItemFunctionsActive,
@@ -574,15 +575,6 @@ export async function listMilestonesDb(
 // ─── Milestone create/update/delete ──────────────────────────────────────────
 
 /**
- * Whether an event has a function visibility row. Without one, its per-person rows are what decide
- * between the whole-brand fallback and "those people only" (ADR-041), so shares must not flip it.
- * Once an event has a function row it keeps one: every save requires at least one.
- */
-export async function hasFunctionVisibility(db: Prisma.TransactionClient, eventId: string): Promise<boolean> {
-  return (await db.calendarEventVisibility.count({ where: { eventId } })) > 0;
-}
-
-/**
  * Refuses removing a user who is the only person an event with no function is shared with: the
  * cascade would leave the event with no visibility row, reaching the whole brand (ADR-041).
  */
@@ -610,7 +602,7 @@ export async function refuseIfLastPersonOnEvents(tx: Prisma.TransactionClient, u
  * change or revoke of their own grant can skip or add a prompt. Nothing breaks when it is missed:
  * the event stays readable to its functions and to admins.
  */
-export async function refuseIfHiddenFromSaver(
+async function refuseIfHiddenFromSaver(
   tx: Prisma.TransactionClient,
   eventId: string,
   saverSees: Prisma.CalendarEventWhereInput
@@ -624,28 +616,132 @@ export async function refuseIfHiddenFromSaver(
   }
 }
 
+// ─── Event dialog save (#256) ─────────────────────────────────────────────────
+
+/** The personal shares one save adds and removes: what the dialog changed, not the whole list. */
+export interface ShareDelta {
+  grant: readonly string[];
+  revoke: readonly string[];
+}
+
+/** Who the save really shared the event with and stopped sharing it with: repeats and no-ops left out. */
+export interface ShareOutcome {
+  granted: string[];
+  revoked: string[];
+}
+
+/** The event dialog's save transaction: the share writes and their rows ride in it (#256), with the budget the share procedures had. */
+const EVENT_SAVE_TX = { timeout: 15_000 };
+
+/** Whether a save changes any personal share. */
+const hasShareChange = (delta: ShareDelta) => delta.grant.length > 0 || delta.revoke.length > 0;
+
+/** The writer of an event dialog save: its audit context, and the session its shares are granted by. */
+type EventSaveCtx = CalendarWriteCtx & { session: { user: { id: string } } };
+
 /**
- * Creates a calendar event and its visibility entries within a single transaction.
- * The owner function always receives a read-write visibility; all others are read-only. Its
- * functions' audit row goes in the same transaction.
+ * Applies a save's share delta in the save's transaction, after its function rows, so every rule reads
+ * the state this save leaves (#256). A rule runs only for what the save asks: an empty delta checks
+ * nothing. Grants go first, then revokes:
+ * - a grantee must have access to the event's brand (else the "you have access" notice would be false);
+ * - an event with no visibility row at all reaches the whole brand and takes no person (ADR-041);
+ * - an event with no function keeps at least one person, judged after both (ADR-041).
+ * `personOnly`: the event has no function row once this save's are written — without one its per-person
+ * rows decide between the whole-brand fallback and "those people only", so shares must not flip it; a
+ * save that sends functions sends at least one. The caller holds the event row, so two saves of one
+ * event are serialized and cannot both remove its last person. One access-history row per share really
+ * added or removed (#222).
+ */
+async function applyEventShares(
+  tx: Prisma.TransactionClient,
+  ctx: EventSaveCtx,
+  event: { id: string; brandId: string; personOnly: boolean },
+  delta: ShareDelta,
+  confirmHidesFromCaller: boolean | undefined
+): Promise<ShareOutcome> {
+  const outcome: ShareOutcome = { granted: [], revoked: [] };
+  if (!hasShareChange(delta)) return outcome;
+  const eventId = event.id;
+  const sharedCount = () => tx.calendarEventUserVisibility.count({ where: { eventId } });
+
+  if (delta.grant.length > 0) {
+    if (event.personOnly && (await sharedCount()) === 0) {
+      throw new TRPCError({
+        code: 'PRECONDITION_FAILED',
+        message: "L'evento non ha funzioni ed è già visibile a tutto il brand: assegnagli una funzione prima di condividerlo con singole persone",
+      });
+    }
+    const accessMap = await resolveBrandAccess([...delta.grant], tx);
+    const rejectedIds = delta.grant.filter(userId => !hasBrandAccess(accessMap.get(userId), event.brandId));
+    if (rejectedIds.length > 0) {
+      const rejected = await tx.user.findMany({ where: { id: { in: rejectedIds } }, select: PERSON_REFERENCE_SELECT });
+      throw new TRPCError({
+        code: 'BAD_REQUEST',
+        message: `Utenti senza accesso al brand dell'evento: ${rejected.map(u => u.username).join(', ')}`,
+      });
+    }
+    // Only the shares really created are recorded (#222): an existing one is skipped by the insert.
+    const rows = await tx.calendarEventUserVisibility.createManyAndReturn({
+      data: [...new Set(delta.grant)].map(userId => ({ eventId, userId, grantedBy: ctx.session.user.id })),
+      skipDuplicates: true,
+      select: { userId: true },
+    });
+    outcome.granted = rows.map(r => r.userId);
+    await logAuditMany(ctx, outcome.granted.map(userId => ({
+      action: 'CALENDAR_EVENT_USER_VISIBILITY_GRANTED', targetType: 'CalendarEventUserVisibility',
+      targetId: `${eventId}:${userId}`, result: 'SUCCESS' as const, metadata: { eventId, userId },
+    })), { tx });
+  }
+
+  if (delta.revoke.length > 0) {
+    // Only the shares really removed are recorded (#222). Read, then deleted by what was read: exact,
+    // since every save of this event waits on the row the caller holds.
+    const held = await tx.calendarEventUserVisibility.findMany({
+      where: { eventId, userId: { in: [...delta.revoke] } },
+      select: { userId: true },
+    });
+    outcome.revoked = held.map(r => r.userId);
+    await tx.calendarEventUserVisibility.deleteMany({ where: { eventId, userId: { in: outcome.revoked } } });
+    await logAuditMany(ctx, outcome.revoked.map(userId => ({
+      action: 'CALENDAR_EVENT_USER_VISIBILITY_REVOKED', targetType: 'CalendarEventUserVisibility',
+      targetId: `${eventId}:${userId}`, result: 'SUCCESS' as const,
+      // The confirmation is about the saver's own share, not the others revoked with it.
+      metadata: { eventId, userId, confirmedHidesFromCaller: confirmHidesFromCaller && userId === ctx.session.user.id ? true : undefined },
+    })), { tx });
+    if (event.personOnly && outcome.revoked.length > 0 && (await sharedCount()) === 0) {
+      throw new TRPCError({
+        code: 'PRECONDITION_FAILED',
+        message: "L'evento non ha funzioni: togliendo l'ultima condivisione diventerebbe visibile a tutto il brand. Assegnagli prima una funzione",
+      });
+    }
+  }
+  return outcome;
+}
+
+/**
+ * Creates a calendar event, its visibility entries and its first personal shares within a single
+ * transaction, with their audit rows: the access-history rows (#222) and the event's own
+ * `CALENDAR_EVENT_CREATE` (#256). The owner function always receives a read-write visibility; all
+ * others are read-only.
  *
- * @param calendarId - The planning group's calendar id, already resolved by the caller (e.g. via
+ * @param calendar - The planning group's calendar and its brand, already resolved by the caller (e.g. via
  *   `resolvePlanningGroupBrandAccess`) — a group's calendar is immutable once created, so
  *   there's no staleness risk in reusing it instead of re-fetching the group here.
  * @throws {TRPCError} PRECONDITION_FAILED if a function is inactive (#237); `updateMilestone` refuses
  *   only an added one.
+ * @throws {TRPCError} BAD_REQUEST if a grantee has no access to the calendar's brand.
  */
 export async function createMilestone(
-  input: CalendarEventInput,
-  calendarId: string,
-  ctx: CalendarWriteCtx,
+  input: CalendarEventInput & { grantUserIds?: readonly string[]; confirmHidesFromCaller?: boolean },
+  calendar: { calendarId: string; brandId: string },
+  ctx: EventSaveCtx,
   saverSees?: Prisma.CalendarEventWhereInput
-) {
+): Promise<{ event: CalendarEvent } & ShareOutcome> {
   assertEventDates({ startAt: new Date(input.startAt), endAt: input.endAt ? new Date(input.endAt) : null, allDay: input.allDay });
   return ctx.prisma.$transaction(async tx => {
     const event = await refuseOnRetiredPhase(RETIRED_PHASE_CHOSEN, () => tx.calendarEvent.create({
       data: {
-        calendarId,
+        calendarId: calendar.calendarId,
         planningGroupId: input.planningGroupId,
         phaseId: input.phaseId,
         calendarDaysRelevance: input.calendarDaysRelevance,
@@ -661,28 +757,86 @@ export async function createMilestone(
 
     await insertEventVisibilities(tx, [{ id: event.id, functionIds: input.visibilityFunctionIds }]);
     await recordVisibilityChanges(ctx, tx, [{ eventId: event.id, after: input.visibilityFunctionIds }]);
+    const shares = await applyEventShares(
+      tx, ctx, { id: event.id, brandId: calendar.brandId, personOnly: false }, { grant: input.grantUserIds ?? [], revoke: [] }, input.confirmHidesFromCaller
+    );
     if (saverSees) await refuseIfHiddenFromSaver(tx, event.id, saverSees);
 
-    return event;
-  });
+    await logAudit(ctx, {
+      action: 'CALENDAR_EVENT_CREATE', targetType: 'CalendarEvent', targetId: event.id, result: 'SUCCESS',
+      metadata: {
+        calendarId: calendar.calendarId, planningGroupId: input.planningGroupId, title: event.title,
+        visibilityFunctionIds: [...input.visibilityFunctionIds].sort(),
+        grantedCount: shares.granted.length > 0 ? shares.granted.length : undefined,
+        confirmedHidesFromCaller: input.confirmHidesFromCaller ? true : undefined,
+      },
+    }, { tx });
+    return { event, ...shares };
+  }, EVENT_SAVE_TX);
+}
+
+/** A field `updateMilestone` can change, as its input names it. */
+type MilestoneUpdateField = Exclude<keyof CalendarEventInput, 'planningGroupId'>;
+
+/**
+ * How each field an update can change reaches its `CALENDAR_EVENT_UPDATE` row (#202): the label it
+ * adds to `changedFields`, which the calendar digest lists under "Altri campi", or `null` and why.
+ * Keyed by every field of the input, so a field added to the schema does not compile until it is
+ * placed here; a field with old and new values of its own records them as well, below.
+ */
+const UPDATE_AUDIT_LABELS: Record<MilestoneUpdateField, string | null> = {
+  title: 'Titolo',
+  description: 'Descrizione',
+  phaseId: 'Fase',
+  calendarDaysRelevance: 'Giorni lavorativi',
+  publishExternally: 'Sincronizzazione Google',
+  allDay: 'Giornata intera',
+  // A change of who sees the event: in the digest too, or an event newly visible to a function
+  // would reach its members with nothing to say (owner decision, #202).
+  visibilityFunctionIds: 'Visibilità',
+  // The digest describes a date move from oldStartAt/newStartAt and oldEndAt/newEndAt.
+  startAt: null,
+  endAt: null,
+  // Accepted by the input schema but never written by updateMilestone.
+  templateItemId: null,
+};
+
+/**
+ * What a save changed between the event read under its row lock and the event written, field by field,
+ * for its `CALENDAR_EVENT_UPDATE` row: two concurrent saves then write rows whose before and after chain.
+ */
+function eventUpdateDiff(
+  event: CalendarEvent & { visibilityFunctionIds: string[] },
+  result: CalendarEvent & { visibilityFunctionIds: string[] }
+) {
+  // A Date compares as its ISO string; function ids come sorted, so another order is no change.
+  const changed = (field: MilestoneUpdateField) => JSON.stringify(event[field]) !== JSON.stringify(result[field]);
+  // `Object.keys` widens the keys to string; they are those of UPDATE_AUDIT_LABELS.
+  const changedFields = (Object.keys(UPDATE_AUDIT_LABELS) as MilestoneUpdateField[])
+    .filter(field => changed(field))
+    .flatMap(field => UPDATE_AUDIT_LABELS[field] ?? []);
+  return { changed, dateChanged: changed('startAt') || changed('endAt'), changedFields };
 }
 
 /**
- * Partially updates a calendar event. When `visibilityFunctionIds` is provided,
- * existing visibility entries are replaced atomically within a transaction, with the audit row of a
- * changed set.
+ * Partially updates a calendar event, its functions and its personal shares in one transaction (#256),
+ * with their audit rows: the access-history rows (#222) and the event's `CALENDAR_EVENT_UPDATE`, whose
+ * before-state is read under the event row lock. Locks, in order: the calendar freeze lock (only for a
+ * phase change), the event row, the active functions, the shares.
  *
  * @param read - The dates the caller read and validated the request against: the dates the
  *   update leaves are each input field over them (an omitted `endAt` is kept), and the write only
  *   lands if the row still holds them.
+ * @param saverSees - What the saver may read, when not yet confirmed (#199): checked once, last, on
+ *   the final state, when the save sends functions or shares.
  */
 export async function updateMilestone(
   eventId: string,
   input: Partial<CalendarEventInput>,
-  ctx: CalendarWriteCtx,
+  ctx: EventSaveCtx,
   read: EventDates,
-  saverSees?: Prisma.CalendarEventWhereInput
-) {
+  options: { shares?: ShareDelta; saverSees?: Prisma.CalendarEventWhereInput; confirmHidesFromCaller?: boolean } = {}
+): Promise<{ event: CalendarEvent } & ShareOutcome> {
   const next: EventDates = {
     startAt: input.startAt !== undefined ? new Date(input.startAt) : read.startAt,
     endAt: input.endAt !== undefined ? new Date(input.endAt) : read.endAt,
@@ -710,6 +864,16 @@ export async function updateMilestone(
         });
       }
     }
+    // Row lock (CLAUDE.md "Raw SQL" exception, inside this interactive transaction): the audit row's
+    // before-state and the share rules read the event as no other save can change it until commit.
+    // NO KEY: it conflicts with every write to the event, without blocking a child row's foreign key check.
+    await tx.$executeRaw`SELECT 1 FROM calendar_events WHERE id = ${eventId} FOR NO KEY UPDATE`;
+    // A missing event is a CONFLICT (`onStaleDates`), as the conditional update below answers it.
+    const { visibilities, calendar, ...before } = await tx.calendarEvent.findUniqueOrThrow({
+      where: { id: eventId },
+      include: { visibilities: { select: { functionId: true } }, calendar: { select: { brandId: true } } },
+    });
+    const oldFunctionIds = visibilities.map(v => v.functionId).sort();
     const updated = await refuseOnRetiredPhase(RETIRED_PHASE_CHOSEN, () => tx.calendarEvent.update({
       where: readDates(eventId, read),
       data: {
@@ -724,17 +888,55 @@ export async function updateMilestone(
     }));
 
     if (input.visibilityFunctionIds) {
-      // After the update: every writer of an existing event's set holds its row (this update, a
-      // delete), so a concurrent one reads the set this one leaves.
-      const before = await replaceEventVisibilities(tx, eventId, input.visibilityFunctionIds);
-      await recordVisibilityChanges(ctx, tx, [{ eventId, before, after: input.visibilityFunctionIds }]);
-      // Checked when functions are sent, changed or not (the dialog always sends them): without new
-      // functions the event stays as visible as it was when `resolveEventBrandAccess` checked it.
-      if (saverSees) await refuseIfHiddenFromSaver(tx, eventId, saverSees);
+      await replaceEventVisibilities(tx, eventId, input.visibilityFunctionIds, oldFunctionIds);
+      await recordVisibilityChanges(ctx, tx, [{ eventId, before: oldFunctionIds, after: input.visibilityFunctionIds }]);
     }
+    const delta = options.shares ?? { grant: [], revoke: [] };
+    const shares = await applyEventShares(tx, ctx, {
+      id: eventId, brandId: calendar.brandId,
+      // Sent functions are at least one (`min(1)`); otherwise the event keeps those it had.
+      personOnly: !input.visibilityFunctionIds && oldFunctionIds.length === 0,
+    }, delta, options.confirmHidesFromCaller);
+    // Checked when functions or shares are sent, changed or not (the dialog always sends functions):
+    // otherwise the event stays as visible as it was when `resolveEventBrandAccess` checked it.
+    const asked = !!input.visibilityFunctionIds || hasShareChange(delta);
+    if (options.saverSees && asked) await refuseIfHiddenFromSaver(tx, eventId, options.saverSees);
 
-    return updated;
-  }).catch(onStaleDates);
+    const newFunctionIds = input.visibilityFunctionIds ? [...new Set(input.visibilityFunctionIds)].sort() : oldFunctionIds;
+    const { changed, dateChanged, changedFields } = eventUpdateDiff(
+      { ...before, visibilityFunctionIds: oldFunctionIds },
+      { ...updated, visibilityFunctionIds: newFunctionIds },
+    );
+    await logAudit(ctx, {
+      action: 'CALENDAR_EVENT_UPDATE', targetType: 'CalendarEvent', targetId: eventId, result: 'SUCCESS',
+      // Conditional values, not conditional keys — a spread hides the key names from `AuditMetadata`.
+      // `undefined` is dropped by the sanitizer, so the row is unchanged.
+      metadata: {
+        title: updated.title, calendarId: before.calendarId,
+        oldStartAt: dateChanged ? before.startAt.toISOString() : undefined,
+        newStartAt: dateChanged ? updated.startAt.toISOString() : undefined,
+        oldEndAt: dateChanged ? before.endAt?.toISOString() ?? null : undefined,
+        newEndAt: dateChanged ? updated.endAt?.toISOString() ?? null : undefined,
+        allDay: dateChanged ? updated.allDay : undefined,
+        // The kind the old dates had: without it the digest would have to infer it from the
+        // label in `changedFields`, which is display text.
+        oldAllDay: changed('allDay') ? before.allDay : undefined,
+        changedFields: changedFields.length > 0 ? changedFields : undefined,
+        oldTitle: changed('title') ? before.title : undefined,
+        oldPhaseId: changed('phaseId') ? before.phaseId : undefined,
+        newPhaseId: changed('phaseId') ? updated.phaseId : undefined,
+        oldCalendarDaysRelevance: changed('calendarDaysRelevance') ? before.calendarDaysRelevance : undefined,
+        newCalendarDaysRelevance: changed('calendarDaysRelevance') ? updated.calendarDaysRelevance : undefined,
+        oldVisibilityFunctionIds: changed('visibilityFunctionIds') ? oldFunctionIds : undefined,
+        newVisibilityFunctionIds: changed('visibilityFunctionIds') ? newFunctionIds : undefined,
+        grantedCount: shares.granted.length > 0 ? shares.granted.length : undefined,
+        revokedCount: shares.revoked.length > 0 ? shares.revoked.length : undefined,
+        // Only a save that sent functions or shares can have been asked about (#199).
+        confirmedHidesFromCaller: options.confirmHidesFromCaller && asked ? true : undefined,
+      },
+    }, { tx });
+    return { event: updated, ...shares };
+  }, EVENT_SAVE_TX).catch(onStaleDates);
 }
 
 // ─── Note ────────────────────────────────────────────────────────────────────

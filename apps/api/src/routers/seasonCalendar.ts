@@ -11,7 +11,7 @@
  *  - Planning group freeze: freezePlanningGroup, unfreezePlanningGroup
  *  - Clone: cloneFromBrandSeason
  *  - Google Calendar sync: getSyncStatus, triggerSync, listGoogleCalendarBindings
- *  - User visibility: listGrantCandidates, grantUserVisibility, revokeUserVisibility
+ *  - User visibility: listGrantCandidates (shares are saved by createMilestone / updateMilestone, #256)
  *
  * PlanningGroup CRUD (create/list/rename/delete) lives in `planningGroup.ts`.
  * Brand access is enforced per operation, before anything about the record's state: by the
@@ -28,8 +28,6 @@ import {
   CalendarEventUpdateInputSchema,
   CloneSeasonCalendarInputSchema,
   CalendarEventPersonalNoteInputSchema,
-  CalendarEventUserVisibilityInputSchema,
-  CalendarEventUserVisibilityRevokeInputSchema,
   ApplyTemplateInputSchema,
   MilestoneCancelInputSchema,
   MilestoneRescheduleInputSchema,
@@ -40,14 +38,14 @@ import {
   calendarLink,
   type Role,
 } from '@luke/core';
+import type { PrismaClient } from '@luke/db';
 
 import { logAudit } from '../lib/auditLog.js';
 import { getConfigOrDefault } from '../lib/configManager.js';
 import { FOREIGN_KEYS, isRecordNotFound, isUniqueViolation, refuseOnForeignKey, refuseOnInactiveFunction, refuseOnRetiredPhase } from '../lib/error.js';
 import { withIdempotency } from '../lib/idempotencyTrpc';
-import { brandSeasonLabel, createNotification, notifyCalendarChange } from '../lib/notifications.js';
+import { brandSeasonLabel, bulkNotify, notifyCalendarChange } from '../lib/notifications.js';
 import { requirePermission } from '../lib/permissions.js';
-import { PERSON_REFERENCE_SELECT } from '../lib/personReference.js';
 import { withRateLimit } from '../lib/ratelimit.js';
 import { sseStore } from '../lib/sseStore.js';
 import { router, protectedProcedure } from '../lib/trpc.js';
@@ -62,7 +60,7 @@ import {
   resolveEventBrandAccess,
   resolvePlanningGroupBrandAccess,
 } from '../services/brandScope.service.js';
-import { hasBrandAccess, listUsersWithBrandAccess, resolveBrandAccess, resolveEventAudience, resolveEventAudienceOne } from '../services/calendarAudience.service.js';
+import { hasBrandAccess, listUsersWithBrandAccess, resolveBrandAccess, resolveEventAudience, resolveEventAudienceOne, usersReachedByFunctions } from '../services/calendarAudience.service.js';
 import { assertUnlocked } from '../services/editLock.service.js';
 import { maskHolidayOverlaps, visibilityOf } from '../services/eventMasking.service.js';
 import { assertEventFunctionsActive } from '../services/functionVisibility.service.js';
@@ -99,36 +97,68 @@ import {
   deleteTemplateItem,
   cloneFromBrandSeason,
   getSyncStatus,
-  hasFunctionVisibility,
-  refuseIfHiddenFromSaver,
+  type ShareOutcome,
 } from '../services/seasonCalendar.service.js';
 
+import type { Context } from '../lib/trpc.js';
 
-/** A field `updateMilestone` can change, as its input names it. */
-type MilestoneUpdateField = keyof z.infer<typeof CalendarEventUpdateInputSchema>['data'];
 
 /**
- * How each field an update can change reaches its `CALENDAR_EVENT_UPDATE` row (#202): the label it
- * adds to `changedFields`, which the calendar digest lists under "Altri campi", or `null` and why.
- * Keyed by every field of the input, so a field added to the schema does not compile until it is
- * placed here; a field with old and new values of its own records them as well, in the procedure.
+ * Runs what a committed save tells others (SSE, notices, the Google sync request), each on its own: a
+ * failure is logged, never answered, so a saved change is never reported as failed — for a create, a
+ * failure answered would make a retry under its idempotency key create the event again (#256).
  */
-const UPDATE_AUDIT_LABELS: Record<MilestoneUpdateField, string | null> = {
-  title: 'Titolo',
-  description: 'Descrizione',
-  phaseId: 'Fase',
-  calendarDaysRelevance: 'Giorni lavorativi',
-  publishExternally: 'Sincronizzazione Google',
-  allDay: 'Giornata intera',
-  // A change of who sees the event: in the digest too, or an event newly visible to a function
-  // would reach its members with nothing to say (owner decision, #202).
-  visibilityFunctionIds: 'Visibilità',
-  // The digest describes a date move from oldStartAt/newStartAt and oldEndAt/newEndAt.
-  startAt: null,
-  endAt: null,
-  // Accepted by the input schema but never written by updateMilestone.
-  templateItemId: null,
-};
+async function afterCommit(ctx: { logger: Context['logger'] }, procedure: string, effects: (() => unknown)[]): Promise<void> {
+  await Promise.all(effects.map(async effect => {
+    try {
+      await effect();
+    } catch (err) {
+      ctx.logger.error({ err, procedure }, 'calendar save: a post-commit effect failed');
+    }
+  }));
+}
+
+/**
+ * Tells the people a save shared the event with that they can now read it, and the people it stopped
+ * sharing it with who no longer read it; one still reading it through a team holding one of its
+ * functions, or an admin, is not told.
+ */
+async function notifyShareChanges(
+  ctx: { prisma: PrismaClient },
+  event: { id: string; title: string; brandId: string },
+  shares: ShareOutcome
+): Promise<void> {
+  let lostAccess: string[] = [];
+  if (shares.revoked.length > 0) {
+    // Only who read it through the share and no longer does: brand access (admins read every
+    // event, `null`), and not through a team holding one of its functions.
+    const [audience, access] = await Promise.all([
+      resolveEventAudienceOne(event.id, ctx.prisma),
+      resolveBrandAccess(shares.revoked, ctx.prisma),
+    ]);
+    const stillReads = new Set(audience);
+    lostAccess = shares.revoked.filter(userId => {
+      const brands = access.get(userId);
+      return brands !== null && hasBrandAccess(brands, event.brandId) && !stillReads.has(userId);
+    });
+  }
+  // Started together, after the lookup that can throw: none is left running unawaited.
+  await Promise.all([
+    bulkNotify(ctx.prisma, shares.granted, {
+      category: 'USER_ACTION',
+      title: 'Accesso evento concesso',
+      message: `Hai accesso all'evento "${event.title}"`,
+      link: calendarLink({ eventId: event.id }),
+      data: { eventId: event.id },
+    }),
+    bulkNotify(ctx.prisma, lostAccess, {
+      category: 'USER_ACTION',
+      title: 'Accesso evento revocato',
+      message: `Hai perso accesso all'evento "${event.title}"`,
+      data: { eventId: event.id },
+    }),
+  ]);
+}
 
 export const seasonCalendarRouter = router({
   // ─── Calendar management ────────────────────────────────────────────────────
@@ -331,13 +361,16 @@ export const seasonCalendarRouter = router({
   // ─── Calendar event mutations ───────────────────────────────────────────────
 
   /**
-   * Creates a calendar event (milestone) and triggers an async Google Calendar sync.
+   * Creates a calendar event (milestone), with its functions and the people it is shared with, in one
+   * transaction (#256), and triggers an async Google Calendar sync.
    *
    * @auth season_calendar:update
-   * @input CalendarEventCreateInputSchema
+   * @input CalendarEventCreateInputSchema — the event, `grantUserIds?` (people to share it with),
+   *   `confirmHidesFromCaller?`
    * @output The created CalendarEvent
    * @throws PRECONDITION_REQUIRED when the caller could not see the event once saved, unless
    *   `confirmHidesFromCaller` (#199)
+   * @throws BAD_REQUEST when a person to share with has no access to the calendar's brand
    */
   createMilestone: protectedProcedure
     .use(requirePermission('season_calendar:update'))
@@ -350,8 +383,10 @@ export const seasonCalendarRouter = router({
 
       // Confirmed: nothing left to check (#199).
       const saverSees = input.confirmHidesFromCaller ? undefined : await callerEventVisibility(ctx);
-      const result = await createMilestone(input, group.calendarId, ctx, saverSees);
-      sseStore.pushToAll({ type: 'calendar-updated', seasonId: group.calendar.seasonId });
+      const { event: result, ...shares } = await createMilestone(
+        input, { calendarId: group.calendarId, brandId: group.calendar.brandId }, ctx, saverSees
+      );
+      // Not awaited: the change notice resolves an audience the answer need not wait for.
       notifyCalendarChange(ctx.prisma, {
         eventId: result.id,
         actorId: ctx.session.user.id,
@@ -360,23 +395,30 @@ export const seasonCalendarRouter = router({
         calendarId: group.calendarId,
         eventKey: 'CALENDAR_CREATE',
       }).catch(err => ctx.logger.error(err, 'calendar notification failed on create'));
-      void requestGoogleSync(ctx.prisma, ctx.logger, group.calendarId, [result.id]);
-      await logAudit(ctx, { action: 'CALENDAR_EVENT_CREATE', targetType: 'CalendarEvent', targetId: result.id, result: 'SUCCESS', metadata: { calendarId: group.calendarId, planningGroupId: input.planningGroupId, title: result.title, visibilityFunctionIds: [...input.visibilityFunctionIds].sort(), confirmedHidesFromCaller: input.confirmHidesFromCaller ? true : undefined } });
+      await afterCommit(ctx, 'createMilestone', [
+        () => sseStore.pushToAll({ type: 'calendar-updated', seasonId: group.calendar.seasonId }),
+        () => void requestGoogleSync(ctx.prisma, ctx.logger, group.calendarId, [result.id]),
+        () => notifyShareChanges(ctx, { id: result.id, title: result.title, brandId: group.calendar.brandId }, shares),
+      ]);
       return result;
     }),
 
   /**
-   * Updates a calendar event and triggers an async Google Calendar sync.
+   * Updates a calendar event, its functions and its personal shares in one transaction (#256), and
+   * triggers an async Google Calendar sync.
    *
    * @auth season_calendar:update
    * @input CalendarEventUpdateInputSchema — { id, data: Partial<CalendarEventBase>, expected,
-   *   confirmHidesFromCaller? }. `expected`: the dates the client based the write on
-   *   (`EventDatesExpectedSchema`); CONFLICT when the event no longer holds them
+   *   grantUserIds?, revokeUserIds?, confirmHidesFromCaller? }. `expected`: the dates the client based
+   *   the write on (`EventDatesExpectedSchema`); CONFLICT when the event no longer holds them. The share
+   *   lists are what the dialog changed; a person in both is BAD_REQUEST
    * @output Updated CalendarEvent
-   * @throws PRECONDITION_REQUIRED when new `visibilityFunctionIds` would hide the event from the
-   *   caller, unless `confirmHidesFromCaller` (#199)
+   * @throws PRECONDITION_REQUIRED when new `visibilityFunctionIds` or the shares would hide the event
+   *   from the caller, unless `confirmHidesFromCaller` (#199)
    * @throws PRECONDITION_FAILED when `phaseId` is set, changed or cleared in a frozen planning group
-   *   (from the freeze on, #110), or when a locked field of a frozen phase event past its deadline changes
+   *   (from the freeze on, #110), when a locked field of a frozen phase event past its deadline changes,
+   *   or when a share would change who an event with no function reaches (ADR-041)
+   * @throws BAD_REQUEST when a person to share with has no access to the event's brand
    */
   updateMilestone: protectedProcedure
     .use(requirePermission('season_calendar:update'))
@@ -385,7 +427,6 @@ export const seasonCalendarRouter = router({
     .mutation(async ({ input, ctx }) => {
       const event = await resolveEventBrandAccess(ctx, input.id, {
         planningGroup: { select: { frozenAt: true } },
-        visibilities: { select: { functionId: true } },
       });
       if (event.cancelledAt) {
         throw new TRPCError({ code: 'CONFLICT', message: 'Evento annullato: è di sola lettura. Un admin deve ripristinarlo prima di modificarlo.' });
@@ -417,25 +458,17 @@ export const seasonCalendarRouter = router({
         });
       }
 
-      // Conditional on the dates the client read and based this write on.
+      // Conditional on the dates the client read and based this write on; the event, its functions,
+      // its shares and its audit rows in one transaction (#256).
       // Confirmed: nothing left to check (#199).
       const saverSees = input.confirmHidesFromCaller ? undefined : await callerEventVisibility(ctx);
-      const result = await updateMilestone(input.id, input.data, ctx, datesFromExpected(input.expected), saverSees);
+      const { event: result, ...shares } = await updateMilestone(input.id, input.data, ctx, datesFromExpected(input.expected), {
+        shares: { grant: input.grantUserIds ?? [], revoke: input.revokeUserIds ?? [] },
+        saverSees,
+        confirmHidesFromCaller: input.confirmHidesFromCaller,
+      });
 
-      // Sorted, so a list sent in another order is no change.
-      const oldFunctionIds = event.visibilities.map(v => v.functionId).sort();
-      const newFunctionIds = input.data.visibilityFunctionIds ? [...input.data.visibilityFunctionIds].sort() : oldFunctionIds;
-      const before: Record<MilestoneUpdateField, unknown> = { ...event, visibilityFunctionIds: oldFunctionIds };
-      const after: Record<MilestoneUpdateField, unknown> = { ...result, visibilityFunctionIds: newFunctionIds };
-      // A Date compares as its ISO string.
-      const changed = (field: MilestoneUpdateField) => JSON.stringify(before[field]) !== JSON.stringify(after[field]);
-      const dateChanged = changed('startAt') || changed('endAt');
-      // `Object.keys` widens the keys to string; they are those of UPDATE_AUDIT_LABELS.
-      const changedFields = (Object.keys(UPDATE_AUDIT_LABELS) as MilestoneUpdateField[])
-        .filter(field => changed(field))
-        .flatMap(field => UPDATE_AUDIT_LABELS[field] ?? []);
-
-      sseStore.pushToAll({ type: 'calendar-updated', seasonId: event.calendar.seasonId });
+      // Not awaited: the change notice resolves an audience the answer need not wait for.
       notifyCalendarChange(ctx.prisma, {
         eventId: input.id,
         actorId: ctx.session.user.id,
@@ -444,33 +477,11 @@ export const seasonCalendarRouter = router({
         calendarId: event.calendarId,
         eventKey: 'CALENDAR_UPDATE',
       }).catch(err => ctx.logger.error(err, 'calendar notification failed on update'));
-      void requestGoogleSync(ctx.prisma, ctx.logger, event.calendarId, [input.id]);
-      await logAudit(ctx, {
-        action: 'CALENDAR_EVENT_UPDATE', targetType: 'CalendarEvent', targetId: input.id, result: 'SUCCESS',
-        // Conditional values, not conditional keys — a spread hides the key names from
-        // `AuditMetadata`. `undefined` is dropped by the sanitizer, so the row is unchanged.
-        metadata: {
-          title: result.title, calendarId: event.calendarId,
-          oldStartAt: dateChanged ? event.startAt.toISOString() : undefined,
-          newStartAt: dateChanged ? result.startAt.toISOString() : undefined,
-          oldEndAt: dateChanged ? event.endAt?.toISOString() ?? null : undefined,
-          newEndAt: dateChanged ? result.endAt?.toISOString() ?? null : undefined,
-          allDay: dateChanged ? result.allDay : undefined,
-          // The kind the old dates had: without it the digest would have to infer it from the
-          // label in `changedFields`, which is display text.
-          oldAllDay: changed('allDay') ? event.allDay : undefined,
-          changedFields: changedFields.length > 0 ? changedFields : undefined,
-          oldTitle: changed('title') ? event.title : undefined,
-          oldPhaseId: changed('phaseId') ? event.phaseId : undefined,
-          newPhaseId: changed('phaseId') ? result.phaseId : undefined,
-          oldCalendarDaysRelevance: changed('calendarDaysRelevance') ? event.calendarDaysRelevance : undefined,
-          newCalendarDaysRelevance: changed('calendarDaysRelevance') ? result.calendarDaysRelevance : undefined,
-          oldVisibilityFunctionIds: changed('visibilityFunctionIds') ? oldFunctionIds : undefined,
-          newVisibilityFunctionIds: changed('visibilityFunctionIds') ? newFunctionIds : undefined,
-          // Only a save that sent functions can have been asked about (#199).
-          confirmedHidesFromCaller: input.confirmHidesFromCaller && input.data.visibilityFunctionIds ? true : undefined,
-        },
-      });
+      await afterCommit(ctx, 'updateMilestone', [
+        () => sseStore.pushToAll({ type: 'calendar-updated', seasonId: event.calendar.seasonId }),
+        () => void requestGoogleSync(ctx.prisma, ctx.logger, event.calendarId, [input.id]),
+        () => notifyShareChanges(ctx, { id: input.id, title: result.title, brandId: event.calendar.brandId }, shares),
+      ]);
       return result;
     }),
 
@@ -1059,220 +1070,54 @@ export const seasonCalendarRouter = router({
     }),
 
   /**
-   * Lists the candidate pool for `grantUserVisibility`'s picker: active users with access to the
-   * event's brand (admins included), each flagged with whether they already have an explicit
-   * grant. Deliberately not "every user" — the picker must never offer a name that
-   * `grantUserVisibility` would then reject. Someone already in the event's audience
-   * (`resolveEventAudience`: through a team holding one of its functions and its brand) is left out
-   * unless explicitly granted, so the grant stays revocable; an admin outside it stays, since a
-   * grant is what brings them the event's notifications. An event with no visibility row at all
-   * reaches the whole brand and takes no person: nobody is offered (ADR-041).
+   * The share picker of the event dialog (#256): who the dialog may share the event with as it stands —
+   * its planning group and its draft functions, before the save, at creation too. Active users with
+   * access to the group's brand (admins included), each flagged when the event (`eventId`, when editing)
+   * is already shared with them. Someone the draft functions already reach — a team holding one of them
+   * and the brand (ADR-041) — is left out unless already shared with, so the share stays revocable; an
+   * admin outside stays, since a share is what brings them the event's notices. With no draft function
+   * and no share the event reaches the whole brand and takes no person: nobody is offered.
    *
-   * @auth season_calendar:read
-   * @input { eventId }
+   * @auth season_calendar:update — the permission of the save it serves
+   * @input { planningGroupId, visibilityFunctionIds, eventId? }
    * @output Array of { id, username, firstName, lastName, alreadyGranted }
+   * @throws BAD_REQUEST when `eventId` is not an event of the group, or a draft function is inactive and
+   *   not already on the event (an added function must be active, as in `updateMilestone`)
    */
   listGrantCandidates: protectedProcedure
-    .use(requirePermission('season_calendar:read'))
-    .input(z.object({ eventId: z.uuid() }))
+    .use(requirePermission('season_calendar:update'))
+    // Rule 5: read only by the event dialog's save (`createMilestone`, `updateMilestone`), so it takes that
+    // save's permission; with draft functions a reader could otherwise list whom any function reaches.
+    .input(z.object({ planningGroupId: z.uuid(), visibilityFunctionIds: z.array(z.uuid()), eventId: z.uuid().optional() }))
     .query(async ({ input, ctx }) => {
-      const event = await resolveEventBrandAccess(ctx, input.eventId, {
-        userVisibilities: { select: { userId: true } },
-        visibilities: { select: { functionId: true }, take: 1 },
-      });
-
-      // An event with no visibility row at all takes no person (`grantUserVisibility`).
-      const takesNewPeople = event.visibilities.length > 0 || event.userVisibilities.length > 0;
-      const [candidates, audience] = await Promise.all([
-        listUsersWithBrandAccess(event.calendar.brandId, ctx.prisma),
-        takesNewPeople ? resolveEventAudienceOne(input.eventId, ctx.prisma) : [],
-      ]);
-      const grantedIds = new Set(event.userVisibilities.map(v => v.userId));
-      const seesAlready = new Set(audience);
-      return candidates
-        .filter(u => grantedIds.has(u.id) || (takesNewPeople && !seesAlready.has(u.id)))
-        .map(u => ({ ...u, alreadyGranted: grantedIds.has(u.id) }));
-    }),
-
-  /**
-   * Grants one or more users explicit visibility on a calendar event — the escape hatch for
-   * sharing an event with someone outside the functions it's already visible to, without
-   * widening those functions or moving the person into a different team.
-   *
-   * Brand is still a hard boundary: every recipient must already have access to the event's
-   * brand via team membership (or be an admin), otherwise the notification this sends
-   * ("Hai accesso all'evento X") would be false — the recipient couldn't actually find the
-   * event in `listMilestones`. Validated as a check-then-act inside the same transaction as
-   * the grant itself.
-   *
-   * An event with no visibility row at all reaches the whole brand: it takes no person
-   * (PRECONDITION_FAILED) until it has a function, since a first per-person row would narrow it
-   * (ADR-041).
-   *
-   * Sends an in-app notification to each newly visible user.
-   *
-   * @auth season_calendar:update
-   * @input CalendarEventUserVisibilityInputSchema
-   * @output { ok: true }
-   */
-  grantUserVisibility: protectedProcedure
-    .use(requirePermission('season_calendar:update'))
-    .use(withRateLimit('companyStructureMutations'))
-    .input(CalendarEventUserVisibilityInputSchema)
-    .mutation(async ({ input, ctx }) => {
-      const event = await resolveEventBrandAccess(ctx, input.eventId);
-
-      const created = await ctx.prisma.$transaction(async tx => {
-        // With no visibility row at all the event reaches the whole brand; a first per-person row
-        // would narrow it to that person.
-        if (
-          !(await hasFunctionVisibility(tx, input.eventId))
-          && (await tx.calendarEventUserVisibility.count({ where: { eventId: input.eventId } })) === 0
-        ) {
-          throw new TRPCError({
-            code: 'PRECONDITION_FAILED',
-            message: "L'evento non ha funzioni ed è già visibile a tutto il brand: assegnagli una funzione prima di condividerlo con singole persone",
-          });
-        }
-        const accessMap = await resolveBrandAccess(input.userIds, tx);
-        const rejectedIds = input.userIds.filter(uid => {
-          const access = accessMap.get(uid);
-          return access === undefined || (access !== null && !access.has(event.calendar.brandId));
-        });
-        if (rejectedIds.length > 0) {
-          const rejectedUsers = await tx.user.findMany({
-            where: { id: { in: rejectedIds } },
-            select: PERSON_REFERENCE_SELECT,
-          });
-          throw new TRPCError({
-            code: 'BAD_REQUEST',
-            message: `Utenti senza accesso al brand dell'evento: ${rejectedUsers.map(u => u.username).join(', ')}`,
-          });
-        }
-
-        // Only the shares really created are recorded (#222): an existing one is skipped by the insert.
-        // Sorted, so two overlapping grants take the rows' locks in the same order.
-        const rows = await tx.calendarEventUserVisibility.createManyAndReturn({
-          data: [...new Set(input.userIds)].sort().map(userId => ({
-            eventId: input.eventId,
-            userId,
-            grantedBy: ctx.session.user.id,
-          })),
-          skipDuplicates: true,
-          select: { userId: true },
-        });
-        for (const { userId } of rows) {
-          await logAudit(ctx, {
-            action: 'CALENDAR_EVENT_USER_VISIBILITY_GRANTED',
-            targetType: 'CalendarEventUserVisibility',
-            targetId: `${input.eventId}:${userId}`,
-            result: 'SUCCESS',
-            metadata: { eventId: input.eventId, userId },
-          }, { tx });
-        }
-        return rows;
-      }, { timeout: 15000 });
-
-      await Promise.all(
-        created.map(({ userId }) =>
-          createNotification(ctx.prisma, {
-            userId,
-            category: 'USER_ACTION',
-            title: 'Accesso evento concesso',
-            message: `Hai accesso all'evento "${event.title}"`,
-            link: calendarLink({ eventId: input.eventId }),
-            data: { eventId: input.eventId },
+      const group = await resolvePlanningGroupBrandAccess(ctx, input.planningGroupId);
+      const brandId = group.calendar.brandId;
+      const event = input.eventId
+        ? await resolveEventBrandAccess(ctx, input.eventId, {
+            userVisibilities: { select: { userId: true } },
+            visibilities: { select: { functionId: true } },
           })
-        )
-      );
-
-      return { ok: true };
-    }),
-
-  /**
-   * Revokes explicit visibility on a calendar event for one or more users.
-   *
-   * Notifies each removed user who no longer reads the event; one still reading it through a team
-   * holding one of its functions, or an admin, is not told.
-   *
-   * @auth season_calendar:update
-   * @input CalendarEventUserVisibilityRevokeInputSchema — { eventId, userIds, confirmHidesFromCaller? }
-   * @output { ok: true }
-   * @throws PRECONDITION_REQUIRED when the caller revokes their own grant and could then no longer
-   *   see the event, unless `confirmHidesFromCaller` (#199)
-   */
-  revokeUserVisibility: protectedProcedure
-    .use(requirePermission('season_calendar:update'))
-    .use(withRateLimit('companyStructureMutations'))
-    .input(CalendarEventUserVisibilityRevokeInputSchema)
-    .mutation(async ({ input, ctx }) => {
-      const event = await resolveEventBrandAccess(ctx, input.eventId);
-
-      // Only revoking one's own grant can take the event away from the caller; confirmed, nothing to check.
-      const saverSees = input.userIds.includes(ctx.session.user.id) && !input.confirmHidesFromCaller
-        ? await callerEventVisibility(ctx)
-        : undefined;
-      const removed = await ctx.prisma.$transaction(async tx => {
-        // With no function, the event's per-person rows keep it from the whole brand: not the last one.
-        let personOnly = !(await hasFunctionVisibility(tx, input.eventId));
-        if (personOnly) {
-          // Row lock (CLAUDE.md "Raw SQL" exception, `FOR NO KEY UPDATE`): two revokes of the last two
-          // rows would each still see the other's and both commit, leaving none. Re-read under it: a
-          // save may have given the event a function meanwhile.
-          await tx.$executeRaw`SELECT 1 FROM calendar_events WHERE id = ${input.eventId} FOR NO KEY UPDATE`;
-          personOnly = !(await hasFunctionVisibility(tx, input.eventId));
-        }
-        // Only the shares really removed are recorded (#222): one delete per person, whose count is
-        // exact also against a concurrent revoke; sorted, so two revokes lock rows in the same order.
-        const removedIds: string[] = [];
-        for (const userId of [...new Set(input.userIds)].sort()) {
-          const { count } = await tx.calendarEventUserVisibility.deleteMany({ where: { eventId: input.eventId, userId } });
-          if (count === 0) continue;
-          removedIds.push(userId);
-          await logAudit(ctx, {
-            action: 'CALENDAR_EVENT_USER_VISIBILITY_REVOKED',
-            targetType: 'CalendarEventUserVisibility',
-            targetId: `${input.eventId}:${userId}`,
-            result: 'SUCCESS',
-            // The confirmation is about the caller's own grant, not the others revoked with it.
-            metadata: { eventId: input.eventId, userId, confirmedHidesFromCaller: input.confirmHidesFromCaller && userId === ctx.session.user.id ? true : undefined },
-          }, { tx });
-        }
-        if (personOnly && (await tx.calendarEventUserVisibility.count({ where: { eventId: input.eventId } })) === 0) {
-          throw new TRPCError({
-            code: 'PRECONDITION_FAILED',
-            message: "L'evento non ha funzioni: togliendo l'ultima condivisione diventerebbe visibile a tutto il brand. Assegnagli prima una funzione",
-          });
-        }
-        if (saverSees) await refuseIfHiddenFromSaver(tx, input.eventId, saverSees);
-        return removedIds;
-      }, { timeout: 15000 });
-
-      // Only who read it through the share and no longer does: brand access (admins read every
-      // event, `null`), and not through a team holding one of its functions.
-      if (removed.length > 0) {
-        const [audience, access] = await Promise.all([
-          resolveEventAudienceOne(input.eventId, ctx.prisma),
-          resolveBrandAccess(removed, ctx.prisma),
-        ]);
-        const stillReads = new Set(audience);
-        const lostAccess = removed.filter(userId => {
-          const brands = access.get(userId);
-          return brands !== null && hasBrandAccess(brands, event.calendar.brandId) && !stillReads.has(userId);
-        });
-        await Promise.all(
-          lostAccess.map(userId =>
-            createNotification(ctx.prisma, {
-              userId,
-              category: 'USER_ACTION',
-              title: 'Accesso evento revocato',
-              message: `Hai perso accesso all'evento "${event.title}"`,
-              data: { eventId: input.eventId },
-            })
-          )
-        );
+        : null;
+      if (event && event.planningGroupId !== input.planningGroupId) {
+        throw new TRPCError({ code: 'BAD_REQUEST', message: "L'evento non appartiene a questo gruppo di pianificazione" });
       }
-
-      return { ok: true };
+      const draft = [...new Set(input.visibilityFunctionIds)];
+      const held = new Set(event?.visibilities.map(v => v.functionId));
+      const added = draft.filter(id => !held.has(id));
+      const grantedIds = new Set(event?.userVisibilities.map(v => v.userId));
+      // With no function and no share the event reaches the whole brand: a first share would narrow it.
+      const takesNewPeople = draft.length > 0 || grantedIds.size > 0;
+      if (!takesNewPeople) return [];
+      const [activeAdded, candidates, reached] = await Promise.all([
+        added.length > 0 ? ctx.prisma.companyFunction.count({ where: { id: { in: added }, isActive: true } }) : 0,
+        listUsersWithBrandAccess(brandId, ctx.prisma),
+        usersReachedByFunctions(draft, brandId, ctx.prisma),
+      ]);
+      if (activeAdded !== added.length) {
+        throw new TRPCError({ code: 'BAD_REQUEST', message: 'Una delle funzioni scelte non è attiva' });
+      }
+      return candidates
+        .filter(u => grantedIds.has(u.id) || !reached.has(u.id))
+        .map(u => ({ ...u, alreadyGranted: grantedIds.has(u.id) }));
     }),
 });
