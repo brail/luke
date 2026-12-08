@@ -2,16 +2,19 @@
  * Local access to an account: the LOCAL identity a password lives on, and the reset link that sets
  * that password.
  *
- * Two callers, with rules of their own:
+ * Three callers, with rules of their own:
  * - `users.forceLocalAccess` gives an account that signs in through LDAP or OIDC a local path, and
  *   emails the link;
  * - `db:grant-local-access` (`scripts/grant-local-access.ts`) recovers an administrator when nobody
- *   can sign in, from a shell in the API container, and prints the link.
+ *   can sign in, from a shell in the API container, and prints the link;
+ * - `users.update` with a password, for an account that signs in locally but has no LOCAL identity
+ *   yet (the seeded administrator): the administrator sets the password directly.
  *
  * What they share is here, and only that: making sure the LOCAL identity exists, under the current
  * username, and — for the command — issuing the link in the same transaction as its audit row.
- * Neither writes a password: the credential is created when the link is used (reset consume), so a
- * credential row means a person set the password.
+ * The first two write no password: the credential is created when the link is used (reset consume).
+ * A credential row means a person set the password — the account's owner through a link, or an
+ * administrator through `users.update`.
  */
 
 import { hasPermission } from '@luke/core';

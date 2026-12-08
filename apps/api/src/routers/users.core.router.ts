@@ -25,9 +25,17 @@ import { getOnlineUserIds, updatePresence } from '../lib/presenceStore';
 import { withRateLimit } from '../lib/ratelimit';
 import { revokingTransaction } from '../lib/sessionRevocation';
 import { router, protectedProcedure, selfProcedure } from '../lib/trpc';
+import { LocalAccessRefused, prepareLocalIdentityLocked } from '../services/localAccess.service';
 import { assertPasswordMeetsPolicy } from '../services/passwordPolicy.service';
 import { refuseIfLastPersonOnEvents } from '../services/seasonCalendar.service';
 import { deleteUserHandler } from '../services/users.service';
+
+/** A password set on an account whose LOCAL identity is filed under another username (#229). */
+const LOCAL_IDENTITY_MISFILED =
+  "L'accesso locale di questo utente è registrato con un altro username: ripristinalo prima di impostare la password";
+/** A first password on an account whose username another account's LOCAL identity holds. */
+const LOCAL_IDENTITY_TAKEN =
+  "Un accesso locale di un altro account usa già lo username di questo utente: va prima liberato dall'amministratore di sistema.";
 
 export const usersCoreRouter = router({
   /**
@@ -312,15 +320,11 @@ export const usersCoreRouter = router({
         });
       }
 
-      if (existingUser.identities.length === 0) {
-        throw new TRPCError({
-          code: 'INTERNAL_SERVER_ERROR',
-          message: 'User has no identity record — data integrity error',
-        });
-      }
-      // `existingUser` may hold more than one identity (e.g. after `forceLocalAccess` granted a
-      // LOCAL identity alongside an existing LDAP one) — `resolveEffectiveProvider` picks the
-      // external one deterministically instead of trusting an arbitrary/unordered `identities[0]`.
+      // No identity at all is a valid state: the seeded administrator has none until its first
+      // password (`resolveEffectiveProvider([])` is LOCAL). `existingUser` may hold more than one
+      // identity (e.g. after `forceLocalAccess` granted a LOCAL identity alongside an existing LDAP
+      // one) — `resolveEffectiveProvider` picks the external one deterministically instead of
+      // trusting an arbitrary/unordered `identities[0]`.
       const lockedFields = getLockedFields(resolveEffectiveProvider(existingUser.identities));
       const attemptedLockedFields = Object.keys(updateData).filter(field =>
         lockedFields.includes(field as LockedFields)
@@ -524,20 +528,33 @@ export const usersCoreRouter = router({
           }
 
           // The guard above + `getLockedFields`/`resolveEffectiveProvider` guarantee that, if we
-          // get here with `passwordHash` set, the user has no external identity — but look up the
-          // LOCAL identity explicitly rather than indexing `identities[0]`, since that assumption
-          // no longer holds for every user (see `resolveEffectiveProvider`).
+          // get here with `passwordHash` set, the account signs in locally: its LOCAL identity, or none
+          // at all (the seeded administrator). Read under the row lock, not from `existingUser`: a
+          // revocation may have removed it since. Created when missing, and the credential created
+          // when the identity has none yet (a forced local access writes none), as a reset does.
           if (passwordHash !== undefined) {
-            const localIdentity = existingUser.identities.find(i => i.provider === 'LOCAL');
-            if (!localIdentity) {
-              throw new TRPCError({
-                code: 'INTERNAL_SERVER_ERROR',
-                message: 'User has no LOCAL identity record — data integrity error',
-              });
+            try {
+              await prepareLocalIdentityLocked(tx, id);
+            } catch (err) {
+              if (err instanceof LocalAccessRefused) {
+                throw new TRPCError({ code: 'PRECONDITION_FAILED', message: LOCAL_IDENTITY_MISFILED, cause: err });
+              }
+              // Another account's LOCAL identity holds this username, left there by a rename before 3.1:
+              // not the rename conflict the outer catch answers. Logged with the ids to resolve it.
+              if (isUniqueViolation(err, 'identities_provider_providerId_key')) {
+                ctx.logger.warn({ userId: id, username: current.username }, 'users.update: a LOCAL identity of another account holds the username');
+                throw new TRPCError({ code: 'PRECONDITION_FAILED', message: LOCAL_IDENTITY_TAKEN, cause: err });
+              }
+              throw err;
             }
-            await tx.localCredential.update({
+            const localIdentity = await tx.identity.findFirstOrThrow({
+              where: { userId: id, provider: 'LOCAL' },
+              select: { id: true },
+            });
+            await tx.localCredential.upsert({
               where: { identityId: localIdentity.id },
-              data: { passwordHash, updatedAt: new Date() },
+              create: { identityId: localIdentity.id, passwordHash },
+              update: { passwordHash, updatedAt: new Date() },
             });
           }
 
@@ -573,6 +590,11 @@ export const usersCoreRouter = router({
           // order: the user row, then its links — see `issueUserToken`).
           if (emailChanged) {
             await revokeUserLinks(tx, id);
+          }
+          // A reset link mailed before the administrator set this password must not undo it. Reset
+          // links only: a kept address keeps its verification links.
+          if (passwordHash !== undefined) {
+            await tx.userToken.deleteMany({ where: { userId: id, type: 'RESET' } });
           }
 
           // In the transaction: an access change is never saved without its row.

@@ -1,14 +1,15 @@
 /**
  * `auth.requestPasswordReset` answers at once and issues the link in the background, so neither its
  * answer nor its time depends on whether the address has an account; a per-address bucket limits
- * how often one address is asked for, from any IP. A reset, or a password change from the profile,
- * makes the account's other reset links stop working.
+ * how often one address is asked for, from any IP. A reset, a password change from the profile, or a
+ * password set by an administrator makes the account's other reset links stop working.
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { PrismaClient } from '@luke/db';
 
+import { seedAdminUser } from '../prisma/seed';
 import * as auditLog from '../src/lib/auditLog';
 import { backgroundWorkIdle } from '../src/lib/backgroundWork';
 import { issueUserToken } from '../src/lib/emailHelpers';
@@ -17,6 +18,7 @@ import { rateLimitStore } from '../src/lib/ratelimit';
 import { appRouter } from '../src/routers/index';
 
 import {
+  createCallerAs,
   createCallerWithSession,
   createTestContext,
   createTestUser,
@@ -51,6 +53,10 @@ function publicCaller(logger = createSilentLogger()) {
 
 const request = (email: string) => publicCaller().auth.requestPasswordReset({ email });
 const resetLinks = (userId: string) => prisma.userToken.count({ where: { userId, type: 'RESET' } });
+const tokenTypes = async (userId: string) =>
+  (await prisma.userToken.findMany({ where: { userId }, select: { type: true } })).map(t => t.type).sort();
+const issue = (userId: string, type: 'RESET' | 'VERIFY') =>
+  prisma.$transaction(tx => issueUserToken(tx, userId, type, { revokePrevious: false }));
 
 describe('the answer does not wait for the link', () => {
   it('answers while the issue is still blocked, and the link follows', async () => {
@@ -125,6 +131,9 @@ describe('the per-address bucket', () => {
     await request(email);
     await request(email.toUpperCase());
     await request(` ${email} `);
+    // The accepted requests record themselves in the background: drained first, so the refusal's
+    // row is the newest one.
+    await backgroundWorkIdle();
     await expect(request(email)).rejects.toMatchObject({ code: 'TOO_MANY_REQUESTS' });
 
     // Refused before any lookup: the row names no account.
@@ -143,8 +152,6 @@ describe('a password change from the profile', () => {
       newPassword: NEW_PASSWORD,
       confirmNewPassword: NEW_PASSWORD,
     });
-  const tokenTypes = async (userId: string) =>
-    (await prisma.userToken.findMany({ where: { userId }, select: { type: true } })).map(t => t.type).sort();
 
   it('ends the pending reset links, and leaves the verification links', async () => {
     const { user, session } = await createTestUser('editor');
@@ -161,6 +168,64 @@ describe('a password change from the profile', () => {
     await prisma.$transaction(tx => issueUserToken(tx, user.id, 'RESET', { revokePrevious: false }));
 
     await expect(change(session, 'Wrong-Passw0rd!')).rejects.toMatchObject({ code: 'UNAUTHORIZED' });
+
+    expect(await tokenTypes(user.id)).toEqual(['RESET']);
+  });
+});
+
+describe('a password set by an administrator', () => {
+  it('ends the pending reset links, and leaves the verification links', async () => {
+    const { user } = await createTestUser('editor');
+    await issue(user.id, 'RESET');
+    await issue(user.id, 'VERIFY');
+
+    await (await createCallerAs('admin')).users.update({ id: user.id, password: NEW_PASSWORD });
+
+    expect(await tokenTypes(user.id)).toEqual(['VERIFY']);
+  });
+
+  it.each([
+    ['the seeded administrator, who has no LOCAL identity yet', 'seeded'],
+    ['an account whose LOCAL identity has no credential yet', 'forced'],
+  ] as const)('sets a first password on %s, and it signs in', async (_label, kind) => {
+    let userId: string;
+    let username: string;
+    if (kind === 'seeded') {
+      await seedAdminUser(prisma);
+      ({ id: userId, username } = await prisma.user.findUniqueOrThrow({ where: { username: 'admin' } }));
+      expect(await prisma.identity.count({ where: { userId } })).toBe(0);
+    } else {
+      const { user } = await createTestUser('editor');
+      await prisma.localCredential.deleteMany({ where: { identity: { userId: user.id } } });
+      ({ id: userId, username } = user);
+    }
+    await issue(userId, 'RESET');
+
+    await (await createCallerAs('admin')).users.update({ id: userId, password: NEW_PASSWORD });
+
+    expect(await resetLinks(userId)).toBe(0);
+    await expect(
+      appRouter.createCaller(createTestContext(null)).auth.login({ username, password: NEW_PASSWORD })
+    ).resolves.toMatchObject({ user: { id: userId } });
+  });
+
+  it("refuses a first password when another account's LOCAL identity holds the username", async () => {
+    const { user } = await createTestUser('editor');
+    const { user: other } = await createTestUser('editor');
+    await prisma.identity.deleteMany({ where: { userId: user.id } });
+    await prisma.identity.updateMany({ where: { userId: other.id, provider: 'LOCAL' }, data: { providerId: user.username } });
+
+    await expect(
+      (await createCallerAs('admin')).users.update({ id: user.id, password: NEW_PASSWORD })
+    ).rejects.toMatchObject({ code: 'PRECONDITION_FAILED' });
+    expect(await prisma.identity.count({ where: { userId: user.id } })).toBe(0);
+  });
+
+  it('keeps them on an update that sets no password', async () => {
+    const { user } = await createTestUser('editor');
+    await issue(user.id, 'RESET');
+
+    await (await createCallerAs('admin')).users.update({ id: user.id, firstName: 'Renamed' });
 
     expect(await tokenTypes(user.id)).toEqual(['RESET']);
   });

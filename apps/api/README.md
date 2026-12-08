@@ -310,8 +310,9 @@ with bodies built in code.
   `{app.baseUrl}/auth/reset?token=…` works once, for 30 minutes; using it sets
   the password (creating the local credential if the account has none), signs
   out every session and makes any other reset link of the account stop working,
-  as a password change from the profile does. A new request, or an admin's
-  forced local access, revokes the earlier links: only the newest works.
+  as a password change from the profile, or by an administrator, does. A new
+  request, or an admin's forced local access, revokes the earlier links: only the
+  newest works.
 - **Email verification** — any active account with a real, unverified address
   can get a link: a signed-in user for their own address
   (`auth.requestEmailVerification`), an administrator for any user
