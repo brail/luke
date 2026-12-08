@@ -160,7 +160,10 @@ nobody a password: that is what the command below is for.
 
 When no administrator can sign in, `db:grant-local-access` issues a single-use
 password-reset link for one named administrator, from a shell in the API
-container:
+container. It is also how a new installation gets its first password: the seed
+creates the `admin` account with no password. On a new installation `app.baseUrl`
+still holds `http://localhost:3000`: set it first, or open the printed path on the
+installation's own HTTPS address.
 
 ```bash
 node dist-scripts/scripts/grant-local-access.js --username <administrator> --dry-run
@@ -194,9 +197,10 @@ in-app — best effort: muted for whoever turned the category off, and a failed
 notification is only reported on standard error.
 
 What it never does: create an administrator, change a role, reactivate, approve
-or verify. It refuses an unknown username, a non-administrator, a deactivated
-account, and a LOCAL identity it cannot use (left under an old username by a
-rename, or belonging to another account). An account pending approval, or with
+or verify; the seed does not reactivate an account either. It refuses an unknown
+username, a non-administrator, a deactivated account, and a LOCAL identity it
+cannot use (left under an old username by a rename, or belonging to another
+account). An account pending approval, or with
 an unverified email while `auth.requireEmailVerification` is on, is refused
 unless `--anyway` is given; the link is then issued, but the sign-in keeps being
 refused until that state is changed. A deactivated account must be reactivated
@@ -762,7 +766,7 @@ guard (`db:nav-reset` refuses to run in production).
 | `db:complete-stranded-rows` | `complete-stranded-rows.ts` | Closes collection rows left open on a deactivated phase |
 | `db:harden-google-acl` | `harden-google-calendar-acl.ts` | Runs one Google Calendar reader reconcile now (the API also runs it every 10 minutes): readers and the read-only domain rule on every provisioned calendar |
 | `db:migrate-rbac-section-key` | `migrate-rbac-controllo-to-control.ts` | Renames the stored section key `product.controllo` to `product.control` |
-| `db:bootstrap` | `dev-bootstrap.ts` | Development only: resets the database, then seeds the administrator and the base configuration |
+| `db:bootstrap` | `dev-bootstrap.ts` | Development only: resets the database, then seeds the administrator and the base configuration, and prints the link that sets the administrator's password |
 | `db:nav-reset` | `nav-reset.ts` | Development only: restores the "NAV connection just configured" state |
 
 ## NAV Sync

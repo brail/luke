@@ -41,13 +41,21 @@ export const test = base.extend<{ rateLimitHeadroom: void }>({
 });
 
 /**
- * Smoke credentials. The default is the user created by `apps/api/prisma/seed.ts`: it is not
- * a secret (it is in the clear in the versioned seed) and it does not go through AppConfig,
- * because it is a test runner input — the same status as `TEST_DATABASE_URL` on the API side,
- * not application configuration.
+ * Smoke credentials. The username defaults to the administrator `apps/api/prisma/seed.ts` creates; the
+ * password has no default, because the seed sets none (it is chosen through a single-use link). They do
+ * not go through AppConfig: they are test runner inputs — the same status as `TEST_DATABASE_URL` on the
+ * API side, not application configuration.
  */
 export const SMOKE_USERNAME = process.env.E2E_USERNAME ?? 'admin';
-const SMOKE_PASSWORD = process.env.E2E_PASSWORD ?? 'changeme';
+
+/** The smoke user's password. No default; the test fails rather than skips without it. */
+function smokePassword(): string {
+  const password = process.env.E2E_PASSWORD;
+  if (!password) {
+    throw new Error('Set E2E_PASSWORD to the password of the smoke user (apps/web/README.md).');
+  }
+  return password;
+}
 
 /**
  * The logout test's own account: `auth.logout` revokes every session of its user, so the shared
@@ -85,7 +93,7 @@ const CONTEXT_GATE_TITLE = 'Seleziona Contesto';
 export async function login(
   page: Page,
   username: string = SMOKE_USERNAME,
-  password: string = SMOKE_PASSWORD
+  password: string = smokePassword()
 ): Promise<void> {
   await page.goto('/login');
   await page.getByLabel('Username').fill(username);

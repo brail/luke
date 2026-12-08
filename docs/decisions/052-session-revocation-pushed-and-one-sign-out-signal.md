@@ -87,3 +87,12 @@ Rejected alternatives:
   window shows at the 2-minute poll. The owner accepted this on 2026-11-25.
 - A later push of an authorization change (`authz-changed`) will reuse the post-commit step,
   without ending streams.
+
+## Errata
+
+Appended under [ADR-030](030-documentation-architecture-canonical-language-and-historical-records.md); the sections above are unchanged.
+
+- **2026-12-08 — ADR-039's Bootstrap decision and Observed gaps, carried here.** `seedAdminUser` no longer
+  changes an existing account: it creates the administrator only when no account has its username or email,
+  so it reactivates none, and the gap ADR-039 recorded — tokens issued before a deactivation made valid again
+  by a re-run seed — no longer exists.

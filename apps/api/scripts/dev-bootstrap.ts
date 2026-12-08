@@ -6,7 +6,8 @@
  * 2. Full database reset (drop + migrations)
  * 3. Idempotent seed (admin user + base configurations)
  * 4. Post-seed sanity checks
- * 5. Exit code 0 on success, 1 on failure
+ * 5. Single-use link to set the admin password (`db:grant-local-access`): there is no default one
+ * 6. Exit code 0 on success, 1 on failure
  *
  * Prerequisites: docker-compose -f docker-compose.dev.yml up -d
  */
@@ -16,6 +17,7 @@ import { execSync } from 'child_process';
 import { getMasterKey } from '@luke/core/server';
 import { PRISMA_PACKAGE_ROOT } from '@luke/db';
 
+import { runGrantLocalAccess } from './lib/grantLocalAccessCli.js';
 import { createScriptPrismaClient } from './lib/prisma.js';
 
 
@@ -97,12 +99,24 @@ async function bootstrap() {
       throw new Error('Sanity checks failed');
     }
 
+    // 6. The admin has no password: issue its link through the recovery command, warnings included
+    console.log('\n🔑 Admin password link (admin / admin@luke.local):');
+    const exitCode = await runGrantLocalAccess(
+      ['--username', 'admin', '--yes'],
+      {
+        out: line => console.log(line),
+        err: line => console.error(line),
+        interactive: false,
+        ask: () => Promise.resolve(''),
+      },
+      prisma,
+      process.env.DATABASE_URL
+    );
+    if (exitCode !== 0) {
+      throw new Error('Admin password link not issued');
+    }
+
     console.log('\n🎉 Bootstrap completed successfully!\n');
-    console.log('🔑 Admin credentials:');
-    console.log('   Email: admin@luke.local');
-    console.log('   Username: admin');
-    console.log('   Password: changeme');
-    console.log('\n⚠️  IMPORTANT: change the admin password at first login!');
   } catch (error) {
     console.error('\n❌ Bootstrap failed:', error);
     process.exit(1);

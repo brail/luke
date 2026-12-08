@@ -2,8 +2,8 @@
  * Test to validate the idempotency and functionality of the seed
  *
  * Verifies:
- * - seedAdminUser creates admin if it doesn't exist
- * - seedAdminUser is idempotent (no duplication)
+ * - seedAdminUser creates admin if it doesn't exist, with no identity and no password
+ * - seedAdminUser is idempotent (no duplication) and leaves any existing account unchanged
  * - seedAppConfigs creates base configurations
  * - seedAppConfigs is idempotent (no duplication)
  * - No LDAP configuration in the seed
@@ -53,9 +53,27 @@ describe('Bootstrap & Seed', () => {
     expect(admin?.email).toBe('admin@luke.local');
     expect(admin?.role).toBe('admin');
     expect(admin?.isActive).toBe(true);
-    expect(admin?.identities).toHaveLength(1);
-    expect(admin?.identities[0].provider).toBe('LOCAL');
-    expect(admin?.identities[0].localCredential).toBeTruthy();
+    // No default credential: the password is set through a single-use link.
+    expect(admin?.identities).toHaveLength(0);
+  });
+
+  it('seedAdminUser leaves an existing account unchanged: inactive, matched by email only', async () => {
+    const existing = await prisma.user.create({
+      data: {
+        email: 'admin@luke.local',
+        username: 'someone',
+        role: 'admin',
+        timezone: 'Europe/Rome',
+        isActive: false,
+      },
+    });
+
+    await seedAdminUser(prisma);
+
+    expect(await prisma.user.count()).toBe(1);
+    expect(await prisma.user.findUniqueOrThrow({ where: { id: existing.id } })).toEqual(existing);
+    expect(await prisma.identity.count()).toBe(0);
+    expect(await prisma.userToken.count()).toBe(0);
   });
 
   it('seedAdminUser is idempotent', async () => {

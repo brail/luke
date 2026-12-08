@@ -13,6 +13,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { PrismaClient } from '@luke/db';
 
+import { seedAdminUser } from '../prisma/seed';
 import { runGrantLocalAccess, type CommandIo } from '../scripts/lib/grantLocalAccessCli';
 import * as auditLog from '../src/lib/auditLog';
 import * as ldapAuth from '../src/lib/ldapAuth';
@@ -285,4 +286,16 @@ it('end to end: ldap-only, LDAP refusing everyone, the link leads to a local sig
   await confirmPasswordReset(createTestContext(null), { token: printedToken(t.out)!, newPassword: NEW_PASSWORD });
 
   await expect(login()).resolves.toMatchObject({ user: { id: user.id } });
+});
+
+it('the seeded administrator has no password until the link sets one', async () => {
+  await seedAdminUser(prisma);
+  const login = () => appRouter.createCaller(createTestContext(null)).auth.login({ username: 'admin', password: NEW_PASSWORD });
+  await expect(login()).rejects.toMatchObject({ code: 'UNAUTHORIZED' });
+
+  const t = terminal();
+  expect(await run(['--username', 'admin', '--yes'], t.io)).toBe(0);
+  await confirmPasswordReset(createTestContext(null), { token: printedToken(t.out)!, newPassword: NEW_PASSWORD });
+
+  await expect(login()).resolves.toMatchObject({ user: { username: 'admin' } });
 });

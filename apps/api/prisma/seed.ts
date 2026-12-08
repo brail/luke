@@ -3,7 +3,7 @@
  * Creates the admin user and initial configurations
  *
  * Exportable functions for use in bootstrap and tests:
- * - seedAdminUser(prisma): Creates/updates the admin user
+ * - seedAdminUser(prisma): Creates the admin user, with no password
  * - seedAppConfigs(prisma): Creates base configurations (no LDAP)
  */
 
@@ -16,7 +16,6 @@ import { createPrismaClient, type PrismaClient } from '@luke/db';
 
 
 import { getConfigOrDefault, prepareConfigWrite } from '../src/lib/configManager';
-import { hashPassword } from '../src/lib/password';
 
 import { seedCollectionCatalog } from './seeds/collectionCatalog';
 import { seedCompanyStructure } from './seeds/companyStructure';
@@ -28,82 +27,43 @@ import { seedHolidayCountries } from './seeds/holidays';
 const prisma = createPrismaClient();
 
 /**
- * Creates/updates the admin user with a local identity
- * Idempotent function: can be run multiple times without duplication
+ * Creates the admin user, with no LOCAL identity and no password: there is no default credential.
+ * Its password is set through a single-use link from `db:grant-local-access`, which also creates the
+ * identity. An existing account named `admin` or using `admin@luke.local` is left unchanged, whatever
+ * its state: recovering access is that command's job, not the seed's.
+ * Idempotent; a concurrent run that loses the race fails on the unique constraints, writing nothing.
  */
 export async function seedAdminUser(prisma: PrismaClient): Promise<void> {
   console.log('👤 Seeding admin user...');
 
-  // Check whether the admin user already exists
   const existingAdmin = await prisma.user.findFirst({
     where: {
       OR: [{ email: 'admin@luke.local' }, { username: 'admin' }],
     },
+    select: { id: true, username: true },
   });
 
   if (existingAdmin) {
-    console.log('⚠️  Admin user already exists, checking status...');
     console.log(
-      `🔍 Admin user details: ID=${existingAdmin.id}, Email=${existingAdmin.email}, Username=${existingAdmin.username}, Active=${existingAdmin.isActive}`
+      `⚠️  Account exists (ID=${existingAdmin.id}, username=${existingAdmin.username}): left unchanged — recover access with db:grant-local-access`
     );
-
-    // Activate the admin user if it's not active
-    if (!existingAdmin.isActive) {
-      console.log('🔧 Activating admin user...');
-      await prisma.user.update({
-        where: { id: existingAdmin.id },
-        data: { isActive: true },
-      });
-      console.log('✅ Admin user activated');
-    } else {
-      console.log('✅ Admin user already active');
-    }
-  } else {
-    // Hash the admin password using the centralized function
-    const adminPassword = 'changeme';
-    const passwordHash = await hashPassword(adminPassword);
-
-    console.log('🔧 Creating admin user...');
-
-    // Create admin user with local identity in a transaction, in the business zone (ADR-035 §New users)
-    const timezone = await getConfigOrDefault(prisma, 'app.defaultTimezone');
-    const adminUser = await prisma.$transaction(async tx => {
-      // Create user
-      const user = await tx.user.create({
-        data: {
-          email: 'admin@luke.local',
-          username: 'admin',
-          role: 'admin',
-          timezone,
-          isActive: true,
-          emailVerifiedAt: new Date(), // Admin pre-verified
-        },
-      });
-
-      // Create local identity
-      const identity = await tx.identity.create({
-        data: {
-          userId: user.id,
-          provider: 'LOCAL',
-          providerId: 'admin',
-        },
-      });
-
-      // Create local credential
-      await tx.localCredential.create({
-        data: {
-          identityId: identity.id,
-          passwordHash,
-        },
-      });
-
-      return user;
-    });
-
-    console.log(
-      `✅ Admin user created: ${adminUser.email} (ID: ${adminUser.id})`
-    );
+    return;
   }
+
+  // In the business zone (ADR-035 §New users)
+  const timezone = await getConfigOrDefault(prisma, 'app.defaultTimezone');
+  const adminUser = await prisma.user.create({
+    data: {
+      email: 'admin@luke.local',
+      username: 'admin',
+      role: 'admin',
+      timezone,
+      isActive: true,
+      emailVerifiedAt: new Date(), // Admin pre-verified
+    },
+  });
+
+  console.log(`✅ Admin user created without a password: ${adminUser.email} (ID: ${adminUser.id})`);
 }
 
 /**
@@ -559,14 +519,13 @@ async function main() {
 
     // Final log
     console.log('\n🎉 Seed completed successfully!');
-    console.log('\n🔑 Admin credentials:');
-    console.log('   Email: admin@luke.local');
-    console.log('   Username: admin');
-    console.log('   Password: changeme');
+    console.log('\n🔑 A newly created admin (admin@luke.local) has no password: set it through a single-use link:');
+    console.log('   DATABASE_URL=<this database> pnpm --filter @luke/api db:grant-local-access --username admin');
+    console.log('   (in the API container: node dist-scripts/scripts/grant-local-access.js --username admin)');
+    console.log('   The link points at app.baseUrl (http://localhost:3000 unless set).');
     console.log('\n🔐 Generated secrets:');
     console.log('   JWT Secret: derived via HKDF from the master key');
     console.log('   NextAuth Secret: generated and encrypted in AppConfig');
-    console.log('\n⚠️  IMPORTANT: change the admin password at first login!');
     console.log('\n🚀 Next steps:');
     console.log('   1. Start the server: pnpm --filter @luke/api dev');
     console.log('   2. Test the health check: curl http://localhost:3001/healthz');

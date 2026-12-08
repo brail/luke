@@ -49,7 +49,8 @@ docker compose -f docker-compose.dev.yml up -d
 pnpm --filter "@luke/api..." build
 
 # Development only: reset the database, apply the migrations, seed the
-# administrator and the base configuration
+# administrator and the base configuration, and print a single-use link that
+# sets the administrator's password
 pnpm --filter @luke/api db:bootstrap
 
 # Reference data: brands, seasons, company structure, catalog, holidays,
@@ -62,7 +63,9 @@ pnpm dev
 <!-- luke-docs:end:quickstart -->
 
 The frontend serves `http://localhost:3000` and the API `http://localhost:3001`;
-the seeded administrator is `admin` / `changeme`, to change at first login.
+the seeded administrator is `admin`, with no password until that link sets one.
+A plain `db:seed` prints the command that issues it
+(`db:grant-local-access`, see [apps/api/README.md](apps/api/README.md#recovering-administrator-access)).
 The first process that needs it — `db:bootstrap` here, otherwise the API —
 creates the master key `~/.luke/secret.key`: keep it.
 Replacing it is not a supported rotation — it leaves encrypted configuration and
