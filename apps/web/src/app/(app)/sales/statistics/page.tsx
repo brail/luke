@@ -371,7 +371,7 @@ export default function StatisticsPage() {
   };
 
   // Portafoglio sync state
-  const pfNextSync = nextSyncLabel(pfSyncState, 'nav_pf_sales_header', fmt);
+  const pfNextSync = nextSyncLabel(pfSyncState, fmt);
 
   // ── Kimo ─────────────────────────────────────────────────────────────────────
 
@@ -412,7 +412,7 @@ export default function StatisticsPage() {
   };
 
   // Kimo sync state
-  const kimoNextSync = nextSyncLabel(kimoSyncState, 'nav_kimo_sales_header', fmt);
+  const kimoNextSync = nextSyncLabel(kimoSyncState, fmt);
 
   // ── Render ───────────────────────────────────────────────────────────────────
 

@@ -16,7 +16,14 @@ import { z } from 'zod';
 import { versionLabel } from '@luke/core';
 import type { Role } from '@luke/core';
 import type { PrismaClient } from '@luke/db';
-import { queryPortafoglioFromPg, queryPortafoglioSalespersonCodes, queryKimoFromPg, queryKimoSalespersonCodes } from '@luke/nav';
+import {
+  KIMO_STATE_TABLE,
+  PORTAFOGLIO_STATE_TABLE,
+  queryKimoFromPg,
+  queryKimoSalespersonCodes,
+  queryPortafoglioFromPg,
+  queryPortafoglioSalespersonCodes,
+} from '@luke/nav';
 
 import { appVersion } from '../lib/appVersion';
 import { exportTimestamp } from '../lib/export/xlsxStreaming';
@@ -165,12 +172,19 @@ async function reportContext(
   return { brand, season, ...(await reportAvailability(ctx.prisma, season, report)) };
 }
 
+const REPLICA_STATE_TABLE = { portafoglio: PORTAFOGLIO_STATE_TABLE, kimo: KIMO_STATE_TABLE } as const;
+
 /**
- * A replica's sync state: its tables, and the two fields of its automatic sync schedule a
- * `sales:read` page shows — never the NAV sync filter itself, which takes `config:read`.
+ * A replica's sync state: its tables, the two fields of its automatic sync schedule a `sales:read` page
+ * shows — never the NAV sync filter itself, which takes `config:read` — and when the next automatic run is
+ * due (#320): one interval after the last attempt, read from the header state row as the later of its
+ * `lastSyncedAt` and `failedAt`, so a run that failed before writing moves it too. An estimate: the
+ * scheduler counts from a run's start, which no row records, so the date can be late by up to a run's
+ * duration; and a scheduler that just restarted runs at once. `null` with the automatic sync off or before
+ * any run.
  */
 async function replicaSyncState(prisma: PrismaClient, entity: keyof typeof REPLICA_TABLE_PREFIX, isRunning: boolean) {
-  const [rows, schedule] = await Promise.all([
+  const [rows, schedule, header] = await Promise.all([
     prisma.navPfSyncState.findMany({
       // Only tables that synced: a failed first run creates its header row with no sync (`recordReplicaFailure`).
       where: { tableName: { startsWith: REPLICA_TABLE_PREFIX[entity] }, lastSyncedAt: { not: null } },
@@ -180,11 +194,17 @@ async function replicaSyncState(prisma: PrismaClient, entity: keyof typeof REPLI
       where: { entity },
       select: { autoSyncEnabled: true, intervalMinutes: true },
     }),
+    prisma.navPfSyncState.findUnique({
+      where: { tableName: REPLICA_STATE_TABLE[entity] },
+      select: { lastSyncedAt: true, failedAt: true },
+    }),
   ]);
+  const lastAttempt = Math.max(header?.lastSyncedAt?.getTime() ?? 0, header?.failedAt?.getTime() ?? 0);
 
   return {
     isRunning,
     schedule,
+    nextSyncAt: schedule?.autoSyncEnabled && lastAttempt ? new Date(lastAttempt + schedule.intervalMinutes * 60_000) : null,
     tables: rows.map(r => ({
       tableName: r.tableName,
       lastSyncedAt: r.lastSyncedAt,
@@ -263,7 +283,7 @@ const portafoglioRouter = router({
    *
    * @auth {sales:read}
    * @input {none}
-   * @output {{ isRunning: boolean, schedule: { autoSyncEnabled, intervalMinutes } | null, tables: { tableName, lastSyncedAt, rowCount, lastDurationMs }[] }}
+   * @output {{ isRunning: boolean, schedule: { autoSyncEnabled, intervalMinutes } | null, nextSyncAt: Date | null, tables: { tableName, lastSyncedAt, rowCount, lastDurationMs }[] }}
    */
   getSyncState: protectedProcedure
     .use(requirePermission('sales:read'))
@@ -373,7 +393,7 @@ const kimoRouter = router({
    *
    * @auth {sales:read}
    * @input {none}
-   * @output {{ isRunning: boolean, schedule: { autoSyncEnabled, intervalMinutes } | null, tables: { tableName, lastSyncedAt, rowCount, lastDurationMs }[] }}
+   * @output {{ isRunning: boolean, schedule: { autoSyncEnabled, intervalMinutes } | null, nextSyncAt: Date | null, tables: { tableName, lastSyncedAt, rowCount, lastDurationMs }[] }}
    */
   getSyncState: protectedProcedure
     .use(requirePermission('sales:read'))

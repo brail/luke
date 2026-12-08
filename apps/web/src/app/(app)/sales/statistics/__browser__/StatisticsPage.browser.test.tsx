@@ -58,6 +58,7 @@ vi.mock('../../../../../lib/trpc', () => {
       data: {
         isRunning: false,
         schedule: null,
+        nextSyncAt: null,
         tables: ['nav_pf_sales_header', 'nav_kimo_sales_header'].map(tableName => ({ tableName, lastSyncedAt: '2026-12-01T10:00:00Z' })),
       },
     }),

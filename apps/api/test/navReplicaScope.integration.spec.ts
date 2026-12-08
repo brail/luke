@@ -395,6 +395,32 @@ describe('run outcome (#319, owner #128 b)', () => {
     expect(await headerState()).toMatchObject({ failedAt: null, completedAt: expect.any(Date) });
     expect(await availability(seasonAId)).toBe('ready');
   });
+
+  it('dates the next automatic sync one interval after the last attempt, a failed one included (#320)', async () => {
+    const nextSyncAt = async () => (await (await createCallerAs('admin')).sales.statistics.portafoglio.getSyncState()).nextSyncAt;
+    const plusInterval = (at: Date | null) => new Date(at!.getTime() + 30 * 60_000);
+    const schedule = await prisma.navSyncFilter.create({
+      data: { entity: 'portafoglio', mode: 'all', navNos: [], autoSyncEnabled: true, intervalMinutes: 30 },
+    });
+    expect(await nextSyncAt()).toBeNull(); // no attempt yet
+
+    // Failures that wrote nothing: each moves the next sync on.
+    await recordReplicaFailure(prisma, PORTAFOGLIO_STATE_TABLE, logger);
+    const first = (await headerState()).failedAt;
+    expect(await nextSyncAt()).toEqual(plusInterval(first));
+    await new Promise(resolve => setTimeout(resolve, 5));
+    await recordReplicaFailure(prisma, PORTAFOGLIO_STATE_TABLE, logger);
+    const second = (await headerState()).failedAt;
+    expect(second!.getTime()).toBeGreaterThan(first!.getTime());
+    expect(await nextSyncAt()).toEqual(plusInterval(second));
+
+    // A completed run clears the failure: the next sync counts from its write.
+    expect(await runError({ docs: [doc(`SA${uid}`, SEASON_A)], items: [] })).toBeUndefined();
+    expect(await nextSyncAt()).toEqual(plusInterval((await headerState()).lastSyncedAt));
+
+    await prisma.navSyncFilter.update({ where: { id: schedule.id }, data: { autoSyncEnabled: false } });
+    expect(await nextSyncAt()).toBeNull();
+  });
 });
 
 describe('reconciliation (#124 b)', () => {
