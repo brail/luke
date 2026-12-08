@@ -1306,3 +1306,15 @@ said `exit=1`, one test failed out of 2397.
 **Rule.** After a suite run in the background, read its log — the `Tests` totals and the recorded
 `exit=` line — before calling it green. A wrapper that appends its own status makes the task's exit
 code meaningless.
+
+### New files are marked with `git add -N` before `check:drift`; a push is done when its own output says so (2026-12-08)
+
+M17 added a Markdown semgrep fixture. `pnpm check:drift` ran before `git add -N`, so the untracked file
+was skipped and the run was green; once committed, `check-docs-integrity` refused it (every tracked `.md`
+must be reachable from `README.md`) and the pre-push hook blocked the push. The push ran in the background
+chained to a CI watcher, which went on waiting for runs that never started, and the unit was reported as
+pushed.
+
+**Rule.** Mark every new file with `git add -N` before running `pnpm check:drift`, which only sees tracked
+files. Run `git push` in the foreground (or read its log) and report it only after `PUSH EXIT 0` and the
+remote line (`a..b  develop-3.1 -> develop-3.1`); start the CI watcher after that, never chained to the push.
