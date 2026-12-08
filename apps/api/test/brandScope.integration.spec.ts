@@ -350,9 +350,9 @@ describe('brand scope — admin with no team', () => {
    * calendar. The fix was a hand-written `hasPermission({ role }, '*:*')`
    * at the one spot where someone had noticed.
    */
-  it('seasonCalendar.getOrCreate resolves for an admin outside every team', async () => {
+  it('seasonCalendar.get resolves for an admin outside every team', async () => {
     await expect(
-      createCallerWithSession(adminSession).seasonCalendar.getOrCreate({
+      createCallerWithSession(adminSession).seasonCalendar.get({
         brandId: outOfScopeBrandId,
         seasonId,
       })
@@ -362,7 +362,7 @@ describe('brand scope — admin with no team', () => {
   it('an editor with no scope on the brand stays blocked', async () => {
     await expectUnauthorized(
       () =>
-        createCallerWithSession(scopedSession).seasonCalendar.getOrCreate({
+        createCallerWithSession(scopedSession).seasonCalendar.get({
           brandId: outOfScopeBrandId,
           seasonId,
         }),

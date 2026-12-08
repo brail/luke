@@ -12,6 +12,7 @@ import type { PrismaClient } from '@luke/db';
 import { authenticateRequest, extractTokenFromRequest } from './auth';
 import { SessionEndedError } from './error';
 import { assertNotBlockedByMaintenance } from './maintenanceMode';
+import { readOnlyQueries } from './readOnlyQuery';
 import { t } from './t';
 import { verifyTokenVersion } from './tokenVersionCache';
 
@@ -57,8 +58,9 @@ export { t };
 /**
  * Base procedure with no authentication requirement.
  * Use for endpoints that must be accessible without a session (e.g. login, health checks).
+ * Every procedure builds on it, so every query runs read-only (`readOnlyQueries`, ADR-056).
  */
-export const publicProcedure = t.procedure;
+export const publicProcedure = t.procedure.use(readOnlyQueries);
 
 /**
  * Middleware that logs the start and completion of every tRPC call with duration.

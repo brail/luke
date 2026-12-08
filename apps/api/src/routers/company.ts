@@ -20,7 +20,7 @@ import {
   CompanyTeamMembershipRemoveInputSchema,
   CompanyTeamMembershipUpdateRoleInputSchema,
 } from '@luke/core';
-import { Prisma, type PrismaClient } from '@luke/db';
+import { Prisma, type CompanyProfile, type PrismaClient } from '@luke/db';
 
 import { logAudit } from '../lib/auditLog.js';
 import { runInBackground } from '../lib/backgroundWork.js';
@@ -40,21 +40,24 @@ const SINGLETON_ID = 'singleton';
 
 const companyProfileRouter = router({
   /**
-   * Returns the singleton company profile, auto-creating it with empty values on first access.
+   * Returns the singleton company profile; before its first save, the empty one, not stored (queries
+   * never write, ADR-056). `update` creates the row.
    *
    * @auth company_profile:read
    * @output CompanyProfile singleton
    */
   get: protectedProcedure
     .use(requirePermission('company_profile:read'))
-    .query(async ({ ctx }) => {
+    .query(async ({ ctx }): Promise<CompanyProfile> => {
       const existing = await ctx.prisma.companyProfile.findUnique({
         where: { id: SINGLETON_ID },
       });
-      if (existing) return existing;
-      return ctx.prisma.companyProfile.create({
-        data: { id: SINGLETON_ID, legalName: '', displayName: '' },
-      });
+      return existing ?? {
+        id: SINGLETON_ID, legalName: '', displayName: '', countryCode: null, vatNumber: null, taxCode: null,
+        phone: null, email: null, website: null, address: null, exportSettings: null, logoKey: null,
+        // Never stored: the epoch says so, and the page re-reads the form when the first save moves it.
+        createdAt: new Date(0), updatedAt: new Date(0),
+      };
     }),
 
   /**

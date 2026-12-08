@@ -2,7 +2,7 @@
 
 > Current guidance, kept up to date; not a decision record. The ADRs linked here decide: where this page and an Accepted ADR disagree, the ADR holds.
 
-_Last reviewed: 2026-11-22_
+_Last reviewed: 2026-12-08_
 
 ## Rules in force
 
@@ -27,12 +27,14 @@ _Last reviewed: 2026-11-22_
 - Already safe to scale out: `EditLock` and `SchedulerLock` (`packages/db/prisma/platform.prisma`), notification dedup in `NotificationDedupKey`, and NextAuth's stateless `jwt` sessions. [ADR-011](../011-single-instance-scaling-constraint.md#errata)
 - The schedulers are fire-and-forget with log-and-continue, except the calendar digest, whose `CalendarDigestDelivery` record (a lease, at most three attempts with a backoff, a logged terminal `ABANDONED`) is a delivery record for that job, not a job queue. [ADR-011](../011-single-instance-scaling-constraint.md#errata)
 - ADR-011 is reviewed before any infrastructure decision that touches `replicas`, load balancers or sticky sessions. [ADR-011](../011-single-instance-scaling-constraint.md)
+- A tRPC query never writes: `readOnlyQueries` (on `publicProcedure`) runs it in a read-only scope and `withReadOnlyQueries` on the API's Prisma client refuses every write in it, through any service, except a raw read (`$queryRaw`, `$queryRawUnsafe`) checked by its SQL; `logAudit` writes a read's audit row outside the scope (`outsideReadOnlyScope`); creation is a mutation. The integration suite runs on the guarded client. [ADR-056](../056-api-queries-never-write-enforced-at-runtime.md)
 
 ## Records
 
 | ADR | Role |
 | --- | --- |
 | [037](../037-core-package-export-boundary-two-subpaths.md) | in force |
+| [056](../056-api-queries-never-write-enforced-at-runtime.md) | in force |
 | [024](../024-shared-schemas-and-message-audience.md) ([errata](../024-shared-schemas-and-message-audience.md#errata)) | in force |
 | [011](../011-single-instance-scaling-constraint.md) ([errata](../011-single-instance-scaling-constraint.md#errata)) | in force |
 | [022](../022-core-package-export-boundary.md) | carried by 037 |

@@ -53,20 +53,14 @@ export interface CalendarFixtureOptions {
 }
 
 /**
- * Creates Brand → Season → SeasonCalendar → PlanningGroup, the chain any milestone needs.
- *
- * @returns The ids, plus the `uid` so the caller can keep its own rows collision-free too.
+ * A brand and a season with unique codes and no calendar between them. `prefix` is checked as in
+ * `createCalendarFixture`, which builds on this.
  */
-export async function createCalendarFixture(
-  prisma: PrismaClient,
-  options: CalendarFixtureOptions = {}
-): Promise<CalendarFixture> {
-  const { prefix = 'CAL', year = 2099, groupName } = options;
+export async function createBrandAndSeason(prisma: PrismaClient, prefix: string, year = 2099) {
   if (prefix.length === 0 || prefix.length > MAX_PREFIX_LENGTH) {
-    throw new Error(`createCalendarFixture: prefix must be 1-${MAX_PREFIX_LENGTH} characters, got "${prefix}"`);
+    throw new Error(`createBrandAndSeason: prefix must be 1-${MAX_PREFIX_LENGTH} characters, got "${prefix}"`);
   }
   const uid = randomUUID().substring(0, 6).toUpperCase();
-
   // `B`/`S` keep the two codes distinguishable in an assertion failure: they used to differ only by
   // `prefix[0]` vs the whole prefix, so `CAL` and `CAT` both produced the same season code.
   const [brand, season] = await Promise.all([
@@ -77,9 +71,23 @@ export async function createCalendarFixture(
       data: { code: `${prefix}S${uid}`, name: `${prefix} Season ${uid}`, year, isActive: true },
     }),
   ]);
+  return { uid, brandId: brand.id, brandCode: brand.code, seasonId: season.id, seasonCode: season.code };
+}
+
+/**
+ * Creates Brand → Season → SeasonCalendar → PlanningGroup, the chain any milestone needs.
+ *
+ * @returns The ids, plus the `uid` so the caller can keep its own rows collision-free too.
+ */
+export async function createCalendarFixture(
+  prisma: PrismaClient,
+  options: CalendarFixtureOptions = {}
+): Promise<CalendarFixture> {
+  const { prefix = 'CAL', year = 2099, groupName } = options;
+  const { uid, brandId, brandCode, seasonId, seasonCode } = await createBrandAndSeason(prisma, prefix, year);
 
   const calendar = await prisma.seasonCalendar.create({
-    data: { brandId: brand.id, seasonId: season.id },
+    data: { brandId, seasonId },
   });
   const group = await prisma.planningGroup.create({
     data: { calendarId: calendar.id, name: groupName ?? `${prefix} Group ${uid}` },
@@ -87,10 +95,10 @@ export async function createCalendarFixture(
 
   return {
     uid,
-    brandId: brand.id,
-    brandCode: brand.code,
-    seasonId: season.id,
-    seasonCode: season.code,
+    brandId,
+    brandCode,
+    seasonId,
+    seasonCode,
     calendarId: calendar.id,
     planningGroupId: group.id,
   };

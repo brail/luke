@@ -24,7 +24,7 @@ import {
 } from '../services/brandScope.service.js';
 import { requestGoogleSync } from '../services/googleCalendarSync.service.js';
 import {
-  getOrCreateCalendar,
+  findSeasonCalendar,
   createPlanningGroup,
   listPlanningGroups,
   renamePlanningGroup,
@@ -33,8 +33,7 @@ import {
 
 export const planningGroupRouter = router({
   /**
-   * Lists the planning groups of a brand+season's calendar (creating the calendar and its default
-   * group if they don't exist yet).
+   * Lists the planning groups of a brand+season's calendar; none when the calendar does not exist yet.
    *
    * @auth season_calendar:read
    * @input { brandId, seasonId }
@@ -45,8 +44,8 @@ export const planningGroupRouter = router({
     .input(z.object({ brandId: z.uuid(), seasonId: z.uuid() }))
     .query(async ({ input, ctx }) => {
       await assertBrandAccess(ctx, input.brandId);
-      const calendar = await getOrCreateCalendar(input.brandId, input.seasonId, ctx.prisma);
-      return listPlanningGroups(calendar.id, ctx.prisma);
+      const calendar = await findSeasonCalendar(input.brandId, input.seasonId, ctx.prisma);
+      return calendar ? listPlanningGroups(calendar.id, ctx.prisma) : [];
     }),
 
   /**

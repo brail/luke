@@ -72,7 +72,7 @@ function requireSession(ctx: BrandScopeCtx): NonNullable<BrandScopeCtx['session'
  * request instead of one per guard, and zero for admins — and, since brand
  * and function guards now share the same promise, one query even when a
  * request needs both (e.g. `seasonCalendar.listMilestones`, batched in the
- * same tRPC request as `getOrCreate`'s `assertBrandAccess`).
+ * same tRPC request as `seasonCalendar.get`'s `assertBrandAccess`).
  *
  * If the query rejects, every subsequent `await` in the same request inherits
  * the rejection. That's intentional — the request must fail, not retry.

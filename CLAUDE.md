@@ -189,6 +189,9 @@ packages/
   `json_agg ... FILTER`) — always the `Prisma.sql`
   tagged template, never `$queryRawUnsafe`/`$executeRawUnsafe`.
 - **API layer**: tRPC for all dashboard/UI routes; direct Prisma for AI agent queries.
+  tRPC queries never write; creation belongs in a mutation. The runtime guard
+  (`apps/api/src/lib/readOnlyQuery.ts`, ADR-056) allows model reads and SQL-checked raw reads;
+  `logAudit` writes outside the scope; all other Prisma operations in query scope are refused.
 - **Validation**: Zod schemas from `@luke/core` — never redefine inline. The catalog is
   `packages/core/src/schemas/`: check there before creating a new one.
 - **TypeScript**: strict mode — no `any`, no type assertion without an explanatory comment.

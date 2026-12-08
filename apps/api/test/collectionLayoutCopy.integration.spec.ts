@@ -12,7 +12,7 @@ import { beforeAll, describe, expect, it } from 'vitest';
 import { COLLECTION_COLUMNS_DEFAULT_HIDDEN, COLLECTION_STATUS } from '@luke/core';
 import { Prisma, type PrismaClient } from '@luke/db';
 
-import { getOrCreateCalendar, resolveDefaultPlanningGroupId } from '../src/services/seasonCalendar.service';
+import { resolveDefaultPlanningGroupId } from '../src/services/seasonCalendar.service';
 
 import { createCalendarFixture, createCallerWithSession, createTestUser, setupTestDb } from './helpers';
 import { whileHeld } from './helpers/heldTransaction';
@@ -377,7 +377,6 @@ describe('resolveDefaultPlanningGroupId', () => {
     const { brandId, seasonId, calendarId } = await createCalendarFixture(prisma, { prefix: 'DN' });
     const named = await prisma.planningGroup.create({ data: { calendarId, name: 'Predefinito' } });
 
-    await getOrCreateCalendar(brandId, seasonId, prisma);
     const defaultId = await resolveDefaultPlanningGroupId(brandId, seasonId, prisma);
 
     expect(await prisma.planningGroup.findUniqueOrThrow({ where: { id: defaultId } })).toMatchObject({ name: null, isDefault: true });

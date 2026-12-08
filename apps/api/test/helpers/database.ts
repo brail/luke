@@ -25,6 +25,7 @@ import { execSync } from 'child_process';
 import { createPrismaClient, type PrismaClient, PRISMA_PACKAGE_ROOT } from '@luke/db';
 
 import { backgroundWorkIdle } from '../../src/lib/backgroundWork';
+import { withReadOnlyQueries } from '../../src/lib/readOnlyQuery';
 
 /** Required marker in the database name: guards against pointing at dev or production. */
 const REQUIRED_DB_NAME_MARKER = 'test';
@@ -98,7 +99,8 @@ export function workerDatabaseUrl(templateUrl: string, poolId: string): string {
  * multiple pools on the same test file exhaust each other.
  */
 export function createTestPrismaClient(): PrismaClient {
-  return createPrismaClient({ connectionString: requireTestDatabaseUrl() });
+  // Guarded as in production (`server.ts`), so a query that writes fails the suite (ADR-056).
+  return withReadOnlyQueries(createPrismaClient({ connectionString: requireTestDatabaseUrl() }));
 }
 
 /** Client shared by the current test file, created on first access. */

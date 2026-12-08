@@ -10,6 +10,7 @@ import { addCalendarDays, fullName, startOfDayIn, type AuditLogFilters, type Aud
 import type { Prisma, PrismaClient } from '@luke/db';
 
 import { rootLogger } from './logger';
+import { outsideReadOnlyScope } from './readOnlyQuery';
 
 import type { FastifyBaseLogger } from 'fastify';
 
@@ -678,7 +679,9 @@ export async function logAudit(
   const log = ctx.req?.log ?? ctx.logger ?? fallbackLogger;
 
   try {
-    await (options.tx ?? ctx.prisma).auditLog.create({ data });
+    // A read's audit row (`CONFIG_VIEW_VALUE`) records it and changes no state: written past the
+    // read-only query guard (ADR-056).
+    await outsideReadOnlyScope(async () => await (options.tx ?? ctx.prisma).auditLog.create({ data }));
   } catch (error) {
     emit(() => log.error({ traceId: ctx.traceId, err: error, action: params.action }, 'Failed to log audit event'));
     if (mustRethrow(options, [params.action])) throw error;

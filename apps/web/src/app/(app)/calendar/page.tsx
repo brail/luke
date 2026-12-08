@@ -35,6 +35,7 @@ import { ExportButton } from './_components/ExportButton';
 import { FreezePlanningGroupWizard } from './_components/FreezePlanningGroupWizard';
 import { GoogleCalendarSubscribeDialog } from './_components/GoogleCalendarSubscribeDialog';
 import { ManagePlanningGroupsDialog } from './_components/ManagePlanningGroupsDialog';
+import { NoCalendarNotice } from './_components/NoCalendarNotice';
 import { PlanningWizard } from './_components/PlanningWizard/PlanningWizard';
 import { SelectPlanningGroupDialog } from './_components/SelectPlanningGroupDialog';
 import { useHolidays } from './_components/useHolidays';
@@ -101,7 +102,7 @@ export default function CalendarPage() {
     [functionsData]
   );
 
-  const { data: calendar, isLoading: calendarLoading } = trpc.seasonCalendar.getOrCreate.useQuery(
+  const { data: calendar, isLoading: calendarLoading } = trpc.seasonCalendar.get.useQuery(
     { brandId: contextBrandId ?? '', seasonId: season?.id ?? '' },
     { enabled }
   );
@@ -170,6 +171,16 @@ export default function CalendarPage() {
     },
     // A restore or maintenance refuses the sync with its own reason (`CONFLICT`).
     onError: err => toast.error(getTrpcErrorMessage(err, { CONFLICT: true })),
+  });
+
+  // Invalidated here too, not only through SSE: the stream may be disconnected.
+  const createCalendarMutation = trpc.seasonCalendar.create.useMutation({
+    onSuccess: (created, input) => {
+      toast.success('Calendario creato');
+      utils.seasonCalendar.get.setData(input, created);
+      void utils.planningGroup.list.invalidate(input);
+    },
+    onError: err => toast.error(getTrpcErrorMessage(err)),
   });
 
   const updateEventMutation = trpc.seasonCalendar.updateMilestone.useMutation({
@@ -471,6 +482,15 @@ export default function CalendarPage() {
 
   const calendarBody = (
     <div>
+      {calendar === null && brand && season && (
+        <NoCalendarNotice
+          brandName={brand.name}
+          seasonName={season.name}
+          canCreate={canUpdate}
+          isCreating={createCalendarMutation.isPending}
+          onCreate={() => createCalendarMutation.mutate({ brandId: brand.id, seasonId: season.id })}
+        />
+      )}
       {filterStrip}
       <Card>
         <CardContent className="p-0">

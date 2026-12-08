@@ -2,7 +2,7 @@
  * tRPC router for season calendar management.
  *
  * Covers a seasonal planning calendar:
- *  - Calendar: getOrCreate
+ *  - Calendar: get (read-only), create
  *  - Milestones: listMilestones, createMilestone, updateMilestone, deleteMilestone(s),
  *                cancelMilestone, uncancelMilestone (admin-only)
  *  - Personal notes: upsertNote, deleteNote
@@ -74,7 +74,8 @@ import {
 } from '../services/googleCalendarSync.service.js';
 import { resolveHolidayOverlapsForGroup } from '../services/phaseAlert.service.js';
 import {
-  getOrCreateCalendar,
+  createSeasonCalendar,
+  findSeasonCalendar,
   freezePlanningGroup,
   unfreezePlanningGroup,
   amendPlanningGroupFreeze,
@@ -133,13 +134,13 @@ export const seasonCalendarRouter = router({
   // ─── Calendar management ────────────────────────────────────────────────────
 
   /**
-   * Returns the season calendar for a brand/season pair, creating one if it does not exist.
+   * Returns the season calendar of a brand/season pair, or `null` when it has none yet. Reads only.
    *
    * @auth season_calendar:read
    * @input { brandId, seasonId }
-   * @output SeasonCalendar record
+   * @output SeasonCalendar record, or null
    */
-  getOrCreate: protectedProcedure
+  get: protectedProcedure
     .use(requirePermission('season_calendar:read'))
     .input(z.object({
       brandId: z.uuid(),
@@ -147,7 +148,29 @@ export const seasonCalendarRouter = router({
     }))
     .query(async ({ input, ctx }) => {
       await assertBrandAccess(ctx, input.brandId);
-      return getOrCreateCalendar(input.brandId, input.seasonId, ctx.prisma);
+      return findSeasonCalendar(input.brandId, input.seasonId, ctx.prisma);
+    }),
+
+  /**
+   * `Crea calendario`: creates the season calendar of a brand/season pair with its default planning
+   * group. Idempotent: when the calendar exists, returns it and writes nothing.
+   *
+   * @auth season_calendar:update
+   * @input { brandId, seasonId }
+   * @output SeasonCalendar record
+   */
+  create: protectedProcedure
+    .use(requirePermission('season_calendar:update'))
+    .use(withRateLimit('configMutations'))
+    .input(z.object({
+      brandId: z.uuid(),
+      seasonId: z.uuid(),
+    }))
+    .mutation(async ({ input, ctx }) => {
+      await assertBrandAccess(ctx, input.brandId);
+      const { calendar, created } = await createSeasonCalendar(input.brandId, input.seasonId, ctx);
+      if (created) sseStore.pushToAll({ type: 'calendar-updated', seasonId: input.seasonId });
+      return calendar;
     }),
 
   /**

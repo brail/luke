@@ -4,8 +4,8 @@
  * `assertBrandAccess`/`filterAllowedBrandIds` (brand) and the newer `getAllowedFunctionBrands`
  * (function) both derive from the same `ctx._allowedTeamAccessPromise`, populated once by
  * `getUserAllowedIds`. The point of that sharing is concrete: `seasonCalendar.listMilestones` is
- * commonly batched in the same tRPC request as `seasonCalendar.getOrCreate` (both fire on the
- * calendar page's initial load) — `getOrCreate` calls `assertBrandAccess`, `listMilestones` calls
+ * commonly batched in the same tRPC request as `seasonCalendar.get` (both fire on the
+ * calendar page's initial load) — `get` calls `assertBrandAccess`, `listMilestones` calls
  * both `filterAllowedBrandIds` and `getAllowedFunctionBrands`. Without sharing, that's 2-3 separate
  * `companyTeamMembership` queries per page load instead of 1.
  *

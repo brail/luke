@@ -71,6 +71,7 @@ Decisions in force, by area ([ADR-047](047-documentation-architecture-decisions-
 | [052](052-session-revocation-pushed-and-one-sign-out-signal.md) | Session Revocation: Pushed at Once, with One Sign-Out Signal | Accepted |
 | [054](054-google-calendar-sync-owned-labelled-and-convergent.md) | Google Calendar Sync: Owned, Labelled and Convergent | Accepted |
 | [055](055-google-calendar-a-binding-whose-calendar-is-gone-is-rebound-braked.md) | Google Calendar: a Binding Whose Calendar Is Gone Is Rebound, Braked | Accepted |
+| [056](056-api-queries-never-write-enforced-at-runtime.md) | API Queries Never Write, Enforced at Runtime | Accepted |
 
-_Last updated: 2026-12-07_
+_Last updated: 2026-12-08_
 <!-- luke-docs:end:adr-index -->

@@ -51,6 +51,7 @@ import { MULTIPART_GLOBAL_LIMITS } from './lib/multipartUpload';
 import { registerNavSyncScheduler } from './lib/navSyncScheduler';
 import { registerPortafoglioSyncScheduler } from './lib/portafoglioSyncScheduler';
 import { rateLimitStore } from './lib/ratelimit';
+import { withReadOnlyQueries } from './lib/readOnlyQuery';
 import { registerRetentionScheduler } from './lib/retentionScheduler';
 import { createContext } from './lib/trpc';
 import { createTrustProxy } from './lib/trustProxy';
@@ -102,11 +103,11 @@ setGlobalErrorHandler(fastify);
  * Prisma client instance using the pg adapter. Shared across all route handlers and services.
  * Outside development Prisma logs nothing itself: it would print each failed request whole, query
  * values included, straight to stdout past the root logger; the error reaches its caller, which logs
- * it (#104).
+ * it (#104). Queries cannot write through it (`withReadOnlyQueries`, ADR-056).
  */
-const prisma = createPrismaClient({
+const prisma = withReadOnlyQueries(createPrismaClient({
   log: isDevelopment() ? ['query', 'info', 'warn', 'error'] : undefined,
-});
+}));
 
 /**
  * Registers security-related Fastify plugins: cookie, rate-limit, helmet, CORS,

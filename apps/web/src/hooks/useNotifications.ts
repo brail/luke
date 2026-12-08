@@ -47,6 +47,12 @@ export function useNotifications() {
       // refetch calendar/alert-engine data for seasons it isn't even looking at.
       void utils.seasonCalendar.listMilestones.invalidate();
       void utils.phaseAlert.invalidate();
+      // A calendar created elsewhere (`Crea calendario`) replaces this page's notice: only reads that
+      // found none refetch, not every read on every event change.
+      void utils.seasonCalendar.get.invalidate(undefined, { predicate: query => query.state.data === null });
+      void utils.planningGroup.list.invalidate(undefined, {
+        predicate: query => Array.isArray(query.state.data) && query.state.data.length === 0,
+      });
     }
   });
 
