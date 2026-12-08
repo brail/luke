@@ -208,14 +208,14 @@ const rowsRouter = router({
         const pictureKey = pendingPictureFileObjectId
           ? await confirmRowPicture(tx, pendingPictureFileObjectId, ctx.session!.user.id)
           : undefined;
-        const row = await createRow({ ...rowInput, pictureKey }, tx, ctx.session!.user.id);
+        const row = await createRow({ ...rowInput, pictureKey }, tx, ctx);
         const sync = await syncRowQuotations(row.id, quotations ?? [], layoutScope, tx);
         return { result: row, quotationsSync: sync };
       });
 
-      // An independent INSERT per audit row (row + each quotation), not nested inside the
-      // row transaction (already closed) — no dependency between them, a single Promise.all instead
-      // of two sequential passes.
+      // An independent INSERT per audit row (row + each quotation), after the row transaction
+      // commits — no dependency between them, a single Promise.all instead of two sequential passes.
+      // Only a season calendar the row created is audited inside that transaction (#327).
       await Promise.all([
         logAudit(ctx, { action: 'COLLECTION_ROW_CREATE', targetType: 'CollectionLayoutRow', targetId: result.id, result: 'SUCCESS', metadata: { groupId: result.groupId } }),
         ...quotationSyncAuditPromises(ctx, result.id, quotationsSync),
@@ -868,8 +868,8 @@ export const collectionLayoutRouter = router({
         input.fromSeasonId,
         input.toBrandId,
         input.toSeasonId,
-        ctx.session.user.id,
         ctx.prisma,
+        ctx,
         input.rows ? { rows: input.rows } : undefined
       );
       await logAudit(ctx, { action: 'COLLECTION_LAYOUT_COPY_FROM_SEASON', targetType: 'CollectionLayout', targetId: result.id, result: 'SUCCESS', metadata: { fromBrandId: input.fromBrandId, fromSeasonId: input.fromSeasonId, toBrandId: input.toBrandId, toSeasonId: input.toSeasonId, rowCount: input.rows?.length } });

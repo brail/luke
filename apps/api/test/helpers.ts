@@ -354,10 +354,12 @@ export async function buildTestServer() {
  */
 export {
   asLegacy,
+  createBrandAndSeason,
   createCalendarFixture,
   createTestEvent,
   createTestFunction,
   createTestTemplate,
+  defaultPlanningGroupOf,
   expectedOf,
   grantBrandAccess,
   type CalendarFixture,

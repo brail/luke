@@ -17,9 +17,9 @@ import { beforeAll, describe, expect, it } from 'vitest';
 import type { EventDatesExpected } from '@luke/core';
 import type { PrismaClient } from '@luke/db';
 
-import { assertEventDates, rescheduleMilestone, resolveDefaultPlanningGroupId, updateMilestone } from '../src/services/seasonCalendar.service';
+import { assertEventDates, rescheduleMilestone, updateMilestone } from '../src/services/seasonCalendar.service';
 
-import { createCalendarFixture, createCallerWithSession, createTestUser, expectedOf, setupTestDb } from './helpers';
+import { createCalendarFixture, createCallerWithSession, createTestUser, defaultPlanningGroupOf, expectedOf, setupTestDb } from './helpers';
 
 import type { UserSession } from '../src/lib/auth';
 
@@ -303,7 +303,7 @@ describe('cloneFromBrandSeason refuses an all-day source off midnight', () => {
 
 describe('cloneFromBrandSeason maps the default group by isDefault, never by name (#128)', () => {
   it('copies the default group into the target\'s default group, not into a user group named like it', async () => {
-    const sourceDefault = await resolveDefaultPlanningGroupId(source.brandId, source.seasonId, prisma);
+    const sourceDefault = await defaultPlanningGroupOf(prisma, source.brandId, source.seasonId);
     const event = await createEvent({ groupId: sourceDefault, startAt: MIDNIGHT, allDay: true });
     const targetCalendar = await prisma.seasonCalendar.findUniqueOrThrow({ where: { brandId_seasonId: target } });
     await prisma.planningGroup.create({ data: { calendarId: targetCalendar.id, name: 'Predefinito' } });

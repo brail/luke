@@ -19,6 +19,8 @@ import { randomUUID } from 'crypto';
 
 import type { Prisma, PrismaClient } from '@luke/db';
 
+import { resolveDefaultPlanningGroupId } from '../../src/services/seasonCalendar.service';
+
 export interface CalendarFixture {
   /** Short uppercase suffix used in every generated code/name, so parallel specs cannot collide. */
   uid: string;
@@ -50,6 +52,11 @@ export interface CalendarFixtureOptions {
   year?: number;
   /** Name of the first planning group. */
   groupName?: string;
+}
+
+/** The id of a brand+season's default planning group, made with its calendar when missing, as a mutation would. */
+export function defaultPlanningGroupOf(prisma: PrismaClient, brandId: string, seasonId: string): Promise<string> {
+  return prisma.$transaction(tx => resolveDefaultPlanningGroupId(brandId, seasonId, tx, { prisma }));
 }
 
 /**

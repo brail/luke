@@ -112,31 +112,41 @@ async function ensureDefaultPlanningGroup(
 /**
  * The one way a brand+season calendar comes to exist: inserted if absent (the `(brandId, seasonId)`
  * unique key settles concurrent calls, rule 3), always with its default PlanningGroup — reads never
- * add either (ADR-056). Runs on the caller's client or transaction; opens none, so callers already in
- * a transaction (`collectionLayout.rows.create`, clone) do not nest one.
+ * add either (ADR-056) — and audited `SEASON_CALENDAR_CREATE` in the same transaction when this call
+ * inserted it, whichever path asked (#327). Runs in the caller's transaction and opens none, so callers
+ * already in one (`collectionLayout.rows.create`, clone) do not nest it.
  *
  * @returns The calendar's and its default group's ids, and whether this call inserted the calendar.
  */
 async function ensureSeasonCalendar(
   brandId: string,
   seasonId: string,
-  prisma: PrismaClient | Prisma.TransactionClient
+  tx: Prisma.TransactionClient,
+  audit: AuditContext
 ) {
-  const { count } = await prisma.seasonCalendar.createMany({ data: [{ brandId, seasonId }], skipDuplicates: true });
-  const { id } = await prisma.seasonCalendar.findUniqueOrThrow({
+  const { count } = await tx.seasonCalendar.createMany({ data: [{ brandId, seasonId }], skipDuplicates: true });
+  const { id } = await tx.seasonCalendar.findUniqueOrThrow({
     where: { brandId_seasonId: { brandId, seasonId } },
     select: { id: true },
   });
-  return { calendarId: id, defaultGroupId: await ensureDefaultPlanningGroup(id, prisma), created: count === 1 };
+  const created = count === 1;
+  if (created) {
+    await logAudit(audit, {
+      action: 'SEASON_CALENDAR_CREATE', targetType: 'SeasonCalendar', targetId: id, result: 'SUCCESS',
+      metadata: { brandId, seasonId },
+    }, { tx });
+  }
+  return { calendarId: id, defaultGroupId: await ensureDefaultPlanningGroup(id, tx), created };
 }
 
-/** The id of a brand+season's default PlanningGroup, creating the calendar and the group if missing. */
+/** The id of a brand+season's default PlanningGroup, creating (and auditing) the calendar and the group if missing. */
 export async function resolveDefaultPlanningGroupId(
   brandId: string,
   seasonId: string,
-  prisma: PrismaClient | Prisma.TransactionClient
+  tx: Prisma.TransactionClient,
+  audit: AuditContext
 ): Promise<string> {
-  return (await ensureSeasonCalendar(brandId, seasonId, prisma)).defaultGroupId;
+  return (await ensureSeasonCalendar(brandId, seasonId, tx, audit)).defaultGroupId;
 }
 
 /** A calendar as its page reads it: brand and season labels, event count. */
@@ -155,8 +165,8 @@ export function findSeasonCalendar(brandId: string, seasonId: string, prisma: Pr
 }
 
 /**
- * `Crea calendario`: `ensureSeasonCalendar` in a transaction, with the audit row only when this call
- * inserted the calendar. A repeated or concurrent call returns the calendar that exists, unaudited.
+ * `Crea calendario`: `ensureSeasonCalendar` in a transaction. A repeated or concurrent call returns the
+ * calendar that exists and writes nothing.
  *
  * @returns The calendar, and whether this call created it.
  * @throws NOT_FOUND when the brand or the season does not exist.
@@ -168,13 +178,7 @@ export async function createSeasonCalendar(
 ) {
   try {
     return await ctx.prisma.$transaction(async tx => {
-      const { calendarId, created } = await ensureSeasonCalendar(brandId, seasonId, tx);
-      if (created) {
-        await logAudit(ctx, {
-          action: 'SEASON_CALENDAR_CREATE', targetType: 'SeasonCalendar', targetId: calendarId, result: 'SUCCESS',
-          metadata: { brandId, seasonId },
-        }, { tx });
-      }
+      const { calendarId, created } = await ensureSeasonCalendar(brandId, seasonId, tx, ctx);
       const calendar = await tx.seasonCalendar.findUniqueOrThrow({ where: { id: calendarId }, include: CALENDAR_INCLUDE });
       return { calendar, created };
     });
@@ -1198,7 +1202,7 @@ export async function cloneFromBrandSeason(input: CloneSeasonCalendarInput, ctx:
   const groups = sourceGroups.map(g => ({ ...g, events: g.events.map(e => ({ ...e, ...clonedDates(e, nameOf(e), dateShiftDays, businessZone) })) }));
 
   return prisma.$transaction(async tx => {
-    const { calendarId: targetCalendarId, defaultGroupId } = await ensureSeasonCalendar(targetBrandId, targetSeasonId, tx);
+    const { calendarId: targetCalendarId, defaultGroupId } = await ensureSeasonCalendar(targetBrandId, targetSeasonId, tx, ctx);
 
     let totalCreated = 0;
     const createdEventIds: string[] = [];

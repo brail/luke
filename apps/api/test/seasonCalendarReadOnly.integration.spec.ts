@@ -11,6 +11,7 @@ import { randomUUID } from 'crypto';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
 
+import { COLLECTION_STATUS } from '@luke/core';
 import { Prisma, type PrismaClient } from '@luke/db';
 
 import * as auditLog from '../src/lib/auditLog';
@@ -147,6 +148,76 @@ describe('seasonCalendar.create', () => {
 
     await expect(createCallerWithSession(admin).seasonCalendar.create({ brandId, seasonId })).rejects.toThrow();
     expect(await calendarRows(brandId, seasonId)).toEqual({ calendars: 0, groups: 0, audits: 0 });
+  });
+});
+
+describe('every season calendar insertion is audited (#327)', () => {
+  const asAdmin = () => createCallerWithSession(admin);
+
+  /** A layout with one group, for a brand and season that have no calendar. */
+  async function layoutGroup(brandId: string, seasonId: string) {
+    const layout = await asAdmin().collectionLayout.getOrCreate({ brandId, seasonId, availableGenders: ['MAN'] });
+    return asAdmin().collectionLayout.groups.create({ collectionLayoutId: layout.id, data: { name: 'Borse' } });
+  }
+  /** A row with no planning group: the server puts it in the season calendar's default group. */
+  const rowIn = (groupId: string, line: string) => ({
+    groupId, gender: 'MAN' as const, line, status: COLLECTION_STATUS[0], productCategory: 'TEST',
+    skuForecast: null, qtyForecast: null, quotations: [],
+  });
+
+  it('a clone into a season with no calendar audits the calendar it creates; a second clone adds no row', async () => {
+    const source = await createCalendarFixture(prisma, { prefix: 'ROA' });
+    const target = await brandAndSeason();
+    const clone = () => asAdmin().seasonCalendar.cloneFromBrandSeason({
+      sourceBrandId: source.brandId, sourceSeasonId: source.seasonId,
+      targetBrandId: target.brandId, targetSeasonId: target.seasonId,
+      sourcePlanningGroupIds: [source.planningGroupId], dateShiftDays: 0, includeCancelled: false,
+    });
+
+    await clone();
+    await clone();
+
+    expect((await calendarRows(target.brandId, target.seasonId)).audits).toBe(1);
+  });
+
+  it('a row created where no calendar exists audits the calendar it creates, once', async () => {
+    const { brandId, seasonId } = await brandAndSeason();
+    const group = await layoutGroup(brandId, seasonId);
+
+    await asAdmin().collectionLayout.rows.create(rowIn(group.id, 'Tote'));
+    await asAdmin().collectionLayout.rows.create(rowIn(group.id, 'Clutch'));
+
+    expect(await calendarRows(brandId, seasonId)).toEqual({ calendars: 1, groups: 1, audits: 1 });
+  });
+
+  it('a failed calendar audit rolls the row and the calendar back', async () => {
+    const { brandId, seasonId } = await brandAndSeason();
+    const group = await layoutGroup(brandId, seasonId);
+    const real = auditLog.logAudit;
+    vi.spyOn(auditLog, 'logAudit').mockImplementation(async (ctx, params, options) => {
+      if (params.action === 'SEASON_CALENDAR_CREATE') throw new Error('audit store unavailable');
+      return real(ctx, params, options);
+    });
+
+    await expect(asAdmin().collectionLayout.rows.create(rowIn(group.id, 'Tote'))).rejects.toThrow();
+
+    expect(await calendarRows(brandId, seasonId)).toEqual({ calendars: 0, groups: 0, audits: 0 });
+    expect(await prisma.collectionLayoutRow.count({ where: { groupId: group.id } })).toBe(0);
+  });
+
+  it('a layout copy into a season with no calendar audits the calendar it creates', async () => {
+    const source = await brandAndSeason();
+    const group = await layoutGroup(source.brandId, source.seasonId);
+    const row = await asAdmin().collectionLayout.rows.create(rowIn(group.id, 'Tote'));
+    const { seasonId: targetSeasonId } = await createBrandAndSeason(prisma, 'RC');
+
+    await asAdmin().collectionLayout.copyFromSeason({
+      fromBrandId: source.brandId, fromSeasonId: source.seasonId,
+      toBrandId: source.brandId, toSeasonId: targetSeasonId,
+      rows: [{ id: row.id, copyQuotations: false }],
+    });
+
+    expect(await calendarRows(source.brandId, targetSeasonId)).toEqual({ calendars: 1, groups: 1, audits: 1 });
   });
 });
 

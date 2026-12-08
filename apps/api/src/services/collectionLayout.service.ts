@@ -42,6 +42,10 @@ import {
 import { assertUnlocked } from './editLock.service.js';
 import { resolveDefaultPlanningGroupId } from './seasonCalendar.service.js';
 
+import type { AuditContext } from '../lib/auditLog.js';
+
+/** The signed-in writer: the actor of the lock checks and of the audit rows these writes make. */
+type ActorContext = AuditContext & { session: { user: { id: string } } };
 
 // ─────────────────────────────────────────────────────────────────
 // Enriched return type
@@ -305,6 +309,9 @@ async function copyTarget(
  * source's genders and hidden columns. Optionally restricts which rows are copied and whether their
  * quotations are included.
  *
+ * @param audit - The writer: the actor of the target's edit lock check and of the `SEASON_CALENDAR_CREATE`
+ *   row, written in the copy's transaction when a row needs the target's default group and the target
+ *   season has no calendar yet (#327).
  * @param options - When provided, only the listed row IDs are copied; each entry controls quotation copy.
  * @throws {TRPCError} NOT_FOUND if the source layout does not exist.
  * @throws {TRPCError} BAD_REQUEST if the selection is empty, repeats a row, or names a row the source lacks.
@@ -317,8 +324,8 @@ export async function copyFromSeason(
   fromSeasonId: string,
   toBrandId: string,
   toSeasonId: string,
-  userId: string,
   prisma: PrismaClient,
+  audit: ActorContext,
   options?: { rows: RowCopySelection[] }
 ): Promise<CollectionLayoutWithRelations> {
   const rowMap = options
@@ -387,7 +394,7 @@ export async function copyFromSeason(
       const layout = await copyTarget(tx, toBrandId, toSeasonId, {
         availableGenders: source.availableGenders,
         hiddenColumns: hiddenColumns ?? Prisma.DbNull,
-      }, userId);
+      }, audit.session.user.id);
 
       const planningGroups = await tx.planningGroup.findMany({
         where: { calendar: { brandId: toBrandId, seasonId: toSeasonId } },
@@ -418,7 +425,7 @@ export async function copyFromSeason(
           collectionLayoutId: layout.id,
           groupId,
           planningGroupId: (planningGroup.isDefault ? undefined : planningGroupByName.get(planningGroup.name))
-            ?? (defaultPlanningGroupId ??= await resolveDefaultPlanningGroupId(toBrandId, toSeasonId, tx)),
+            ?? (defaultPlanningGroupId ??= await resolveDefaultPlanningGroupId(toBrandId, toSeasonId, tx, audit)),
           ...NEW_ROW_STATE,
         });
       }
@@ -543,13 +550,16 @@ type RowWrite = Omit<CollectionLayoutRowInput, 'removePicture' | 'pendingPicture
  *
  * @param prisma - A transaction holding `lockLayout` on the group's layout: the group then cannot
  *   go, and the order holds.
+ * @param audit - The writer: the actor of the layout's edit lock check and of the `SEASON_CALENDAR_CREATE`
+ *   row, written in that transaction when the row takes the default planning group and the season has no
+ *   calendar yet (#327).
  * @throws {TRPCError} NOT_FOUND if the group does not exist.
  * @throws {TRPCError} BAD_REQUEST if the gender is not in the layout's allowed set.
  */
 export async function createRow(
   input: RowWrite,
   prisma: Prisma.TransactionClient,
-  userId: string
+  audit: ActorContext
 ): Promise<RowWithVendor> {
   const group = await prisma.collectionGroup.findUnique({
     where: { id: input.groupId },
@@ -562,7 +572,7 @@ export async function createRow(
       message: 'Gruppo non trovato',
     });
   }
-  await assertUnlocked('COLLECTION_LAYOUT', group.collectionLayoutId, userId, prisma);
+  await assertUnlocked('COLLECTION_LAYOUT', group.collectionLayoutId, audit.session.user.id, prisma);
 
   // Validate gender against layout availableGenders
   const availableGenders = group.collectionLayout.availableGenders;
@@ -580,7 +590,8 @@ export async function createRow(
   const resolvedPlanningGroupId = planningGroupId ?? await resolveDefaultPlanningGroupId(
     group.collectionLayout.brandId,
     group.collectionLayout.seasonId,
-    prisma
+    prisma,
+    audit
   );
 
   const order = await nextRowOrder(prisma, input.groupId);

@@ -20,9 +20,8 @@ import type { PrismaClient } from '@luke/db';
 
 import { isUniqueViolation } from '../src/lib/error';
 import { createRevision } from '../src/services/collectionLayoutRevision.service';
-import { resolveDefaultPlanningGroupId } from '../src/services/seasonCalendar.service';
 
-import { createCallerWithSession, createTestUser, setupTestDb } from './helpers';
+import { createCallerWithSession, createTestUser, defaultPlanningGroupOf, setupTestDb } from './helpers';
 import { holdRow, whileHeld } from './helpers/heldTransaction';
 
 import type { UserSession } from '../src/lib/auth';
@@ -155,7 +154,7 @@ describe('createRevision', () => {
 
   it('snapshots every group, row and quotation past the bind limit of one statement, each under its parent', async () => {
     const { id, brandId, seasonId } = await newLayout();
-    const planningGroupId = await resolveDefaultPlanningGroupId(brandId, seasonId, prisma);
+    const planningGroupId = await defaultPlanningGroupOf(prisma, brandId, seasonId);
     // 1400 row snapshots of 26 columns bind more values than Postgres takes in one statement (32,767).
     const ROWS_PER_GROUP = 700;
     const QUOTATIONS_PER_ROW = 3;

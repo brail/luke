@@ -12,9 +12,8 @@ import { beforeAll, describe, expect, it } from 'vitest';
 import { COLLECTION_COLUMNS_DEFAULT_HIDDEN, COLLECTION_STATUS } from '@luke/core';
 import { Prisma, type PrismaClient } from '@luke/db';
 
-import { resolveDefaultPlanningGroupId } from '../src/services/seasonCalendar.service';
 
-import { createCalendarFixture, createCallerWithSession, createTestUser, setupTestDb } from './helpers';
+import { createCalendarFixture, createCallerWithSession, createTestUser, defaultPlanningGroupOf, setupTestDb } from './helpers';
 import { whileHeld } from './helpers/heldTransaction';
 
 let prisma: PrismaClient;
@@ -214,7 +213,7 @@ describe('collectionLayout.copyFromSeason — into the target season', () => {
   it('maps the default group to the default group, never by name (#128)', async () => {
     const source = await fixture();
     const target = await newSeason();
-    const sourceDefault = await resolveDefaultPlanningGroupId(source.brandId, source.seasonId, prisma);
+    const sourceDefault = await defaultPlanningGroupOf(prisma, source.brandId, source.seasonId);
     const sourceNamed = await prisma.planningGroup.create({ data: { calendarId: source.calendarId, name: 'Predefinito' } });
     const targetCalendar = await prisma.seasonCalendar.create({ data: { brandId: source.brandId, seasonId: target } });
     const targetNamed = await prisma.planningGroup.create({ data: { calendarId: targetCalendar.id, name: 'Predefinito' } });
@@ -364,8 +363,8 @@ describe('resolveDefaultPlanningGroupId', () => {
 
     // In transactions, where a caught error would not help: the loser's statement must not fail.
     const [a, b] = await Promise.all([
-      prisma.$transaction(tx => resolveDefaultPlanningGroupId(brandId, seasonId, tx)),
-      prisma.$transaction(tx => resolveDefaultPlanningGroupId(brandId, seasonId, tx)),
+      defaultPlanningGroupOf(prisma, brandId, seasonId),
+      defaultPlanningGroupOf(prisma, brandId, seasonId),
     ]);
 
     expect(a).toBe(b);
@@ -377,7 +376,7 @@ describe('resolveDefaultPlanningGroupId', () => {
     const { brandId, seasonId, calendarId } = await createCalendarFixture(prisma, { prefix: 'DN' });
     const named = await prisma.planningGroup.create({ data: { calendarId, name: 'Predefinito' } });
 
-    const defaultId = await resolveDefaultPlanningGroupId(brandId, seasonId, prisma);
+    const defaultId = await defaultPlanningGroupOf(prisma, brandId, seasonId);
 
     expect(await prisma.planningGroup.findUniqueOrThrow({ where: { id: defaultId } })).toMatchObject({ name: null, isDefault: true });
     expect(await prisma.planningGroup.findUniqueOrThrow({ where: { id: named.id } })).toMatchObject({ name: 'Predefinito', isDefault: false });
