@@ -55,8 +55,8 @@ export interface CalendarFixtureOptions {
 }
 
 /** The id of a brand+season's default planning group, made with its calendar when missing, as a mutation would. */
-export function defaultPlanningGroupOf(prisma: PrismaClient, brandId: string, seasonId: string): Promise<string> {
-  return prisma.$transaction(tx => resolveDefaultPlanningGroupId(brandId, seasonId, tx, { prisma }));
+export async function defaultPlanningGroupOf(prisma: PrismaClient, brandId: string, seasonId: string): Promise<string> {
+  return (await prisma.$transaction(tx => resolveDefaultPlanningGroupId(brandId, seasonId, tx, { prisma }))).planningGroupId;
 }
 
 /**

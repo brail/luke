@@ -31,6 +31,7 @@ import { withIdempotency } from '../lib/idempotencyTrpc';
 import { confirmPendingFile } from '../lib/pendingFile';
 import { requirePermission } from '../lib/permissions';
 import { withRateLimit } from '../lib/ratelimit';
+import { sseStore } from '../lib/sseStore';
 import { makeUrlResolver } from '../lib/storageUrl';
 import { router, protectedProcedure } from '../lib/trpc';
 import { getUserTimeZone } from '../lib/userTimeZone';
@@ -204,14 +205,16 @@ const rowsRouter = router({
       const layoutScope = { brandId: group.collectionLayout.brandId, seasonId: group.collectionLayout.seasonId };
 
       // Under the layout lock: the new row's order holds, and its group cannot go meanwhile (#249).
-      const { result, quotationsSync } = await inLayoutTransaction(ctx.prisma, group.collectionLayoutId, async tx => {
+      const { result, quotationsSync, calendarCreated } = await inLayoutTransaction(ctx.prisma, group.collectionLayoutId, async tx => {
         const pictureKey = pendingPictureFileObjectId
           ? await confirmRowPicture(tx, pendingPictureFileObjectId, ctx.session!.user.id)
           : undefined;
-        const row = await createRow({ ...rowInput, pictureKey }, tx, ctx);
+        const { row, calendarCreated } = await createRow({ ...rowInput, pictureKey }, tx, ctx);
         const sync = await syncRowQuotations(row.id, quotations ?? [], layoutScope, tx);
-        return { result: row, quotationsSync: sync };
+        return { result: row, quotationsSync: sync, calendarCreated };
       });
+      // A calendar the row created is news to every open calendar page, as `seasonCalendar.create`'s is (#330).
+      if (calendarCreated) sseStore.pushToAll({ type: 'calendar-updated', seasonId: layoutScope.seasonId });
 
       // An independent INSERT per audit row (row + each quotation), after the row transaction
       // commits — no dependency between them, a single Promise.all instead of two sequential passes.
@@ -863,7 +866,7 @@ export const collectionLayoutRouter = router({
       // read another brand's collection by cloning it into your own.
       await assertBrandAccessAll(ctx, [input.fromBrandId, input.toBrandId]);
 
-      const result = await copyFromSeason(
+      const { layout: result, calendarCreated } = await copyFromSeason(
         input.fromBrandId,
         input.fromSeasonId,
         input.toBrandId,
@@ -872,6 +875,7 @@ export const collectionLayoutRouter = router({
         ctx,
         input.rows ? { rows: input.rows } : undefined
       );
+      if (calendarCreated) sseStore.pushToAll({ type: 'calendar-updated', seasonId: input.toSeasonId });
       await logAudit(ctx, { action: 'COLLECTION_LAYOUT_COPY_FROM_SEASON', targetType: 'CollectionLayout', targetId: result.id, result: 'SUCCESS', metadata: { fromBrandId: input.fromBrandId, fromSeasonId: input.fromSeasonId, toBrandId: input.toBrandId, toSeasonId: input.toSeasonId, rowCount: input.rows?.length } });
       return toLayoutResponse(result, ctx.prisma);
     }),

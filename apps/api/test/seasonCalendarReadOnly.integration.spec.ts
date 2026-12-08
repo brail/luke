@@ -180,14 +180,16 @@ describe('every season calendar insertion is audited (#327)', () => {
     expect((await calendarRows(target.brandId, target.seasonId)).audits).toBe(1);
   });
 
-  it('a row created where no calendar exists audits the calendar it creates, once', async () => {
+  it('a row created where no calendar exists audits the calendar it creates, and tells open pages, once', async () => {
     const { brandId, seasonId } = await brandAndSeason();
     const group = await layoutGroup(brandId, seasonId);
+    const push = vi.spyOn(sseStore, 'pushToAll');
 
     await asAdmin().collectionLayout.rows.create(rowIn(group.id, 'Tote'));
     await asAdmin().collectionLayout.rows.create(rowIn(group.id, 'Clutch'));
 
     expect(await calendarRows(brandId, seasonId)).toEqual({ calendars: 1, groups: 1, audits: 1 });
+    expect(push.mock.calls).toEqual([[{ type: 'calendar-updated', seasonId }]]);
   });
 
   it('a failed calendar audit rolls the row and the calendar back', async () => {
@@ -205,19 +207,26 @@ describe('every season calendar insertion is audited (#327)', () => {
     expect(await prisma.collectionLayoutRow.count({ where: { groupId: group.id } })).toBe(0);
   });
 
-  it('a layout copy into a season with no calendar audits the calendar it creates', async () => {
+  it('a layout copy into a season with no calendar audits the calendar it creates and tells open pages', async () => {
     const source = await brandAndSeason();
     const group = await layoutGroup(source.brandId, source.seasonId);
     const row = await asAdmin().collectionLayout.rows.create(rowIn(group.id, 'Tote'));
     const { seasonId: targetSeasonId } = await createBrandAndSeason(prisma, 'RC');
-
-    await asAdmin().collectionLayout.copyFromSeason({
+    // A season whose calendar exists: the copy creates none there, so it tells no one.
+    const { seasonId: calendarSeasonId } = await createBrandAndSeason(prisma, 'RC');
+    await asAdmin().seasonCalendar.create({ brandId: source.brandId, seasonId: calendarSeasonId });
+    const copyTo = (toSeasonId: string) => asAdmin().collectionLayout.copyFromSeason({
       fromBrandId: source.brandId, fromSeasonId: source.seasonId,
-      toBrandId: source.brandId, toSeasonId: targetSeasonId,
+      toBrandId: source.brandId, toSeasonId,
       rows: [{ id: row.id, copyQuotations: false }],
     });
+    const push = vi.spyOn(sseStore, 'pushToAll');
+
+    await copyTo(targetSeasonId);
+    await copyTo(calendarSeasonId);
 
     expect(await calendarRows(source.brandId, targetSeasonId)).toEqual({ calendars: 1, groups: 1, audits: 1 });
+    expect(push.mock.calls).toEqual([[{ type: 'calendar-updated', seasonId: targetSeasonId }]]);
   });
 });
 

@@ -139,14 +139,20 @@ async function ensureSeasonCalendar(
   return { calendarId: id, defaultGroupId: await ensureDefaultPlanningGroup(id, tx), created };
 }
 
-/** The id of a brand+season's default PlanningGroup, creating (and auditing) the calendar and the group if missing. */
+/**
+ * The id of a brand+season's default PlanningGroup, creating (and auditing) the calendar and the group if missing.
+ *
+ * @returns The group's id, and whether this call created the calendar: the caller then pushes
+ *   `calendar-updated` after its transaction commits (#330).
+ */
 export async function resolveDefaultPlanningGroupId(
   brandId: string,
   seasonId: string,
   tx: Prisma.TransactionClient,
   audit: AuditContext
-): Promise<string> {
-  return (await ensureSeasonCalendar(brandId, seasonId, tx, audit)).defaultGroupId;
+): Promise<{ planningGroupId: string; calendarCreated: boolean }> {
+  const { defaultGroupId, created } = await ensureSeasonCalendar(brandId, seasonId, tx, audit);
+  return { planningGroupId: defaultGroupId, calendarCreated: created };
 }
 
 /** A calendar as its page reads it: brand and season labels, event count. */

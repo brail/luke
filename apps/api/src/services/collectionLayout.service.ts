@@ -327,7 +327,7 @@ export async function copyFromSeason(
   prisma: PrismaClient,
   audit: ActorContext,
   options?: { rows: RowCopySelection[] }
-): Promise<CollectionLayoutWithRelations> {
+): Promise<{ layout: CollectionLayoutWithRelations; calendarCreated: boolean }> {
   const rowMap = options
     ? new Map(options.rows.map(r => [r.id, r.copyQuotations]))
     : null;
@@ -385,9 +385,9 @@ export async function copyFromSeason(
   const rows = groups.flatMap(g => g.rows.map(row => ({ id: randomUUID(), groupId: g.id, source: row })));
   const hiddenColumns = readHiddenColumns(source.hiddenColumns);
 
-  let layoutId: string;
+  let committed: { layoutId: string; calendarCreated: boolean };
   try {
-    layoutId = await prisma.$transaction(async tx => {
+    committed = await prisma.$transaction(async tx => {
       // Brand and season first, as `purge` takes them, then the layout: the copy may go on to create
       // the target calendar (#249).
       await lockLayoutParents(tx, toBrandId, toSeasonId);
@@ -412,7 +412,8 @@ export async function copyFromSeason(
       // A row in the default group (matched by `isDefault`, never by name: #128), or in a group of a
       // name the target lacks, goes to the target's default group — created, with the target
       // calendar, only when such a row needs it.
-      let defaultPlanningGroupId = planningGroups.find(pg => pg.isDefault)?.id;
+      const targetDefault = planningGroups.find(pg => pg.isDefault);
+      let defaultGroup = targetDefault && { planningGroupId: targetDefault.id, calendarCreated: false };
       const rowData = [];
       for (const { id, groupId, source: row } of rows) {
         const {
@@ -425,7 +426,7 @@ export async function copyFromSeason(
           collectionLayoutId: layout.id,
           groupId,
           planningGroupId: (planningGroup.isDefault ? undefined : planningGroupByName.get(planningGroup.name))
-            ?? (defaultPlanningGroupId ??= await resolveDefaultPlanningGroupId(toBrandId, toSeasonId, tx, audit)),
+            ?? (defaultGroup ??= await resolveDefaultPlanningGroupId(toBrandId, toSeasonId, tx, audit)).planningGroupId,
           ...NEW_ROW_STATE,
         });
       }
@@ -439,7 +440,7 @@ export async function copyFromSeason(
           (rowMap?.get(row.id) ?? true) ? row.quotations.map(q => copiedQuotation(q, id, setByName)) : []
         ),
       });
-      return layout.id;
+      return { layoutId: layout.id, calendarCreated: defaultGroup?.calendarCreated ?? false };
     }, { timeout: COPY_TIMEOUT_MS });
   } catch (err) {
     throw copyFailure(err) ?? err;
@@ -447,10 +448,11 @@ export async function copyFromSeason(
 
   // Read after the commit: the transaction holds only the writes. Cast as `getLayout` does: the
   // `LAYOUT_INCLUDE` payload is `CollectionLayoutWithRelations` less the URLs the router resolves.
-  return prisma.collectionLayout.findUniqueOrThrow({
-    where: { id: layoutId },
+  const layout = await prisma.collectionLayout.findUniqueOrThrow({
+    where: { id: committed.layoutId },
     include: LAYOUT_INCLUDE,
-  }) as Promise<CollectionLayoutWithRelations>;
+  }) as CollectionLayoutWithRelations;
+  return { layout, calendarCreated: committed.calendarCreated };
 }
 
 // ─────────────────────────────────────────────────────────────────
@@ -560,7 +562,7 @@ export async function createRow(
   input: RowWrite,
   prisma: Prisma.TransactionClient,
   audit: ActorContext
-): Promise<RowWithVendor> {
+): Promise<{ row: RowWithVendor; calendarCreated: boolean }> {
   const group = await prisma.collectionGroup.findUnique({
     where: { id: input.groupId },
     include: { collectionLayout: { select: { brandId: true, seasonId: true, availableGenders: true } } },
@@ -587,18 +589,15 @@ export async function createRow(
   if (planningGroupId) {
     await assertPlanningGroupInLayoutScope(group.collectionLayoutId, planningGroupId, prisma);
   }
-  const resolvedPlanningGroupId = planningGroupId ?? await resolveDefaultPlanningGroupId(
-    group.collectionLayout.brandId,
-    group.collectionLayout.seasonId,
-    prisma,
-    audit
-  );
+  const resolved = planningGroupId
+    ? { planningGroupId, calendarCreated: false }
+    : await resolveDefaultPlanningGroupId(group.collectionLayout.brandId, group.collectionLayout.seasonId, prisma, audit);
 
   const order = await nextRowOrder(prisma, input.groupId);
-  return refuseOnRetiredPhase(RETIRED_PHASE_CHOSEN, () => prisma.collectionLayoutRow.create({
+  const row: RowWithVendor = await refuseOnRetiredPhase(RETIRED_PHASE_CHOSEN, () => prisma.collectionLayoutRow.create({
     data: {
       collectionLayoutId: group.collectionLayoutId,
-      planningGroupId: resolvedPlanningGroupId,
+      planningGroupId: resolved.planningGroupId,
       order,
       gender: rowData.gender,
       vendorId: rowData.vendorId ?? null,
@@ -621,7 +620,8 @@ export async function createRow(
       groupId: input.groupId,
     },
     include: ROW_VENDOR_INCLUDE,
-  })).catch(rethrowPlanningGroupGone) as Promise<RowWithVendor>;
+  })).catch(rethrowPlanningGroupGone);
+  return { row, calendarCreated: resolved.calendarCreated };
 }
 
 /**
