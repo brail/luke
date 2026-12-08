@@ -5,7 +5,7 @@
 
 import { TRPCError } from '@trpc/server';
 
-import { hasPermission, type Role } from '@luke/core';
+import { hasPermission, Roles, type Role } from '@luke/core';
 import type { Prisma, PrismaClient } from '@luke/db';
 
 import { getConfigOrDefault } from '../lib/configManager';
@@ -69,16 +69,22 @@ export function unionBrandScopes(memberships: { team: { brandScopes: { brandId: 
  * Brand and function scope is unrestricted for whoever holds every permission (`*:*`), which only
  * `admin` does today; everyone else is scoped by team membership. A missing role is scoped.
  */
-function hasUnrestrictedScope(role: Role | undefined): boolean {
+export function hasUnrestrictedScope(role: Role | undefined): boolean {
   return role !== undefined && hasPermission({ role }, '*:*');
 }
 
 /**
+ * The roles {@link hasUnrestrictedScope} admits, for the queries that select their holders in the
+ * database (`role: { in: UNRESTRICTED_SCOPE_ROLES }`): the same answer, where a function cannot run.
+ */
+export const UNRESTRICTED_SCOPE_ROLES: Role[] = Roles.filter(role => hasUnrestrictedScope(role));
+
+/**
  * Returns the set of brand IDs the user may access via team membership.
- * Admins receive null (unrestricted). Users in no team receive an empty array (no access).
+ * Holders of `*:*` (today admin) receive null (unrestricted). Users in no team receive an empty array (no access).
  * A team with no brand scopes contributes nothing — it does not grant unrestricted access.
  *
- * @returns null for admin (unrestricted), or an array of allowed brand IDs.
+ * @returns null for a `*:*` holder (unrestricted), or an array of allowed brand IDs.
  */
 export async function getUserAllowedBrandIds(
   userId: string,
@@ -105,9 +111,9 @@ export type FunctionBrands = ReadonlyMap<string, ReadonlySet<string>>;
 /** Both halves of the user's team access, from one `companyTeamMembership` query: the brands they
  * may open (union of their teams' scopes) and the function → brands pairs their teams grant. */
 export interface UserAllowedIds {
-  /** `null` = unrestricted (admin). */
+  /** `null` = unrestricted (a `*:*` holder, today admin). */
   brandIds: string[] | null;
-  /** `null` = unrestricted (admin). */
+  /** `null` = unrestricted (a `*:*` holder, today admin). */
   functionBrands: FunctionBrands | null;
 }
 

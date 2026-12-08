@@ -48,7 +48,7 @@ import { brandSeasonLabel, notifyAdmins, notifyDeduped, SYSTEM_FAILURE_DEDUP_MS 
 import { withSchedulerLock } from '../lib/schedulerLock.js';
 
 import { teamGrantsFunctionAndBrand } from './calendarAudience.service.js';
-import { getUserAllowedIds } from './context.service.js';
+import { getUserAllowedIds, UNRESTRICTED_SCOPE_ROLES } from './context.service.js';
 
 
 interface SyncLogger {
@@ -316,9 +316,9 @@ function mapMilestone(m: MilestoneRow): MilestoneForSync {
 // ─── SyncContext builder ──────────────────────────────────────────────────────
 
 /**
- * The Google Calendar readers of one (season calendar, function) pair: active admins, plus active
- * members of an active team that holds both the function and the season calendar's brand. Users
- * pending approval read nothing.
+ * The Google Calendar readers of one (season calendar, function) pair: active `*:*` holders (today
+ * admins), plus active members of an active team that holds both the function and the season
+ * calendar's brand. Users pending approval read nothing.
  */
 export async function getCalendarReaderEmails(
   companyFunctionId: string,
@@ -329,7 +329,8 @@ export async function getCalendarReaderEmails(
     where: {
       ...APPROVED_USER_WHERE,
       OR: [
-        { role: 'admin' },
+        // `P_access`'s unrestricted case, as the read path decides it (`hasUnrestrictedScope`).
+        { role: { in: UNRESTRICTED_SCOPE_ROLES } },
         { teamMemberships: { some: { team: teamGrantsFunctionAndBrand(companyFunctionId, brandId) } } },
       ],
     },

@@ -4,7 +4,7 @@
  *
  *   canSee(u, e) = u.isActive ∧ ¬u.pendingApproval ∧ P_access(u, e) ∧ P_relevance(u, e)
  *
- *   P_access    : u.role = 'admin'                                    (brand-unrestricted)
+ *   P_access    : u holds *:* (hasUnrestrictedScope, today admin)      (brand-unrestricted)
  *               ∨ e.calendar.brandId ∈ ⋃ { T.brandScopes : T active team of u }
  *
  *   P_relevance : e has no visibility rows of either kind             (whole-brand fallback)
@@ -30,23 +30,23 @@
 
 import type { Prisma, PrismaClient } from '@luke/db';
 
-import { APPROVED_ADMIN_WHERE, APPROVED_USER_WHERE } from '../lib/approvedUsers';
+import { APPROVED_USER_WHERE } from '../lib/approvedUsers';
 import { PERSON_REFERENCE_SELECT } from '../lib/personReference';
 
-import { unionBrandScopes, type FunctionBrands } from './context.service';
+import { hasUnrestrictedScope, unionBrandScopes, UNRESTRICTED_SCOPE_ROLES, type FunctionBrands } from './context.service';
 
 
 /**
  * A team that gives its members both `functionId` and `brandId`: active, of that function, with
  * that brand among its scopes. Function and brand come from the same team. The Google Calendar
- * readers of a (season calendar, function) pair are the members of such a team, plus admins.
+ * readers of a (season calendar, function) pair are the members of such a team, plus the `*:*` holders.
  */
 export function teamGrantsFunctionAndBrand(functionId: string, brandId: string): Prisma.CompanyTeamWhereInput {
   return { isActive: true, functionId, brandScopes: { some: { brandId } } };
 }
 
 /**
- * `P_access` for a batch of users: userId → Set of accessible brandIds, or `null` for admin
+ * `P_access` for a batch of users: userId → Set of accessible brandIds, or `null` for a `*:*` holder
  * (brand-unrestricted). Users that are inactive or pending approval are omitted from the map
  * entirely — a caller must treat "not in the map" as "no access", not as "the empty set".
  *
@@ -73,7 +73,7 @@ export async function resolveBrandAccess(
 
   const result = new Map<string, Set<string> | null>();
   for (const u of users) {
-    if (u.role === 'admin') {
+    if (hasUnrestrictedScope(u.role)) {
       result.set(u.id, null);
       continue;
     }
@@ -84,7 +84,7 @@ export async function resolveBrandAccess(
 
 /**
  * Applies `P_access` given a `resolveBrandAccess` map entry: `undefined` (not in the map) means
- * excluded — inactive, pending, or never resolved — `null` means admin (unrestricted), otherwise
+ * excluded — inactive, pending, or never resolved — `null` means a `*:*` holder (unrestricted), otherwise
  * membership in the set is required. The one place this three-way check is written, so every call
  * site stays correct if `P_access`'s definition of "covers" ever changes.
  */
@@ -132,7 +132,7 @@ export async function listUsersWithBrandAccess(
 ): Promise<{ id: string; username: string; firstName: string; lastName: string }[]> {
   const [admins, memberships] = await Promise.all([
     prisma.user.findMany({
-      where: APPROVED_ADMIN_WHERE,
+      where: { ...APPROVED_USER_WHERE, role: { in: UNRESTRICTED_SCOPE_ROLES } },
       select: PERSON_REFERENCE_SELECT,
     }),
     prisma.companyTeamMembership.findMany({
