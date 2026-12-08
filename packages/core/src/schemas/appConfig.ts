@@ -19,7 +19,8 @@ export function rateLimitWindowMs(window: string): number | null {
 
 /**
  * Rate limiting policy for a single endpoint category.
- * `keyBy` controls whether the limit is per IP address or per authenticated user.
+ * `keyBy` controls whether the limit is per IP address or per authenticated user; `username` and
+ * `email` name buckets whose key the caller passes explicitly (a value from the request input).
  */
 export const RateLimitPolicySchema = z.object({
   /** Maximum number of allowed requests */
@@ -29,7 +30,7 @@ export const RateLimitPolicySchema = z.object({
     .string()
     .refine(window => rateLimitWindowMs(window) !== null, 'Expected a window longer than zero, such as 30s, 1m or 2h'),
   /** Key type for rate limiting */
-  keyBy: z.enum(['ip', 'userId', 'username']).default('ip'),
+  keyBy: z.enum(['ip', 'userId', 'username', 'email']).default('ip'),
 });
 
 /**
@@ -66,6 +67,8 @@ export const RateLimitConfigSchema = z.object({
   passwordChange: RateLimitPolicySchema.optional(),
   /** Policy for password reset */
   passwordReset: RateLimitPolicySchema.optional(),
+  /** Policy for password reset, address key (many IPs asking for one address) */
+  passwordResetByEmail: RateLimitPolicySchema.optional(),
   /** Policy for configuration mutations */
   configMutations: RateLimitPolicySchema.optional(),
   /** Policy for user mutations */

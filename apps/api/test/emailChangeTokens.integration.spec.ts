@@ -17,6 +17,7 @@ import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } fr
 import type { PrismaClient } from '@luke/db';
 
 import * as auditLog from '../src/lib/auditLog';
+import { backgroundWorkIdle } from '../src/lib/backgroundWork';
 import { issueUserToken, sendVerificationEmail } from '../src/lib/emailHelpers';
 import * as mailer from '../src/lib/mailer';
 import { rateLimitStore } from '../src/lib/ratelimit';
@@ -152,6 +153,8 @@ describe('a link issued while a change is pending', () => {
     change.release();
     await change.done;
     await expect(request).resolves.toMatchObject({ success: true });
+    // The answer leaves before the link is issued: the issue is the background work, drained here.
+    await backgroundWorkIdle();
 
     await expect(links(user.id)).resolves.toEqual([]);
     expect(resetMails).not.toHaveBeenCalled();
@@ -262,8 +265,11 @@ describe('a new reset link revokes the earlier one (#248)', () => {
     const { user } = await createTestUser('editor');
     const before = await prisma.localCredential.findFirstOrThrow({ where: { identity: { userId: user.id } } });
 
+    // Drained after each: the second request is issued after the first, as the test means.
     await publicAuth().requestPasswordReset({ email: user.email });
+    await backgroundWorkIdle();
     await publicAuth().requestPasswordReset({ email: user.email });
+    await backgroundWorkIdle();
 
     const left = (await links(user.id)).filter(l => l.type === 'RESET');
     expect(left).toEqual([{ type: 'RESET', tokenHash: hash(mailedToken(1)) }]);
@@ -279,6 +285,7 @@ describe('a new reset link revokes the earlier one (#248)', () => {
     vi.spyOn(auditLog, 'logAudit').mockRejectedValueOnce(new Error('audit store down'));
 
     await publicAuth().requestPasswordReset({ email: user.email });
+    await backgroundWorkIdle();
 
     expect((await links(user.id)).filter(l => l.type === 'RESET')).toEqual([{ type: 'RESET', tokenHash: hash(mailedToken(0)) }]);
   });
@@ -290,6 +297,7 @@ describe('a new reset link revokes the earlier one (#248)', () => {
       publicAuth().requestPasswordReset({ email: user.email }),
       publicAuth().requestPasswordReset({ email: user.email }),
     ]);
+    await backgroundWorkIdle();
 
     expect((await links(user.id)).filter(l => l.type === 'RESET')).toHaveLength(1);
   });
@@ -308,7 +316,9 @@ describe('a new reset link revokes the earlier one (#248)', () => {
         : admin.users.forceLocalAccess({ id: user.id });
 
     await request(first);
+    await backgroundWorkIdle();
     await request(second);
+    await backgroundWorkIdle();
 
     expect((await links(user.id)).filter(l => l.type === 'RESET')).toEqual([{ type: 'RESET', tokenHash: hash(mailedToken(1)) }]);
   });

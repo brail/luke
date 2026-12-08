@@ -5,7 +5,7 @@
 
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 
-import { RateLimitConfigSchema } from '@luke/core';
+import { RateLimitConfigSchema, rateLimitWindowMs } from '@luke/core';
 
 import { rateLimitStore, RATE_LIMIT_CONFIG } from '../src/lib/ratelimit';
 import { RATE_LIMIT_POLICY_DEFAULTS } from '../src/lib/rateLimitPolicy';
@@ -195,6 +195,21 @@ describe('Rate limit map consistency', () => {
     );
 
     expect(missing).toEqual([]);
+  });
+
+  it('the two maps agree on every route\'s values', () => {
+    // Both maps are hand-written: a value changed in one only would mean two limits, depending on
+    // which one a caller reads. Tests run outside development, where no default is relaxed.
+    const disagree = Object.entries(RATE_LIMIT_CONFIG).filter(([route, config]) => {
+      const fallback = RATE_LIMIT_POLICY_DEFAULTS[route as keyof typeof RATE_LIMIT_POLICY_DEFAULTS];
+      return (
+        fallback.max !== config.max ||
+        rateLimitWindowMs(fallback.timeWindow) !== config.windowMs ||
+        fallback.keyBy !== config.keyBy
+      );
+    });
+
+    expect(disagree.map(([route]) => route)).toEqual([]);
   });
 
   it('every route in RATE_LIMIT_CONFIG has a field in RateLimitConfigSchema', () => {

@@ -21,6 +21,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { SIGN_IN_REFUSED_MESSAGE, TRPC_MAX_BATCH_SIZE } from '@luke/core';
 import type { PrismaClient } from '@luke/db';
 
+import { backgroundWorkIdle } from '../src/lib/backgroundWork';
 import * as configManager from '../src/lib/configManager';
 import * as emailHelpers from '../src/lib/emailHelpers';
 import * as ldapAuth from '../src/lib/ldapAuth';
@@ -164,8 +165,12 @@ describe('after proof', () => {
 
 describe('a password reset request', () => {
   const GENERIC = { success: true };
-  const request = async (email: string) =>
-    (await createCallerWithIP(`10.25.1.${++ip}`, null)).auth.requestPasswordReset({ email });
+  /** The answer, once the background work that issues the link has settled. */
+  const request = async (email: string) => {
+    const answer = await (await createCallerWithIP(`10.25.1.${++ip}`, null)).auth.requestPasswordReset({ email });
+    await backgroundWorkIdle();
+    return answer;
+  };
 
   it('answers the same success when the link cannot be issued', async () => {
     const { user } = await createTestUser('viewer');

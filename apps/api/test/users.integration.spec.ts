@@ -13,6 +13,7 @@ import { USER_EDITOR_UPDATABLE_FIELDS, UpdateUserInputSchema, privilegedUserUpda
 import type { PrivilegedUserUpdateField, UserEditorUpdatableField } from '@luke/core';
 import type { PrismaClient } from '@luke/db';
 
+import { backgroundWorkIdle } from '../src/lib/backgroundWork';
 import * as permissions from '../src/lib/permissions';
 
 import {
@@ -304,6 +305,7 @@ describe('users.update — cross-user field authorization (SEC-A)', () => {
 
     const caller = await createCallerWithIP('10.20.30.9', null);
     await caller.auth.requestPasswordReset({ email: attackerEmail });
+    await backgroundWorkIdle();
 
     const tokens = await prisma.userToken.findMany({
       where: { type: 'RESET', userId: adminTarget.id },

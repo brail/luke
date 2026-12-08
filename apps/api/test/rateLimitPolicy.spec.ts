@@ -94,6 +94,21 @@ describe('resolveRateLimitPolicy — a stored entry is validated per route', () 
     );
   });
 
+  it('the per-address reset bucket: a stored value without it, a valid override, an invalid one', async () => {
+    const byDefault = { max: 3, windowMs: 900_000, keyBy: 'email' };
+    // A value stored before the bucket existed: the bucket takes its default.
+    stored({ login: { max: 1, timeWindow: '30s', keyBy: 'ip' } });
+    expect(await resolveRateLimitPolicy('passwordResetByEmail', fakePrisma)).toEqual(byDefault);
+
+    clearRateLimitConfigCache();
+    stored({ passwordResetByEmail: { max: 5, timeWindow: '1h', keyBy: 'email' } });
+    expect(await resolveRateLimitPolicy('passwordResetByEmail', fakePrisma)).toEqual({ max: 5, windowMs: 3_600_000, keyBy: 'email' });
+
+    clearRateLimitConfigCache();
+    stored({ passwordResetByEmail: { max: 0, timeWindow: '1h', keyBy: 'email' } });
+    expect(await resolveRateLimitPolicy('passwordResetByEmail', fakePrisma)).toEqual(byDefault);
+  });
+
   it('a window with a leading zero still reads', async () => {
     stored({ login: { max: 2, timeWindow: '01m', keyBy: 'ip' } });
 

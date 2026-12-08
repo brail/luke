@@ -55,7 +55,7 @@ first source that yields a valid one:
 
 1. **AppConfig** — the `rateLimit` key, a JSON object keyed by bucket name. Each
    entry is `{ "max": <positive integer>, "timeWindow": "<n>s" | "<n>m" | "<n>h",
-   "keyBy": "ip" | "userId" | "username" }`, and `keyBy` defaults to `"ip"` when
+   "keyBy": "ip" | "userId" | "username" | "email" }`, and `keyBy` defaults to `"ip"` when
    omitted. The schema is `RateLimitConfigSchema` in
    [`packages/core/src/schemas/appConfig.ts`](packages/core/src/schemas/appConfig.ts).
 2. **Defaults** — `RATE_LIMIT_POLICY_DEFAULTS` in
@@ -78,12 +78,16 @@ Consequences of that resolution:
   default, with a warning. A key that names no bucket is ignored.
 - **`keyBy` must suit the endpoint.** Omitted, it means `ip`. `userId` on a
   bucket whose endpoint has no session (`login`, `passwordReset`,
-  `pendingEmail`), or `username` on any bucket but `loginByUsername`, leaves the
-  bucket unable to derive its key: every request through it fails with
+  `pendingEmail`), or `username` or `email` on a bucket applied through
+  `withRateLimit()` — every bucket but `loginByUsername`, `passwordResetByEmail`
+  and `navSyncTrigger`, which get their key from the call and ignore `keyBy` —
+  leaves the bucket unable to derive its key: every request through it fails with
   `INTERNAL_SERVER_ERROR` (`Rate limit check failed`).
 - **`loginByUsername` is always keyed by the submitted username**, lower-cased,
   whatever its `keyBy` says: an override changes only its `max` and
-  `timeWindow`.
+  `timeWindow`. **`passwordResetByEmail` is likewise keyed by the submitted
+  address**, in its stored form (trimmed, lower-cased), as a SHA-256 digest: the
+  address never reaches the rate-limit log.
 - **There is no environment tier.** `LUKE_RATE_LIMIT_<BUCKET>_*` variables were
   read until 2026-09-27 without validation (a non-numeric maximum disabled the
   limit) and sat outside the bootstrap-only environment policy in `CLAUDE.md`;
@@ -100,6 +104,7 @@ Code defaults at the time of writing; the source of truth is
 | `loginByUsername` | username | 15m | 10 | 10 |
 | `passwordChange` | user | 15m | 3 | 3 |
 | `passwordReset` | IP | 15m | 3 | 3 |
+| `passwordResetByEmail` | address | 15m | 3 | 3 |
 | `configMutations` | user | 1m | 20 | 100 |
 | `userMutations` | user | 1m | 10 | 100 |
 | `brandMutations` | user | 1m | 10 | 100 |
@@ -129,6 +134,12 @@ a public endpoint like a wrong password (`UNAUTHORIZED`, the one sign-in refusal
 text), so a sprayer cannot tell which accounts it has reached; the
 `AUTH_LOGIN_FAILED` audit row records it as `rate_limited_username`. On
 `me.changeEmail`, signed in, it is `TOO_MANY_REQUESTS`.
+
+`auth.requestPasswordReset` applies two buckets as well, both answered
+`TOO_MANY_REQUESTS`: `passwordReset` by IP and `passwordResetByEmail` by the
+address asked for, counted for any address, with or without an account, so
+requests from many IPs cannot mail one address without limit, and the refusal
+tells nothing about the address.
 
 `integrations.google.exchangeOAuthCode`, which checks the
 OAuth `state`, pairs `googleOAuthExchange` by IP with `configMutations` by

@@ -47,6 +47,14 @@ export const RATE_LIMIT_CONFIG = {
     windowMs: 900_000, // 15 minutes
     keyBy: 'ip' as const,
   },
+  // Separate bucket, keyed by the requested address (normalized, then hashed): many IPs asking for
+  // one address would otherwise mail it, and revoke its newest link, without limit. Applied directly
+  // in requestPasswordReset() with an explicit key, for any address, existing or not.
+  passwordResetByEmail: {
+    max: 3, // 3 attempts
+    windowMs: 900_000, // 15 minutes
+    keyBy: 'email' as const,
+  },
   configMutations: {
     max: 20, // 20 requests
     windowMs: 60_000, // 1 minute
@@ -340,7 +348,8 @@ export function enforceRateLimit(
 ): void {
   if (rateLimitStore.isLimited(routeName, key, config)) {
     // What the client's message no longer says, for the operator — and which bucket tripped: the
-    // key is the client IP or the account, both already in the request log and the login audit.
+    // key is the client IP or the account, both already in the request log and the login audit, or
+    // the digest of a requested address (`passwordResetByEmail`), never the address itself.
     logger.warn(
       { routeName, key, max: config.max, windowMs: config.windowMs },
       'Rate limit exceeded'
@@ -367,13 +376,13 @@ export function withRateLimit(routeName: keyof typeof RATE_LIMIT_CONFIG) {
         ctx.prisma
       );
 
-      if (config.keyBy === 'username') {
-        // No route currently wired to withRateLimit() uses keyBy 'username' (only
-        // loginByUsername, checked directly in verifyCredentials()) — if it ever
-        // did (e.g. a malformed AppConfig override on another route), fail
-        // loudly instead of silently deriving the wrong key.
+      if (config.keyBy !== 'ip' && config.keyBy !== 'userId') {
+        // No route currently wired to withRateLimit() uses an explicit key (only
+        // loginByUsername, checked in verifyCredentials(), and passwordResetByEmail, checked in
+        // requestPasswordReset()) — if it ever did (e.g. a malformed AppConfig override on
+        // another route), fail loudly instead of silently deriving the wrong key.
         throw new Error(
-          `withRateLimit('${routeName}'): keyBy 'username' is not supported by this middleware — the caller must pass the key explicitly`
+          `withRateLimit('${routeName}'): keyBy '${config.keyBy}' is not supported by this middleware — the caller must pass the key explicitly`
         );
       }
 

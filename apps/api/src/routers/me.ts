@@ -466,6 +466,9 @@ export const meRouter = router({
           where: { id: ctx.session.user.id },
           data: { tokenVersion: revoke.user(ctx.session.user.id) },
         });
+        // A reset link asked for before this change must not undo it. Reset links only: the
+        // address is unchanged, so its verification links stay.
+        await trx.userToken.deleteMany({ where: { userId: ctx.session.user.id, type: 'RESET' } });
       });
 
       // Audit log for the password change

@@ -304,11 +304,14 @@ the daily calendar digest go through the same `sendEmail` / `sendBulkEmail`,
 with bodies built in code.
 
 - **Password reset** — for an active account with a LOCAL identity.
-  `auth.requestPasswordReset` answers the same generic message whether or not
-  the address exists. The link `{app.baseUrl}/auth/reset?token=…` works once,
-  for 30 minutes; using it sets the password (creating the local credential if
-  the account has none) and signs out every session. A new request, or an
-  admin's forced local access, revokes the earlier links: only the newest works.
+  `auth.requestPasswordReset` answers the same generic message at once, whether
+  or not the address exists, and issues and sends the link in the background
+  ([OPERATIONS.md — Buckets](../../OPERATIONS.md#buckets): its two rate limits). The link
+  `{app.baseUrl}/auth/reset?token=…` works once, for 30 minutes; using it sets
+  the password (creating the local credential if the account has none), signs
+  out every session and makes any other reset link of the account stop working,
+  as a password change from the profile does. A new request, or an admin's
+  forced local access, revokes the earlier links: only the newest works.
 - **Email verification** — any active account with a real, unverified address
   can get a link: a signed-in user for their own address
   (`auth.requestEmailVerification`), an administrator for any user

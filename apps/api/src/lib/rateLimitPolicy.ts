@@ -33,6 +33,7 @@ export const RATE_LIMIT_POLICY_DEFAULTS: Record<keyof RateLimitConfig, RateLimit
   loginByUsername: { max: 10, timeWindow: '15m', keyBy: 'username' },
   passwordChange: { max: 3, timeWindow: '15m', keyBy: 'userId' },
   passwordReset: { max: 3, timeWindow: '15m', keyBy: 'ip' },
+  passwordResetByEmail: { max: 3, timeWindow: '15m', keyBy: 'email' },
   configMutations: {
     max: isDevelopment() ? 100 : 20,
     timeWindow: '1m',

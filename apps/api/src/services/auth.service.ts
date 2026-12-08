@@ -18,6 +18,7 @@ import type { Prisma, PrismaClient, User } from '@luke/db';
 import { APPROVED_ADMIN_WHERE } from '../lib/approvedUsers';
 import { logAudit } from '../lib/auditLog';
 import { createToken } from '../lib/auth';
+import { runInBackground } from '../lib/backgroundWork';
 import { getAuthStrategy, getConfigOrDefault, getRequireEmailVerification } from '../lib/configManager';
 import { issueUserToken, lockUserEmail, type IssuedUserToken } from '../lib/emailHelpers';
 import { ServiceUnavailableError, toErrorCode, toErrorMessage } from '../lib/error';
@@ -555,13 +556,58 @@ export async function authenticateUser(
   };
 }
 
+/** The answer to every reset request: a caller must not tell an existing address from another. */
+const PASSWORD_RESET_REQUESTED_RESPONSE = {
+  success: true,
+  message: "Se l'email esiste nel sistema, riceverai un link per il reset della password.",
+};
+
 /**
- * Sends a password reset email to the given address. Always returns a generic success
- * response to prevent email enumeration, even if the user does not exist.
+ * Accepts a password reset request and answers it generically at once; the link is issued and
+ * mailed in the background. Nothing on the way to the answer depends on whether the address has
+ * an account — the per-address limit counts any address — so neither the answer nor its time
+ * tells one apart. A stop of the API before the background work ends can drop an accepted
+ * request: the user asks again.
  *
  * @param email - Email address to send the reset link to, in the stored form (`EmailSchema`).
+ * @throws {TRPCError} TOO_MANY_REQUESTS when the address has been asked for too often, whatever it is.
  */
 export async function requestPasswordReset(ctx: Context, email: string) {
+  // On the response path: checked inside the background work, the refusal would never reach the
+  // caller. The per-IP bucket (`withRateLimit('passwordReset')`) ran before the input was parsed.
+  const policy = await resolveRateLimitPolicy('passwordResetByEmail', ctx.prisma);
+  // Keyed by a digest: the bucket's key reaches the warning log, and no address — most of them
+  // typed by strangers — belongs there.
+  const addressKey = createHash('sha256').update(email).digest('hex');
+  try {
+    enforceRateLimit('passwordResetByEmail', addressKey, policy);
+  } catch (error) {
+    await logAudit(ctx, {
+      action: 'PASSWORD_RESET_REQUESTED',
+      targetType: 'Auth',
+      result: 'FAILURE',
+      metadata: { reason: 'rate_limited' },
+    });
+    throw error;
+  }
+
+  runInBackground(async () => {
+    try {
+      await issuePasswordReset(ctx, email);
+    } catch (error) {
+      // `runInBackground` swallows what escapes: whatever failed — the lookup, or the audit row of
+      // a failure — is logged here, or nobody would know.
+      ctx.logger.error({ err: error, traceId: ctx.traceId }, 'Password reset request failed');
+    }
+  });
+  return PASSWORD_RESET_REQUESTED_RESPONSE;
+}
+
+/**
+ * The background half of {@link requestPasswordReset}: issues the link and mails it when the
+ * address has an active account with a LOCAL identity, and records the outcome either way.
+ */
+async function issuePasswordReset(ctx: Context, email: string): Promise<void> {
   const user = await ctx.prisma.user.findFirst({
     where: {
       email,
@@ -575,31 +621,26 @@ export async function requestPasswordReset(ctx: Context, email: string) {
     },
   });
 
-  // Every answer that sends nothing is this same success: a caller must not tell them apart.
-  const genericResponse = {
-    success: true,
-    message:
-      "Se l'email esiste nel sistema, riceverai un link per il reset della password.",
-  };
-  const notFound = async () => {
-    await logAudit(ctx, {
+  const notFound = () =>
+    logAudit(ctx, {
       action: 'PASSWORD_RESET_REQUESTED',
       targetType: 'Auth',
       result: 'FAILURE',
       metadata: { reason: 'user_not_found' },
     });
-    return genericResponse;
-  };
 
-  // If the user doesn't exist or has no local auth, respond with a fake success
-  if (!user || user.identities.length === 0) return notFound();
+  // No active account with a LOCAL identity: nothing to send, only the record.
+  if (!user || user.identities.length === 0) {
+    await notFound();
+    return;
+  }
 
   // Issued only while the account still has the address asked for: under the user row lock, a
   // change of address pending now either finishes first (and nothing is issued) or waits for this
   // link, then revokes it. A new request revokes the earlier reset links (#248): only the newest works.
   // If the email then fails, the new link is deleted too and none is left: the user asks again.
-  // Everything from the issue to the send is in the `try`: a failure anywhere answers the same
-  // success, or the answer would differ for an address that has a local account.
+  // Everything from the issue to the send is in the `try`: a failure is recorded, and the link left
+  // behind by a failed send is deleted.
   let issued: IssuedUserToken | null = null;
   // Once the email is out the link is the user's: a later failure (the audit row) must not delete it,
   // the earlier links being already revoked.
@@ -624,7 +665,6 @@ export async function requestPasswordReset(ctx: Context, email: string) {
   } catch (error) {
     // Email sending failed (e.g. SMTP not configured), or the link could not be issued.
     // Delete the orphaned token, if any, and log the error server-side.
-    // We don't expose the problem to the user to preserve enumeration protection.
     const tokenId = issued?.userToken.id;
     if (tokenId && !sent) {
       await ctx.prisma.userToken.delete({ where: { id: tokenId } }).catch(e => {
@@ -651,11 +691,10 @@ export async function requestPasswordReset(ctx: Context, email: string) {
         error: toErrorMessage(error),
       },
     });
-
-    return genericResponse;
+    return;
   }
 
-  return issued ? genericResponse : notFound();
+  if (!issued) await notFound();
 }
 
 /** Thrown inside {@link consumeLink}'s transaction to roll back its writes. */
@@ -689,7 +728,8 @@ async function consumeLink(
 
 /**
  * Validates a password reset token and sets the new password. Invalidates all sessions
- * by incrementing tokenVersion and deletes the consumed token atomically.
+ * by incrementing tokenVersion and deletes the consumed token, and every other reset link of the
+ * account, atomically.
  *
  * @throws {TRPCError} NOT_FOUND if the token is invalid or expired.
  * @throws {TRPCError} FORBIDDEN if the account is inactive.
@@ -790,6 +830,11 @@ export async function confirmPasswordReset(
     await tx.user.update({
       where: { id: userToken.userId },
       data: { tokenVersion: revoke.user(userToken.userId) },
+    });
+    // Every other reset link of the account stops working with this one. Not the one consumed:
+    // `consumeLink` deletes it last, and a link gone by then rolls this reset back.
+    await tx.userToken.deleteMany({
+      where: { userId: userToken.userId, type: 'RESET', id: { not: userToken.id } },
     });
   });
   if (!consumed) {

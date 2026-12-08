@@ -146,11 +146,13 @@ export const authRouter = router({
   }),
 
   /**
-   * Generates a password-reset token and sends the reset link by email.
+   * Accepts a password-reset request: answers at once, then issues and mails the link in the
+   * background when the address has an account with a LOCAL identity.
    *
    * @auth {public}
    * @input {RequestPasswordResetSchema} — user email address.
-   * @output {Success confirmation (always, to prevent email enumeration).}
+   * @output {The same success for every address (enumeration protection).}
+   * @throws {TRPCError} TOO_MANY_REQUESTS from the per-IP bucket, or the per-address one for any address.
    */
   requestPasswordReset: publicProcedure
     .use(withRateLimit('passwordReset'))

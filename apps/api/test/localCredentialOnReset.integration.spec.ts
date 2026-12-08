@@ -146,16 +146,30 @@ describe('the link waits for the user row, then reads what committed', () => {
     expect(await authenticateLocal(prisma, renamed, NEW_PASSWORD)).toMatchObject({ id: user.id });
   });
 
-  it('two links of a password-less account: both apply in turn, one credential, no server error', async () => {
+  it('two links of a password-less account used at once: one sets the password, the other is gone, no server error', async () => {
     const { user } = await forcedAdmin();
     const [first, second] = [await resetLink(user.id), await resetLink(user.id)];
     const before = await tokenVersion(user.id);
 
     const outcomes = await Promise.allSettled([consume(first), consume(second)]);
 
-    expect(outcomes.map(outcome => outcome.status)).toEqual(['fulfilled', 'fulfilled']);
+    // Which one wins is the database's choice: the winner deletes the other link before it commits.
+    expect(outcomes.filter(outcome => outcome.status === 'fulfilled')).toHaveLength(1);
+    expect(outcomes.find(outcome => outcome.status === 'rejected')).toMatchObject({ reason: { code: 'NOT_FOUND' } });
     expect(await credentials(user.id)).toHaveLength(1);
-    expect(await tokenVersion(user.id)).toBe(before + 2);
+    expect(await tokenVersion(user.id)).toBe(before + 1);
+    expect(await prisma.userToken.count({ where: { userId: user.id, type: 'RESET' } })).toBe(0);
+  });
+
+  it('a reset makes every other reset link of the account stop working, and leaves its verification links', async () => {
+    const { user } = await forcedAdmin();
+    const [used, other] = [await resetLink(user.id), await resetLink(user.id)];
+    await prisma.$transaction(tx => issueUserToken(tx, user.id, 'VERIFY', { revokePrevious: false }));
+
+    await consume(used);
+
+    await expect(consume(other)).rejects.toMatchObject({ code: 'NOT_FOUND' });
+    expect(await prisma.userToken.findMany({ where: { userId: user.id }, select: { type: true } })).toEqual([{ type: 'VERIFY' }]);
   });
 
   it('the same link twice: one sets the password, the other is an invalid link', async () => {

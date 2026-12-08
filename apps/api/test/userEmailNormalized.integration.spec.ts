@@ -16,6 +16,7 @@ import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } fr
 
 import { PRISMA_MIGRATIONS_DIR, type PrismaClient } from '@luke/db';
 
+import { backgroundWorkIdle } from '../src/lib/backgroundWork';
 import * as mailer from '../src/lib/mailer';
 import { rateLimitStore } from '../src/lib/ratelimit';
 import { appRouter } from '../src/routers/index';
@@ -60,6 +61,7 @@ describe('a user email is stored in one form', () => {
     expect(created.email).toBe('mario.rossi@example.it');
 
     await publicAuth().requestPasswordReset({ email: 'MARIO.ROSSI@example.it' });
+    await backgroundWorkIdle();
 
     expect(resetMails).toHaveBeenCalledTimes(1);
     expect(resetMails.mock.calls[0]![1]).toBe('mario.rossi@example.it');
