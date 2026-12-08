@@ -28,3 +28,19 @@ export const g = 7;
 
 // ok: luke-no-untracked-planning-citation
 export const cell = (sheet: { getCell(ref: string): unknown }) => sheet.getCell('D3');
+
+// ruleid: luke-no-untracked-planning-citation
+// The binding is kept until the next pass (K1d plan, #322).
+export const h = 8;
+
+// ruleid: luke-no-untracked-planning-citation
+// Legacy calendars are reported, never deleted (decisions D6 and D16).
+export const i = 9;
+
+// ruleid: luke-no-untracked-planning-citation
+// Owner D13 chose the brake.
+export const j = 10;
+
+// ok: luke-no-untracked-planning-citation
+// Uploads go through the S3 plan of ADR-031.
+export const k = 11;
