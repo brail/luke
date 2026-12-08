@@ -139,6 +139,10 @@ _Last updated: {current date}_
 ## ADR quality checklist (verify before closing)
 
 - [ ] No ADR has had Context / Decision / Consequences modified
+- [ ] No ADR cites a planning item — a section (`X25 §6.3`), a plan decision (`owner D13`, `(D5)`,
+      `decisions D6`) or a plan (`K1d plan`): `.planning/` is gitignored, so the reference resolves only on
+      the author's disk — cite the issue or the date of the owner's decision. Enforced by semgrep
+      `luke-no-untracked-planning-citation-docs`
 - [ ] No `Status` field was changed without an explicit user decision
 - [ ] Every contradiction was reported as `ADR/CODE CONFLICT`, not resolved
 - [ ] Every `ADR/CODE CONFLICT` in the report has specific detail (what contradicts what)

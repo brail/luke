@@ -1,0 +1,34 @@
+# Fixture: planning citations in ADRs
+
+<!-- ruleid: luke-no-untracked-planning-citation-docs -->
+The owner chose, on 2026-12-07 (K1d plan, #322 box 2), among three options.
+
+<!-- ruleid: luke-no-untracked-planning-citation-docs -->
+Legacy calendars are reported and never deleted (owner decisions D6 and D16).
+
+<!-- ruleid: luke-no-untracked-planning-citation-docs -->
+A restore is refused while a sync runs (owner D13, #110).
+
+<!-- ruleid: luke-no-untracked-planning-citation-docs -->
+All-day values are stored at UTC midnight (X25 §6.3).
+
+<!-- ruleid: luke-no-untracked-planning-citation-docs -->
+The deletion brake holds a set above ten copies (D5).
+
+<!-- ruleid: luke-no-untracked-planning-citation-docs -->
+Owner D13 chose the brake.
+
+<!-- ruleid: luke-no-untracked-planning-citation-docs -->
+Decisions D6 and D16 hold.
+
+<!-- ruleid: luke-no-untracked-planning-citation-docs -->
+See the K1d Plan.
+
+<!-- ok: luke-no-untracked-planning-citation-docs -->
+Files moved to the S3 plan for storage, as the S3 Plan in ADR-031 says.
+
+<!-- ok: luke-no-untracked-planning-citation-docs -->
+The owner chose, on 2026-12-06 (#156), among four options.
+
+<!-- ok: luke-no-untracked-planning-citation-docs -->
+This supersedes the rule recorded in ADR-054 and the plan in docs/prisma-migration-workflow.md.
