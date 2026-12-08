@@ -5,9 +5,9 @@ configurable, or differs from what their names suggest — the password policy,
 rate limiting, idempotency and error responses — and for five operator tasks:
 signing in when LDAP is unreachable, ending maintenance without the web, email
 deliverability, the reverse proxy's network and the release build's repository
-variables. Security headers and
-the health and readiness probes are documented in the
-[API documentation](apps/api/README.md); session revocation is decided in
+variables. Security headers are documented in the
+[API documentation](apps/api/README.md) and the [web documentation](apps/web/README.md#security-headers),
+the health and readiness probes in the API documentation; session revocation is decided in
 [ADR-052](docs/decisions/052-session-revocation-pushed-and-one-sign-out-signal.md),
 which supersedes ADR-048 (itself superseding ADR-039).
 

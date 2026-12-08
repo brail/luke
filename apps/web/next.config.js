@@ -21,6 +21,26 @@ const nextConfig = {
   },
 
   /**
+   * Anti-framing on everything Next serves: no other site may show Luke's pages inside a frame.
+   * CSP `frame-ancestors` is the standard control; `X-Frame-Options` covers the browsers that
+   * ignore it. `'none'`/`DENY` because Luke frames none of its own pages; the API sends the same
+   * values (helmet, `apps/api/src/lib/helmet.ts`: `X-Frame-Options` always, the CSP outside
+   * development). Only this directive: a full CSP is a design of its own. Nothing here relies on
+   * the reverse proxy, which this repository does not own.
+   */
+  async headers() {
+    return [
+      {
+        source: '/:path*',
+        headers: [
+          { key: 'Content-Security-Policy', value: "frame-ancestors 'none'" },
+          { key: 'X-Frame-Options', value: 'DENY' },
+        ],
+      },
+    ];
+  },
+
+  /**
    * API proxy rewrites (Option B — single hostname via NPM → Next.js → API).
    *
    * In production, all traffic arrives on the public hostname (e.g. luke.febos.local).

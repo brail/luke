@@ -99,6 +99,14 @@ Everything else — SMTP, LDAP, storage, NAV, Google — lives in AppConfig in t
 In production the server refuses to start (exit 1) when `NODE_TLS_REJECT_UNAUTHORIZED` is `0`, which turns TLS certificate verification off by default; elsewhere it warns. The check runs in `src/instrumentation.ts`, Next's server-start hook (ADR-046).
 <!-- luke-docs:end:env -->
 
+## Security headers
+
+Every path Next serves — pages, route handlers and the paths it proxies to the API — carries
+`Content-Security-Policy: frame-ancestors 'none'` and `X-Frame-Options: DENY`: no other site may show
+Luke inside a frame. They come from `headers()` in `next.config.js`, checked by
+`src/nextConfig.test.ts`; the reverse proxy does not need to add them. The API's own headers are in
+[apps/api/README.md](../api/README.md).
+
 ## Local Development
 
 <!-- luke-docs:start:dev -->

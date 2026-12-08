@@ -121,7 +121,7 @@ Relevant architectural decisions are documented in [`docs/decisions/`](docs/deci
 
 ## Where Things Live
 
-- **Frontend** — routes, error pages, settings components, dashboard widgets:
+- **Frontend** — routes, security headers, error pages, settings components, dashboard widgets:
   [`apps/web/README.md`](apps/web/README.md)
 - **API** — authentication and LDAP, administrator recovery, transactional email,
   security headers, health probes, raw HTTP routes, operational scripts, storage:

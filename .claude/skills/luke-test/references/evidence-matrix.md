@@ -97,13 +97,14 @@ of green tasks says nothing about which tasks they were.
 Membership is decided by **file naming and project config**, never by a
 hand-maintained list: a list has an asymmetric failure mode, where a missing
 entry is noticed immediately but a stale one after a rename is not, and a whole
-suite silently drops out of the run.
+suite silently drops out of the run. The one exception is the web unit tier's
+few Node-only files outside `src/lib/`, named one by one in its `include`.
 
 | Tier             | Membership                                                          | Config                                        |
 | ---------------- | ------------------------------------------------------------------- | --------------------------------------------- |
 | unit (api)       | anything not matching `*.integration.spec.ts`                       | `apps/api/vitest.config.mts`                  |
 | integration      | `apps/api/test/**/*.integration.spec.ts`                            | `apps/api/vitest.integration.config.mts`      |
-| unit (web)       | pure modules under `apps/web/src/lib/`                              | `apps/web/vitest.config.mts`                  |
+| unit (web)       | pure modules under `apps/web/src/lib/`, plus the Node-only files its `include` names | `apps/web/vitest.config.mts` |
 | unit (core)      | `packages/core/**/*.test.ts` (vitest default)                       | `packages/core/vitest.config.mts`             |
 | unit (calendar)  | `packages/calendar/**/*.test.ts` (vitest default)                   | `packages/calendar/vitest.config.mts`         |
 | component        | `apps/web/src/**/*.browser.test.tsx`, except the time-zone ones     | `apps/web/vitest.browser.config.mts`          |

@@ -317,9 +317,11 @@ const WEB_NODE_ONLY_FILES = [
   'apps/web/src/auth.ts',
   'apps/web/src/auth.shared.ts',
   'apps/web/src/lib/authz/**/*.ts',
-  // Node-tier unit tests — `vitest.config.mts`'s own `environment: 'node'`,
-  // matched here against its exact `include` glob so the two cannot drift.
+  // Node-tier unit tests — `vitest.config.mts`'s own `environment: 'node'`:
+  // the same entries as its `include` list, kept in sync by hand.
   'apps/web/src/lib/**/*.test.ts',
+  'apps/web/src/instrumentation.test.ts',
+  'apps/web/src/nextConfig.test.ts',
 ];
 
 /**
