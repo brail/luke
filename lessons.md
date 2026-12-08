@@ -1082,6 +1082,17 @@ status, not the gate's: one wording the pattern did not expect turned a red gate
 before any pipe) and report the code; filter its output only to read why it failed. A script made
 of several scans counts as one gate.
 
+### An owner decision that rests on a helper's behaviour quotes the helper (2026-12-08)
+
+A plan asked the owner whether an audit action should become critical, saying that otherwise a failed row
+written inside the change's transaction would be swallowed and the change would commit unrecorded.
+`logAudit` rethrows every failure written through `{ tx }` (`mustRethrow`: `tx || required || critical`), so
+criticality changed only the row's retention. The owner chose on the wrong trade-off; `/code-review` caught it
+before the commit, and the owner decided again.
+
+**Rule.** When a decision for the owner depends on what a helper does, read the helper and cite the line in
+the option's text before sending it. State only consequences the code shows.
+
 ## React & UI
 
 ### A Radix close-button cannot double as a form's submit button
