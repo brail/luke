@@ -28,7 +28,7 @@ import {
 } from '@luke/core';
 import type { PrismaClient } from '@luke/db';
 
-import { logAudit } from '../lib/auditLog';
+import { logAudit, type AuditContext } from '../lib/auditLog';
 import {
   UnreadableStoredConfigError,
   getConfig,
@@ -398,20 +398,24 @@ export async function putDerivativeObject(
  * Deletes a file from storage and the DB by bucket and key, without requiring its FileObject ID.
  *
  * Used to clean up old file versions (e.g. brand logo, row picture) when only the key
- * extracted from a saved URL is available. Physical deletion is best-effort: if the file
- * is already gone from the provider, the error is logged as a warning and DB cleanup proceeds.
- * Writes an audit log entry only if a matching FileObject record exists in the DB.
+ * extracted from a saved URL is available. Its derivatives' objects go first, the master's last,
+ * then the `FileObject` row (its derivative rows cascade) with a `FILE_DELETED` audit entry, written
+ * only when a row exists. A provider delete of a missing object succeeds; any other failure throws
+ * before the row is deleted, so the file stays recorded and a later delete or the storage sweep
+ * finds it again. Callers that must not fail catch and log it.
+ *
+ * @param ctx - What it uses: a tRPC `Context` is one, and so is an operational script's
+ *   `{ prisma, logger }` (`sweep-stored-files`), whose audit rows carry no actor.
  */
 export async function deleteObjectByKey(
-  ctx: Context,
+  ctx: AuditContext & { prisma: PrismaClient },
   params: { bucket: StorageBucket; key: string }
 ): Promise<void> {
   const provider = await getStorageProvider(ctx.prisma);
 
-  // Looked up before the physical delete (not after, as before) so its derivatives
-  // can be found and cleaned up while the master row still exists — the FK's
-  // onDelete:Cascade would otherwise remove derivative *rows* the moment the
-  // master row disappears below, without ever touching their physical objects.
+  // Looked up before the physical delete so its derivatives can be found while the master row
+  // still exists — the FK's onDelete:Cascade would otherwise remove derivative *rows* the moment
+  // the master row disappears below, without ever touching their physical objects.
   const fileObject = await ctx.prisma.fileObject.findFirst({
     where: { bucket: params.bucket, key: params.key },
   });
@@ -422,26 +426,12 @@ export async function deleteObjectByKey(
       select: { bucket: true, key: true },
     });
     for (const derivative of derivatives) {
-      try {
-        await provider.delete({ bucket: derivative.bucket as StorageBucket, key: derivative.key });
-      } catch (err) {
-        ctx.logger?.warn(
-          { err, bucket: derivative.bucket, key: derivative.key },
-          'Failed to delete derivative file from storage'
-        );
-      }
+      // A FileObject's bucket is written only through IStorageProvider, which takes a StorageBucket.
+      await provider.delete({ bucket: derivative.bucket as StorageBucket, key: derivative.key });
     }
   }
 
-  // Delete from provider (best-effort: don't block if the physical file doesn't exist)
-  try {
-    await provider.delete({ bucket: params.bucket, key: params.key });
-  } catch (err) {
-    ctx.logger?.warn(
-      { err, bucket: params.bucket, key: params.key },
-      'Physical file delete failed (may already be gone)'
-    );
-  }
+  await provider.delete({ bucket: params.bucket, key: params.key });
 
   if (fileObject) {
     await ctx.prisma.fileObject.delete({ where: { id: fileObject.id } });

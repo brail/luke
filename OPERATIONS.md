@@ -23,6 +23,7 @@ which supersedes ADR-048 (itself superseding ADR-039).
 - [Reverse proxy](#reverse-proxy)
 - [Release build variables](#release-build-variables)
 - [Purging a test brand or season](#purging-a-test-brand-or-season)
+- [Sweeping stored files no record names](#sweeping-stored-files-no-record-names)
 - [Restore drill on the RC](#restore-drill-on-the-rc)
 - [Related documentation](#related-documentation)
 
@@ -556,6 +557,31 @@ events, and the Google calendars Luke created for the season calendars. What it 
   ([storage-immutable-bucket.md](docs/storage-immutable-bucket.md)); the audit entry counts them;
 - a Google copy written by a sync already running, and an exported ICS imported elsewhere;
 - history with no foreign key: notifications, links, sales data matched by code.
+
+---
+
+## Sweeping stored files no record names
+
+Deleting a collection row or group, a specsheet image or a merchandising plan row, replacing or
+removing a row picture, replacing a brand logo, purging a brand, and replacing or removing the company
+logo remove the stored file after the commit, unless another record still names it; a delete that
+fails there is logged and leaves the file behind. Files left by such failures, or by deletes made
+before this clean-up existed, are found by a script, in the image buckets only (`brand-logos`,
+`company-assets`, `collection-row-pictures`, `merchandising-specsheet-images`): a file is an orphan
+when no record names it, it is not a pending upload, it is not a derivative of a kept file, and it is
+older than 24 hours. The revisions bucket is never swept
+([storage-immutable-bucket.md](docs/storage-immutable-bucket.md)).
+
+Run it on the RC and after each upgrade, in the API container, report first:
+
+```bash
+node dist-scripts/scripts/sweep-stored-files.js                 # report: counts and sample keys, writes nothing
+node dist-scripts/scripts/sweep-stored-files.js --apply         # deletes the orphans
+```
+
+`--grace-hours N` changes the 24 hours. With `--apply` every deleted file that had a `FileObject` row
+gets its `FILE_DELETED` audit entry, and the run one `STORAGE_ORPHAN_SWEEP` entry with its id and the
+deleted count per bucket. It exits 0 only when no orphan is left.
 
 ---
 

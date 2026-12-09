@@ -764,6 +764,7 @@ guard (`db:nav-reset` refuses to run in production).
 | `db:encrypt-secret-config` | `encrypt-secret-config.ts` | Encrypts in place the `SECRET_CONFIG_KEYS` rows an earlier release stored in plaintext, one audit row per key; refuses without the API's master key; `--dry-run` lists them |
 | `db:grant-local-access` | `grant-local-access.ts` | Single-use reset link for an administrator — see [Recovering administrator access](#recovering-administrator-access) |
 | `db:repair-auto-revision-photos` | `repair-auto-revision-photos.ts` | One-shot repair of automatic-revision photos; dry run first, then `--apply` |
+| `db:sweep-stored-files` | `sweep-stored-files.ts` | Report of the image-bucket files no record names, older than the grace period (`--grace-hours`, default 24); `--apply` deletes them — see [OPERATIONS.md](../../OPERATIONS.md#sweeping-stored-files-no-record-names) |
 | `db:fix-allday-dates` | `fix-allday-event-dates.ts` | Moves all-day events to UTC midnight — see [All-day event dates](#all-day-event-dates) |
 | `db:migrate-storage` | `migrate-storage.ts` | Copies every file from one storage provider to another, keeping bucket and key; dry run unless `--apply` |
 | `db:backfill-asset-derivatives` | `backfill-asset-derivatives.ts` | Generates the thumb/card/export derivatives of image masters uploaded before the asset pipeline |

@@ -16,6 +16,8 @@ import {
   BUCKET_TO_ASSET_KIND,
   buildVariantKey,
   extensionForContentType,
+  masterKeyStem,
+  variantKeyMasterStem,
 } from '../assets.js';
 
 describe('extensionForContentType', () => {
@@ -69,6 +71,19 @@ describe('buildVariantKey', () => {
     const a = buildVariantKey('2026/08/26/uuid.jpg', 'export', 'image/jpeg', 3);
     const b = buildVariantKey('2026/08/26/uuid.jpg', 'export', 'image/jpeg', 3);
     expect(a).toBe(b);
+  });
+});
+
+describe('variantKeyMasterStem', () => {
+  it('reads back the master stem of every derivative key buildVariantKey builds', () => {
+    for (const master of ['2026/08/26/uuid.jpg', '2026/08/26/uuid-no-ext', '2026.08/26/uuid']) {
+      const variant = buildVariantKey(master, 'thumb', 'image/webp', 2);
+      expect(variantKeyMasterStem(variant)).toBe(masterKeyStem(master));
+    }
+  });
+
+  it('is null for a master key', () => {
+    expect(variantKeyMasterStem('2026/08/26/uuid.jpg')).toBeNull();
   });
 });
 

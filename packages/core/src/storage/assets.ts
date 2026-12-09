@@ -154,8 +154,17 @@ export function buildVariantKey(
   contentType: string,
   pipelineVersion: number = ASSET_PIPELINE_VERSION,
 ): string {
-  const lastDot = masterKey.lastIndexOf('.');
-  const withoutExt = lastDot > masterKey.lastIndexOf('/') ? masterKey.slice(0, lastDot) : masterKey;
   const ext = extensionForContentType(contentType);
-  return `${withoutExt}/v${pipelineVersion}/${variant}.${ext}`;
+  return `${masterKeyStem(masterKey)}/v${pipelineVersion}/${variant}.${ext}`;
+}
+
+/** A master key without its extension: the prefix every derivative key of it starts with. */
+export function masterKeyStem(masterKey: string): string {
+  const lastDot = masterKey.lastIndexOf('.');
+  return lastDot > masterKey.lastIndexOf('/') ? masterKey.slice(0, lastDot) : masterKey;
+}
+
+/** The master stem a derivative key was built from by `buildVariantKey`, or `null` for any other key. */
+export function variantKeyMasterStem(key: string): string | null {
+  return /^(.+)\/v\d+\/[^/]+$/.exec(key)?.[1] ?? null;
 }

@@ -19,6 +19,9 @@ What 3.1 changes for the operator so far:
   rewritten: step 4 encrypts those rows once.
 - **A collection row's picture belongs to the row.** Replacing or removing a picture now deletes
   the row's previous file: step 2 checks that no stored picture is shared or missing first.
+- **Deleting a record deletes its stored files.** Deleting a collection row or group, a specsheet
+  image or a merchandising plan row removes its files after the commit, unless another record still
+  names them. Files left by earlier deletes stay until step 6 sweeps them.
 - **A season calendar has no status any more.** 3.1 drops the column: step 2 lists the calendars an
   earlier release archived.
 - **Access changes are recorded from 3.1 on.** The first start of 3.1 writes the initial access
@@ -217,7 +220,22 @@ OAuth user with a mailbox dedicated to Luke
    mailbox's Google Calendar, and that `Stato sincronizzazione` shows a success for
    `Sincronizzazione eventi`.
 
-## 6. Rollback
+## 6. After the update: stored files no record names
+
+Inside the API container. The first command reports, per image bucket, the files no record names
+that are older than 24 hours, with sample keys, and writes nothing; read it, then the second deletes
+them, with their `FileObject` rows and audit entries (`OPERATIONS.md`, "Sweeping stored files no
+record names").
+
+```bash
+docker exec "$API" node dist-scripts/scripts/sweep-stored-files.js
+docker exec "$API" node dist-scripts/scripts/sweep-stored-files.js --apply
+```
+
+It exits 1 while an orphan is left: after the report, when it found some; after `--apply`, when a
+delete failed (the log names it). The revisions bucket is never swept.
+
+## 7. Rollback
 
 - 3.1 adds database migrations: going back to 3.0 means restoring the database from the backup of
   step 3 as well as the stack's Git reference and `LUKE_VERSION`, as in
