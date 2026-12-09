@@ -41,7 +41,8 @@ import {
   resolveMerchSpecsheetBrandAccess,
 } from '../services/brandScope.service';
 import { getUserAllowedIds } from '../services/context.service';
-import { deleteSpecsheetImage, setDefaultSpecsheetImage } from '../services/specsheetImage.service';
+import { deletePlanRow, deleteSpecsheetImage, setDefaultSpecsheetImage } from '../services/specsheetImage.service';
+import { deleteStoredFilesAfterCommit } from '../storage/storedFileCleanup';
 
 const invalidParameterSet = () =>
   new TRPCError({ code: 'BAD_REQUEST', message: 'Set di parametri non valido per questo piano' });
@@ -310,7 +311,8 @@ export const merchandisingPlanRouter = router({
     }),
 
   /**
-   * Deletes a plan row; the specsheet cascades automatically via the DB relation.
+   * Deletes a plan row; the specsheet and its images cascade via the DB relation, and the images'
+   * files go after the commit (`deletePlanRow`).
    *
    * @auth merchandising_plan:update
    * @input { id }
@@ -323,9 +325,9 @@ export const merchandisingPlanRouter = router({
     .mutation(async ({ input, ctx }) => {
       await resolveMerchPlanRowBrandAccess(ctx, input.id);
 
-      // `delete` returns the removed row, so the audit entry can describe what is gone
-      // without a second read — after this the id points at nothing.
-      const deleted = await ctx.prisma.merchandisingPlanRow.delete({ where: { id: input.id } });
+      // The removed row describes what is gone in the audit entry without a second read — after this
+      // the id points at nothing.
+      const { deleted, files } = await deletePlanRow(ctx, input.id);
       await logAudit(ctx, {
         action: 'MERCHANDISING_ROW_DELETE',
         targetType: 'MerchandisingPlanRow',
@@ -333,6 +335,7 @@ export const merchandisingPlanRouter = router({
         result: 'SUCCESS',
         metadata: { planId: deleted.planId, code: deleted.articleCode },
       });
+      await deleteStoredFilesAfterCommit(ctx, files);
       return { success: true };
     }),
 
@@ -495,8 +498,7 @@ export const merchandisingPlanRouter = router({
     .use(withRateLimit('configMutations'))
     .input(z.object({ id: z.uuid() }))
     .mutation(async ({ input, ctx }) => {
-      const { specsheetId } = await deleteSpecsheetImage(ctx, input.id);
-
+      const { specsheetId, files } = await deleteSpecsheetImage(ctx, input.id);
       await logAudit(ctx, {
         action: 'MERCHANDISING_IMAGE_DELETE',
         targetType: 'MerchandisingImage',
@@ -504,6 +506,7 @@ export const merchandisingPlanRouter = router({
         result: 'SUCCESS',
         metadata: { specsheetId },
       });
+      await deleteStoredFilesAfterCommit(ctx, files);
       return { success: true };
     }),
 

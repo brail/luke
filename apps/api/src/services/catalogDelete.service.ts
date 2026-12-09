@@ -9,7 +9,7 @@ import { Prisma, type PrismaClient } from '@luke/db';
 
 import { logAudit } from '../lib/auditLog';
 import { FOREIGN_KEYS, isForeignKeyViolation } from '../lib/error.js';
-import { deleteObjectByKey } from '../storage';
+import { deleteStoredFilesAfterCommit, filesNoLongerNamed, type StoredFile } from '../storage/storedFileCleanup';
 
 import { deleteGoogleCalendars, deleteGoogleCopies } from './googleCalendarSync.service';
 
@@ -341,13 +341,7 @@ export async function purge(ctx: Context, kind: PurgeKind, id: string, confirmNa
       else await tx.season.delete({ where: { id } });
 
       // A key another record still names (a legacy revision's live key) stays stored.
-      const [rowKeys, revisionKeys, imageKeys] = await Promise.all([
-        tx.collectionLayoutRow.findMany({ where: { pictureKey: { in: found.pictureKeys } }, select: { pictureKey: true } }),
-        tx.collectionLayoutRowRevision.findMany({ where: { pictureKey: { in: found.pictureKeys } }, select: { pictureKey: true } }),
-        tx.merchandisingImage.findMany({ where: { key: { in: found.imageKeys } }, select: { key: true } }),
-      ]);
-      const stillNamed = new Set([...rowKeys, ...revisionKeys].map(r => r.pictureKey));
-      const stillNamedImages = new Set(imageKeys.map(i => i.key));
+      const freedFiles = await filesNoLongerNamed(tx, { pictureKeys: found.pictureKeys, imageKeys: found.imageKeys });
       const deletedCalendars = new Set(found.googleCalendarIds);
 
       // A critical action: a failed write throws, rolling the purge back.
@@ -363,8 +357,7 @@ export async function purge(ctx: Context, kind: PurgeKind, id: string, confirmNa
         keptPictureReferences: found.keptPictureReferences,
         files: [
           ...(logoKey ? [{ bucket: 'brand-logos' as const, key: logoKey }] : []),
-          ...found.pictureKeys.filter(k => !stillNamed.has(k)).map(key => ({ bucket: 'collection-row-pictures' as const, key })),
-          ...found.imageKeys.filter(k => !stillNamedImages.has(k)).map(key => ({ bucket: 'merchandising-specsheet-images' as const, key })),
+          ...freedFiles,
         ],
         // Copies inside a calendar it deletes go with that calendar.
         googleCopies: found.googleCopies.filter(c => !deletedCalendars.has(c.googleCalendarId)),
@@ -410,7 +403,7 @@ function purgeFailure(err: unknown): TRPCError | null {
 export async function cleanUpAfterPurge(
   ctx: Context,
   leftovers: {
-    files: { bucket: 'brand-logos' | 'collection-row-pictures' | 'merchandising-specsheet-images'; key: string }[];
+    files: StoredFile[];
     googleCopies: { googleCalendarId: string; googleEventId: string }[];
     googleCalendarIds: string[];
   }
@@ -422,11 +415,5 @@ export async function cleanUpAfterPurge(
     await deleteGoogleCalendars(leftovers.googleCalendarIds, ctx.prisma, ctx.logger).catch((err: unknown) =>
       ctx.logger.warn({ err, count: leftovers.googleCalendarIds.length }, 'Purge: Google calendars left behind'));
   })();
-  for (const file of leftovers.files) {
-    try {
-      await deleteObjectByKey(ctx, file);
-    } catch (err) {
-      ctx.logger.warn({ err, ...file }, 'Purge: stored file left behind');
-    }
-  }
+  await deleteStoredFilesAfterCommit(ctx, leftovers.files);
 }

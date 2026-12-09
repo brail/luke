@@ -76,7 +76,7 @@ import { createRevisionsForCompletedPhase } from '../services/collectionLayoutAu
 import { syncRowQuotations } from '../services/collectionRow.quotation.service';
 import { assertUnlocked } from '../services/editLock.service';
 import { missingPhasesForRowInZone } from '../services/phaseAlert.service';
-import { deleteObjectByKey } from '../storage';
+import { deleteStoredFilesAfterCommit, filesNoLongerNamed } from '../storage/storedFileCleanup';
 
 import type { Context } from '../lib/trpc';
 import type { QuotationSyncResult } from '../services/collectionRow.quotation.service';
@@ -143,8 +143,9 @@ const groupsRouter = router({
     .input(z.object({ groupId: z.string() }))
     .mutation(async ({ input, ctx }) => {
       const group = await resolveGroupBrandAccess(ctx, input.groupId);
-      await deleteGroup(input.groupId, ctx.prisma, ctx.session!.user.id);
+      const files = await deleteGroup(input.groupId, ctx.prisma, ctx.session!.user.id);
       await logAudit(ctx, { action: 'COLLECTION_GROUP_DELETE', targetType: 'CollectionGroup', targetId: input.groupId, result: 'SUCCESS', metadata: { collectionLayoutId: group.collectionLayoutId, brandId: group.collectionLayout.brandId, seasonId: group.collectionLayout.seasonId } });
+      await deleteStoredFilesAfterCommit(ctx, files);
       return { success: true };
     }),
 });
@@ -253,7 +254,7 @@ const rowsRouter = router({
       const rowAccess = await resolveRowBrandAccess(ctx, input.rowId);
       const layoutScope = { brandId: rowAccess.collectionLayout.brandId, seasonId: rowAccess.collectionLayout.seasonId };
 
-      const { result, before, quotationsSync, oldPictureKey } = await ctx.prisma.$transaction(async tx => {
+      const { result, before, quotationsSync, replacedFiles } = await ctx.prisma.$transaction(async tx => {
         // A group in the input may move the row, which then goes last in its new group: the layout
         // lock first, before the row's (#249). The drawer always sends the group, so most saves take it.
         if (rowData.groupId !== undefined) await lockLayout(tx, rowAccess.collectionLayoutId);
@@ -273,16 +274,7 @@ const rowsRouter = router({
           ? await confirmRowPicture(tx, pendingPictureFileObjectId, ctx.session!.user.id)
           : undefined;
 
-        // A new picture or a removal replaces the row's own stored key, the only one deleted after
-        // the commit — unless another row still holds it, in which case it is that row's, not this one's.
         const pictureKey = confirmedKey ?? (removePicture ? null : undefined);
-        let replacedKey: string | null = null;
-        if (pictureKey !== undefined && beforeRow.pictureKey) {
-          const heldElsewhere = await tx.collectionLayoutRow.count({
-            where: { pictureKey: beforeRow.pictureKey, id: { not: input.rowId } },
-          });
-          replacedKey = heldElsewhere === 0 ? beforeRow.pictureKey : null;
-        }
 
         const row = await updateRow(input.rowId, { ...rowData, pictureKey }, beforeRow, tx, ctx.session!.user.id);
 
@@ -290,16 +282,19 @@ const rowsRouter = router({
           ? await syncRowQuotations(input.rowId, quotations, layoutScope, tx)
           : { created: [], updated: [], deletedIds: [] };
 
-        return { result: row, before: beforeRow, quotationsSync: sync, oldPictureKey: replacedKey };
+        return {
+          result: row,
+          before: beforeRow,
+          quotationsSync: sync,
+          // A new picture or a removal replaces the row's own stored key, the only one deleted after
+          // the commit — unless another record still names it, in which case it is that record's.
+          replacedFiles: pictureKey !== undefined
+            ? await filesNoLongerNamed(tx, { pictureKeys: [beforeRow.pictureKey] })
+            : [],
+        };
       }, { timeout: LAYOUT_LOCK_TIMEOUT_MS });
 
-      if (oldPictureKey) {
-        try {
-          await deleteObjectByKey(ctx, { bucket: 'collection-row-pictures', key: oldPictureKey });
-        } catch (err) {
-          ctx.logger?.warn({ err }, 'Failed to cleanup old picture after row update');
-        }
-      }
+      await deleteStoredFilesAfterCommit(ctx, replacedFiles);
 
       const phaseChanged = rowData.phaseId !== undefined && rowData.phaseId !== (before.phaseId ?? null);
       const planningGroupChanged = rowData.planningGroupId !== undefined && rowData.planningGroupId !== before.planningGroupId;
@@ -351,8 +346,9 @@ const rowsRouter = router({
     .input(z.object({ rowId: z.string() }))
     .mutation(async ({ input, ctx }) => {
       const row = await resolveRowBrandAccess(ctx, input.rowId);
-      await deleteRow(input.rowId, ctx.prisma, ctx.session!.user.id);
+      const files = await deleteRow(input.rowId, ctx.prisma, ctx.session!.user.id);
       await logAudit(ctx, { action: 'COLLECTION_ROW_DELETE', targetType: 'CollectionLayoutRow', targetId: input.rowId, result: 'SUCCESS', metadata: { collectionLayoutId: row.collectionLayoutId, groupId: row.groupId, brandId: row.collectionLayout.brandId, seasonId: row.collectionLayout.seasonId } });
+      await deleteStoredFilesAfterCommit(ctx, files);
       return { success: true };
     }),
 

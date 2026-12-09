@@ -5,6 +5,7 @@ import { Prisma } from '@luke/db';
 import { logAudit } from '../lib/auditLog';
 import { FOREIGN_KEYS, isRecordNotFound, refuseOnForeignKey } from '../lib/error';
 import { confirmPendingFile } from '../lib/pendingFile';
+import { filesNoLongerNamed, type StoredFile } from '../storage/storedFileCleanup';
 
 import { ingestImageAsset } from './asset.service';
 import { resolveMerchImageBrandAccess, resolveMerchSpecsheetBrandAccess } from './brandScope.service';
@@ -15,8 +16,9 @@ import type { Context } from '../lib/trpc';
  * Serializes every writer of one specsheet's images — upload, delete, set-default — so "exactly one
  * default while the gallery holds images" survives concurrent requests: each decides on what it
  * re-reads after taking the lock. Scoped to the transaction, released on commit or rollback.
- * Deleting a plan row or specsheet cascades over its images without taking it; a writer that then
- * finds its specsheet or image gone answers NOT_FOUND. Raw SQL because the Prisma ORM has no
+ * Deleting a plan row takes it too, so the image keys it reads are all its cascade removes; a
+ * catalog purge cascades over the images without it. A writer that then finds its specsheet or
+ * image gone answers NOT_FOUND. Raw SQL because the Prisma ORM has no
  * advisory locks — the `acquireLastAdminLock` pattern.
  */
 async function lockSpecsheetImages(tx: Prisma.TransactionClient, specsheetId: string): Promise<void> {
@@ -63,9 +65,9 @@ export async function uploadSpecsheetImage(
 
   const result = await ingestImageAsset(ctx, { kind: 'specsheet-image', file: params.file, pending: true });
 
-  // A cascade from deleting the plan row or the specsheet does not take the lock, so the
-  // specsheet can still go between the re-read and the insert; the whole transaction, the file's
-  // confirmation included, has rolled back.
+  // A catalog purge cascades over the specsheet without taking the lock (a plan row delete takes
+  // it), so the specsheet can still go between the re-read and the insert; the whole transaction,
+  // the file's confirmation included, has rolled back.
   const image = await refuseOnForeignKey(FOREIGN_KEYS.specsheetImageSpecsheet, specsheetNotFound, () => ctx.prisma.$transaction(async tx => {
     await lockSpecsheetImages(tx, params.specsheetId);
 
@@ -117,20 +119,24 @@ export async function uploadSpecsheetImage(
  * Deletes an image. If it was the default — as re-read under the lock, not as first seen — the
  * next image by order is promoted.
  *
- * @returns The specsheet the image belonged to.
+ * @returns The specsheet the image belonged to, and its file unless another image still names it,
+ *   for the caller to delete after the commit.
  * @throws {TRPCError} NOT_FOUND if the image does not exist, or is deleted meanwhile.
  * @throws {TRPCError} FORBIDDEN if its plan's brand is outside the user's scope.
  */
-export async function deleteSpecsheetImage(ctx: Context, imageId: string): Promise<{ specsheetId: string }> {
+export async function deleteSpecsheetImage(
+  ctx: Context,
+  imageId: string
+): Promise<{ specsheetId: string; files: StoredFile[] }> {
   const { specsheetId } = await resolveMerchImageBrandAccess(ctx, imageId);
 
-  await ctx.prisma.$transaction(async tx => {
+  const files = await ctx.prisma.$transaction(async tx => {
     await lockSpecsheetImages(tx, specsheetId);
 
     // One statement re-reads and deletes: the row it returns is the image as it was under the lock.
-    let deleted: { isDefault: boolean };
+    let deleted: { isDefault: boolean; key: string | null };
     try {
-      deleted = await tx.merchandisingImage.delete({ where: { id: imageId }, select: { isDefault: true } });
+      deleted = await tx.merchandisingImage.delete({ where: { id: imageId }, select: { isDefault: true, key: true } });
     } catch (err) {
       if (isRecordNotFound(err)) throw imageNotFound();
       throw err;
@@ -142,9 +148,40 @@ export async function deleteSpecsheetImage(ctx: Context, imageId: string): Promi
         await tx.merchandisingImage.updateMany({ where: { id: next.id }, data: { isDefault: true } });
       }
     }
+    return filesNoLongerNamed(tx, { imageKeys: [deleted.key] });
   });
 
-  return { specsheetId };
+  return { specsheetId, files };
+}
+
+/**
+ * Deletes a merchandising plan row; its specsheet and the specsheet's images go with it (cascade).
+ * The row is held first, so no specsheet is created for it meanwhile (the insert's foreign key check
+ * waits); then the images' lock, from the read of their keys to the delete, so an upload either lands
+ * before (and its key is read) or finds the specsheet gone.
+ *
+ * @returns The deleted row, and the images' files no other image still names, for the caller to
+ *   delete after the commit.
+ * @throws Prisma's record-not-found error if the row is deleted meanwhile, as the delete alone did.
+ */
+export async function deletePlanRow(
+  ctx: Context,
+  rowId: string
+): Promise<{ deleted: { planId: string; articleCode: string }; files: StoredFile[] }> {
+  return ctx.prisma.$transaction(async tx => {
+    // Raw SQL exception: a row lock, which the ORM cannot express, inside an interactive transaction.
+    // FOR UPDATE: it conflicts with the FOR KEY SHARE of a specsheet insert's foreign key check.
+    await tx.$queryRaw(Prisma.sql`SELECT 1 FROM merchandising_plan_rows WHERE id = ${rowId} FOR UPDATE`);
+    const specsheet = await tx.merchandisingSpecsheet.findUnique({ where: { rowId }, select: { id: true } });
+    let imageKeys: (string | null)[] = [];
+    if (specsheet) {
+      await lockSpecsheetImages(tx, specsheet.id);
+      const images = await tx.merchandisingImage.findMany({ where: { specsheetId: specsheet.id }, select: { key: true } });
+      imageKeys = images.map(i => i.key);
+    }
+    const deleted = await tx.merchandisingPlanRow.delete({ where: { id: rowId }, select: { planId: true, articleCode: true } });
+    return { deleted, files: await filesNoLongerNamed(tx, { imageKeys }) };
+  });
 }
 
 /**

@@ -38,6 +38,7 @@ import {
   refuseOnRetiredPhase,
   RETIRED_PHASE_CHOSEN,
 } from '../lib/error.js';
+import { filesNoLongerNamed, type StoredFile } from '../storage/storedFileCleanup.js';
 
 import { assertUnlocked } from './editLock.service.js';
 import { resolveDefaultPlanningGroupId } from './seasonCalendar.service.js';
@@ -512,13 +513,14 @@ export async function updateGroup(
 /**
  * Deletes a group and all its rows (cascaded by DB relation).
  *
+ * @returns The rows' pictures no other record still names, for the caller to delete after the commit.
  * @throws {TRPCError} NOT_FOUND if the group does not exist.
  */
 export async function deleteGroup(
   groupId: string,
   prisma: PrismaClient,
   userId: string
-): Promise<void> {
+): Promise<StoredFile[]> {
   const group = await prisma.collectionGroup.findUnique({
     where: { id: groupId },
   });
@@ -532,9 +534,17 @@ export async function deleteGroup(
   await assertUnlocked('COLLECTION_LAYOUT', group.collectionLayoutId, userId, prisma);
 
   // Its rows go with it (cascade): a multi-row write, under the layout lock.
-  await inLayoutTransaction(prisma, group.collectionLayoutId, async tx => {
+  return inLayoutTransaction(prisma, group.collectionLayoutId, async tx => {
+    // The rows the cascade deletes, held first so their keys are the last ones saved: a single-row
+    // save holds its row alone, and this read waits for it. The cascade would take the same locks, in
+    // the same order (layout, then rows).
+    // Raw SQL exception: row locks, which the ORM cannot express, inside an interactive transaction.
+    const rows = await tx.$queryRaw<{ pictureKey: string | null }[]>(
+      Prisma.sql`SELECT "pictureKey" FROM collection_layout_rows WHERE "groupId" = ${groupId} FOR NO KEY UPDATE`
+    );
     const { count } = await tx.collectionGroup.deleteMany({ where: { id: groupId } });
     if (count === 0) throw new TRPCError({ code: 'NOT_FOUND', message: 'Gruppo non trovato' });
+    return filesNoLongerNamed(tx, { pictureKeys: rows.map(r => r.pictureKey) });
   });
 }
 
@@ -909,13 +919,14 @@ export async function setRowCompleted(
 /**
  * Deletes a collection row.
  *
+ * @returns Its picture, unless another record still names it, for the caller to delete after the commit.
  * @throws {TRPCError} NOT_FOUND if the row does not exist.
  */
 export async function deleteRow(
   rowId: string,
   prisma: PrismaClient,
   userId: string
-): Promise<void> {
+): Promise<StoredFile[]> {
   const row = await prisma.collectionLayoutRow.findUnique({
     where: { id: rowId },
   });
@@ -923,7 +934,11 @@ export async function deleteRow(
   if (!row) throw rowNotFound();
   await assertUnlocked('COLLECTION_LAYOUT', row.collectionLayoutId, userId, prisma);
 
-  await prisma.collectionLayoutRow.delete({ where: { id: rowId } });
+  // The delete returns the key as it is under the row's lock: a concurrent replace committed before it.
+  return prisma.$transaction(async tx => {
+    const { pictureKey } = await tx.collectionLayoutRow.delete({ where: { id: rowId }, select: { pictureKey: true } });
+    return filesNoLongerNamed(tx, { pictureKeys: [pictureKey] });
+  });
 }
 
 /**
