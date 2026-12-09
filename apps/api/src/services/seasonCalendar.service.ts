@@ -353,6 +353,34 @@ async function acquireCalendarFreezeLock(tx: Prisma.TransactionClient): Promise<
   await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${CALENDAR_FREEZE_LOCK_KEY}))`;
 }
 
+export const CALENDAR_VISIBILITY_LOCK_KEY = 'calendar-visibility';
+
+/**
+ * The budget of a transaction that takes the visibility lock exclusive: it may first wait for the longest
+ * event update in flight (`EVENT_SAVE_TX`), then do its own work.
+ */
+export const CALENDAR_VISIBILITY_EXCLUSIVE_TX = { timeout: 30_000 };
+
+/**
+ * Serializes a check that reads events' visibility rows against the writers that remove them (rule 3):
+ * an event update takes it `shared` (updates never wait on each other through it), the removal of a
+ * user takes it `exclusive` before `refuseIfLastPersonOnEvents` counts, so every update in flight has
+ * committed and none starts until the removal commits. Only updates remove visibility rows (creation
+ * needs a function; template apply and clone only add; a deletion removes the event). Taken first, before
+ * any row or other advisory lock a holder may then wait on. Raw SQL by exception (CLAUDE.md): a
+ * transaction-scoped advisory lock, so it must run inside a `$transaction` callback.
+ */
+export async function acquireCalendarVisibilityLock(
+  tx: Prisma.TransactionClient,
+  mode: 'shared' | 'exclusive'
+): Promise<void> {
+  if (mode === 'shared') {
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock_shared(hashtext(${CALENDAR_VISIBILITY_LOCK_KEY}))`;
+  } else {
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${CALENDAR_VISIBILITY_LOCK_KEY}))`;
+  }
+}
+
 /** The database form of `eventDeleteBlock(event) === null`: not cancelled, not a phase event of a frozen group. */
 const DELETABLE_EVENT_WHERE = {
   cancelledAt: null,
@@ -577,6 +605,8 @@ export async function listMilestonesDb(
 /**
  * Refuses removing a user who is the only person an event with no function is shared with: the
  * cascade would leave the event with no visibility row, reaching the whole brand (ADR-041).
+ * The caller holds `acquireCalendarVisibilityLock(tx, 'exclusive')`, taken before any user row lock, so
+ * the count reads what every event update committed and no update changes it before the removal commits.
  */
 export async function refuseIfLastPersonOnEvents(tx: Prisma.TransactionClient, userId: string): Promise<void> {
   const stranded = await tx.calendarEvent.count({
@@ -846,6 +876,9 @@ export async function updateMilestone(
   // row stored before a rule existed must stay editable until its dates are moved.
   if (!sameEventDates(next, read)) assertEventDates(next);
   return ctx.prisma.$transaction(async tx => {
+    // First, before the freeze lock and the event row: a removal of a user holds it exclusive while it
+    // checks the events that user is shared on (`refuseIfLastPersonOnEvents`).
+    await acquireCalendarVisibilityLock(tx, 'shared');
     // A frozen group's events keep their phase (#110): clearing it would make a frozen
     // phase event deletable. The dialog resends the phase on every save, so the freeze lock (global)
     // is taken only for a real change; under it the phase and the freeze are read again, so a

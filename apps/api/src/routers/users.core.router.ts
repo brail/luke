@@ -27,7 +27,7 @@ import { revokingTransaction } from '../lib/sessionRevocation';
 import { router, protectedProcedure, selfProcedure } from '../lib/trpc';
 import { LocalAccessRefused, prepareLocalIdentityLocked } from '../services/localAccess.service';
 import { assertPasswordMeetsPolicy } from '../services/passwordPolicy.service';
-import { refuseIfLastPersonOnEvents } from '../services/seasonCalendar.service';
+import { acquireCalendarVisibilityLock, CALENDAR_VISIBILITY_EXCLUSIVE_TX, refuseIfLastPersonOnEvents } from '../services/seasonCalendar.service';
 import { deleteUserHandler } from '../services/users.service';
 
 /** A password set on an account whose LOCAL identity is filed under another username (#229). */
@@ -794,6 +794,9 @@ export const usersCoreRouter = router({
           // The guard's lock before the role is read, as in `update`: the role read is the one the
           // deletion acts on.
           await acquireLastAdminLock(tx);
+          // Before the admin guard, which locks the user's row: an event update by this user holds the
+          // visibility lock shared and may then need that row (its audit and share rows reference it).
+          await acquireCalendarVisibilityLock(tx, 'exclusive');
           const current = await tx.user.findUnique({
             where: { id: input.id },
             select: { role: true, email: true, username: true },
@@ -816,7 +819,7 @@ export const usersCoreRouter = router({
           revoke.ended(input.id);
 
           return current;
-        });
+        }, CALENDAR_VISIBILITY_EXCLUSIVE_TX);
 
         // Log SUCCESS after a successful delete — snapshot read inside the
         // transaction (not the outer pre-transaction one): reflects the

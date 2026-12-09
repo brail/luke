@@ -30,10 +30,12 @@ export interface SessionRevocation {
 /**
  * Runs `fn` in a transaction with a `SessionRevocation`; after the commit, ends at once the
  * sessions it recorded. Returns what `fn` returns; an error of `fn` rolls back and publishes nothing.
+ * `options` are the interactive transaction's (`timeout`, `maxWait`), Prisma's defaults when omitted.
  */
 export async function revokingTransaction<T>(
   prisma: PrismaClient,
-  fn: (tx: Prisma.TransactionClient, revoke: SessionRevocation) => Promise<T>
+  fn: (tx: Prisma.TransactionClient, revoke: SessionRevocation) => Promise<T>,
+  options?: { timeout?: number; maxWait?: number }
 ): Promise<T> {
   const ended = new Set<string>();
   // A `revoke` kept past the commit would record what nobody is told: refused instead.
@@ -59,7 +61,8 @@ export async function revokingTransaction<T>(
         for (const { id } of revoked) record(id);
         return revoked.length;
       },
-    })
+    }),
+    options
   ).finally(() => {
     open = false;
   });

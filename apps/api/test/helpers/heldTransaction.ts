@@ -15,7 +15,7 @@ import { expect } from 'vitest';
 
 import { APP_CONFIG_WRITE_LOCK_KEY } from '../../src/lib/configManager';
 import { LAST_ADMIN_LOCK_KEY } from '../../src/lib/lastAdminGuard';
-import { CALENDAR_FREEZE_LOCK_KEY } from '../../src/services/seasonCalendar.service';
+import { CALENDAR_FREEZE_LOCK_KEY, CALENDAR_VISIBILITY_LOCK_KEY } from '../../src/services/seasonCalendar.service';
 
 export async function whileHeld<T>(
   hold: (holder: Client) => Promise<unknown>,
@@ -118,3 +118,10 @@ export const holdRow = (table: string, id: string) => (holder: Client) =>
 /** Holds the calendar freeze lock (`acquireCalendarFreezeLock`), for `whileHeld`. */
 export const holdCalendarFreezeLock = (holder: Client) =>
   holder.query('SELECT pg_advisory_xact_lock(hashtext($1))', [CALENDAR_FREEZE_LOCK_KEY]);
+
+/** Holds the calendar visibility lock (`acquireCalendarVisibilityLock`) `shared`, as an event update does, or `exclusive`. */
+export const holdCalendarVisibilityLock = (mode: 'shared' | 'exclusive') => (holder: Client) =>
+  holder.query(
+    mode === 'shared' ? 'SELECT pg_advisory_xact_lock_shared(hashtext($1))' : 'SELECT pg_advisory_xact_lock(hashtext($1))',
+    [CALENDAR_VISIBILITY_LOCK_KEY]
+  );
