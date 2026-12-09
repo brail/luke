@@ -467,25 +467,30 @@ export function CollectionGroupSection({
     setDraggingId(null);
     const { active, over } = e;
     if (!over || active.id === over.id) return;
-    setLocalRowOrder(prev => {
-      const oldIdx = prev.indexOf(String(active.id));
-      const newIdx = prev.indexOf(String(over.id));
-      const newOrder = arrayMove(prev, oldIdx, newIdx);
-      reorderMutation.mutate(
-        { groupId: group.id, orderedIds: newOrder },
-        {
-          // A refusal (the group's rows changed meanwhile) says so and reloads the rows, so the
-          // next drag sends the current set.
-          onError: err => {
-            setLocalRowOrder(prev);
-            toast.error(getTrpcErrorMessage(err));
-            void utils.collectionLayout.get.invalidate();
-          },
+    // One reorder at a time: a request's error handling runs only for the latest call, so a drop
+    // while one is in flight would leave a refused order on screen. The row snaps back.
+    if (reorderMutation.isPending) return;
+    // The request goes next to the state update, never inside it: React may run an updater twice.
+    const before = localRowOrder;
+    const from = before.indexOf(String(active.id));
+    const to = before.indexOf(String(over.id));
+    // A row gone from the order meanwhile: `arrayMove` would read -1 as the last place and save it.
+    if (from < 0 || to < 0) return;
+    const newOrder = arrayMove(before, from, to);
+    setLocalRowOrder(newOrder);
+    reorderMutation.mutate(
+      { groupId: group.id, orderedIds: newOrder },
+      {
+        // A refusal (the group's rows changed meanwhile) says so and reloads the rows, so the
+        // next drag sends the current set.
+        onError: err => {
+          setLocalRowOrder(before);
+          toast.error(getTrpcErrorMessage(err));
+          void utils.collectionLayout.get.invalidate();
         },
-      );
-      return newOrder;
-    });
-  }, [group.id, reorderMutation, utils]);
+      },
+    );
+  }, [group.id, localRowOrder, reorderMutation, utils]);
 
   const hasActiveFilters = !!sortCol || Object.keys(columnFilters).length > 0;
 

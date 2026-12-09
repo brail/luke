@@ -868,6 +868,12 @@ export default [
     rules: { '@luke/no-unreachable-disabled-tooltip': 'error' },
   },
   {
+    // State-updater backstop (#307): a mutation, fetch, toast or router call started inside a
+    // `useState` updater runs twice under StrictMode; the reorder in CollectionGroupSection did.
+    files: WEB_SOURCE_FILES,
+    rules: { '@luke/no-effect-in-state-updater': 'error' },
+  },
+  {
     // crypto.randomUUID() secure-context backstop — only 'use client' files run in the
     // browser; the rule itself checks for the directive, this just scopes it to apps/web.
     files: WEB_SOURCE_FILES,
