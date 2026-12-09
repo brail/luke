@@ -4,6 +4,143 @@ All notable changes to Luke are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+## [3.1.0-rc.4] - 2026-12-09
+
+### Added
+- **api**: Approve a pending user in one step
+- **auth**: Trust a configured certificate for LDAP over TLS
+- **web**: Sign out from every page and state
+- **api**: Count request limits per user, in three lanes
+- **auth**: Push session revocation and end the polling session check
+- **feedback**: Notify administrators of new reports
+- **calendar**: Save an event, its functions and its shares at once
+
+### CI
+- **security**: Bump osv-scanner-action to 2.7.1
+
+### Changed
+- **api**: Select person references through one constant
+
+### Dependencies
+- **deps**: Bump eslint 10.15, typescript-eslint 8.73 and eslint-plugin-import-x 4.18.1
+- **deps**: Add a checked fast path through the release-age quarantine
+- **deps**: Lift cross-spawn and ws past their advisories
+- **deps**: Lift minimatch past an advisory and filter glob's unreachable one
+- **deps**: Accept the unreachable unzipper advisory until 2027-01-08
+
+### Documentation
+- Check a caller's answer in the helper that builds it
+- Keep each column of the unit table to one meaning
+- Align the permission rule with the session-only builder
+- State the ADR-043 section-access write rule in CLAUDE.md
+- Describe the dedicated config writers and the ADR-043 writers in CLAUDE.md
+- Describe the auth configuration writer and its checks
+- Correct which writers set the auth keys directly
+- Read the power source before a long local suite
+- **claude**: Add the ux-audit skill and its three read-only auditors
+- Close the ux-audit binding row
+- **claude**: Describe dialog-only reads and the shared section-override writer
+- Re-read the hub's outbox before taking a shared number
+- **decisions**: Add ADR-047 and the decisions-in-force pages per area
+- **decisions**: Correct stale facts in ADR-031 and ADR-029
+- Add a lesson on judging gates by their exit code
+- **api**: Concurrent write patterns, and the remaining transaction sites classified
+- **lessons**: Run the monorepo typecheck after an exported signature change
+- **lessons**: Read a background suite's log before calling it green
+- **lessons**: Mark new files before check:drift; report a push by its output
+- **lessons**: Quote the helper behind an owner decision
+
+### Fixed
+- **api**: Answer settings tests and verification sends with fixed texts
+- **api**: Answer restore and config batch failures with fixed texts
+- **auth**: Answer every sign-in refusal before proof alike
+- **api**: Answer shared responses with only the fields they need
+- **api**: Select users through one approved definition
+- **rbac**: Narrow the default read grants
+- **rbac**: Read users and role defaults only where they are managed
+- **rbac**: Turn a section on only for a role that can read it
+- **rbac**: Let the section-access writers hold the ADR-043 rule
+- **auth**: Store every user email in one normalized form
+- **auth**: Move the local sign-in identity with a username rename
+- **auth**: Let the directory decide an LDAP user's synced fields
+- **auth**: Give the sign-in strategy its own guarded save
+- **deps**: Bump next to 16.4.6 for GHSA-mfr8-8qww-v76h
+- **auth**: Refuse LDAP first sign-in clashes instead of failing
+- **deps**: Filter picomatch advisory with no runtime path
+- **auth**: Create the local credential when its reset link is used
+- **auth**: Offer the password change to every account with a local password
+- **auth**: Offer the local password change only when it can sign in
+- **api**: Show people in team and plan screens by name
+- **rbac**: Keep each role's reads to the screens it uses
+- **auth**: Read the sign-in strategy one way, with no implied default
+- **web**: Show the company functions to whoever may read them
+- **deps**: Lift effect past a ReDoS advisory
+- **deps**: Move OpenTelemetry to the 3.0 line and @fastify/otel to 1.0.1, dropping vulnerable minimatch
+- **web**: Tell each unavailable service apart, as the server decides
+- **api**: Refuse a production start with TLS verification switched off
+- **web**: Refuse a production start with TLS verification switched off
+- **rbac**: Previews and dialog reads carry a rule-5 marker
+- **rbac**: Audit addresses only with users:read
+- **web**: Stack the phase alert below the phase in the collection layout
+- **web**: Wait as long as the request limiter asks
+- **web**: Say why the profile did not load
+- **auth**: Answer a server fault as an error, not as an ended session
+- **web**: Run a confirmed action once, whatever the clicks or keys
+- **api**: Repeated restores, ends, team changes, resets and deletes do no harm
+- Run a repeated create once, with one idempotency key per action
+- **web**: Ask before deleting a specsheet image or signing out everywhere
+- **api**: Concurrent saves, assignments, cancels and freezes no longer lose or repeat a write
+- **api**: A failed audit row inside a transaction fails the change instead of answering it as saved
+- **api**: Rows and groups keep a distinct order under concurrent writes
+- **api**: A revision snapshots its rows under the lock, so a concurrent save is in it or stays unrevised
+- **api**: A restore on a non-production instance writes none of production's outbound settings
+- **api**: Restore and backup work exclude each other, and a restore keeps the instance closed until it ends
+- A retired phase receives no new work, whoever writes
+- Retired phases stay visible and marked wherever records hold them
+- **nav**: Give NAV requests real timeouts and bound the replica window
+- **nav**: Type the NAV booleans and report brands and seasons left unlinked
+- **api**: Renew scheduler leases and lock manual replica syncs
+- **api**: Pin the image base to Alpine 3.24 to keep the PG16 client
+- **nav**: Re-read replicas on season scope changes and gate exports on completed syncs
+- **nav**: Drain NAV pool users before a settings change and report failed syncs
+- **nav**: Reconcile portfolio replica deletions and replace aggregates per batch
+- **nav**: Read the order portfolio from the replica only, with NAV's line selection
+- **nav**: Say when a replica sync fails or falls behind, and wait for a completed KIMO run
+- **calendar**: Keep a frozen event's phase, pair clones by id, tell only who lost a revoked event
+- **calendar**: Bound every Google request and keep one retry layer
+- **calendar**: Write Google events and calendars idempotently, under an owner tag
+- **calendar**: Sync Google by calendar passes and a 10-minute sweep
+- **calendar**: Hold large Google deletions until an administrator confirms them
+- **calendar**: Audit Google copies hourly and on Sincronizza
+- **calendar**: Collect Google calendars Luke no longer uses
+- **calendar**: Keep Google calendar titles current and rebuild gone calendars
+- **api**: Listen to a stored stream before the first await
+- **api**: Queries never write
+- **calendar**: Audit every season calendar a write creates
+- **calendar**: Tell open pages about a calendar a layout write creates
+- **sales**: Date the next NAV sync from the last attempt, failed ones too
+- **auth**: Set the seeded administrator's password through a single-use link
+- **auth**: Harden the password reset flow
+- **web**: Send security headers on every response
+- **api**: Harden the rejection of a pending user
+- **api**: Harden the password an administrator sets
+- **api**: Harden how calendar access recognises unrestricted users
+- **api**: Harden the removal of a user shared on calendar events
+
+### Maintenance
+- Flag a long local suite that macOS put to sleep
+- **security**: Name effectiveUntil in the osv-scanner header
+- **tools**: Make the Codex budget probe refuse a broken local install
+- **security**: Ignore a Windows-only cross-spawn advisory until its fix clears quarantine
+- **semgrep**: Refuse plan decision numbers in comments
+- **semgrep**: Refuse plan citations in ADRs
+- **semgrep**: One planning-citation rule for source and ADRs
+
+### Tests
+- **nav**: Cover query building, mapping and sync rules
+- **api**: Compare the audit export's Email column in any order
+- **web**: Mock the held-deletion procedures in the settings browser test
+
 ## [3.1.0-rc.3] - 2026-11-14
 
 ### Added
