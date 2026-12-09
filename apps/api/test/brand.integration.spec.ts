@@ -18,14 +18,17 @@
  * `test/setup.ts` does for all specs -- not by duplicating the router.
  */
 
+import { randomUUID } from 'crypto';
+
 import { TRPCError } from '@trpc/server';
-import { describe, it, expect, beforeEach } from 'vitest';
+import { describe, it, expect, beforeEach, vi } from 'vitest';
 
 import { HARD_DELETE_CONFIRM_PHRASE } from '@luke/core';
 
 import { appRouter } from '../src/routers/index';
 
 import { expectUnauthorized } from './helpers';
+import { whileHeld } from './helpers/heldTransaction';
 import { createContextForRole } from './helpers/testContext';
 
 describe('Brand Router', () => {
@@ -229,6 +232,51 @@ describe('Brand Router', () => {
         name: 'Updated Brand Name',
         isActive: false,
       });
+    });
+
+    /** A stored brand logo: its confirmed `FileObject` row (no object needed: deleting a missing one succeeds). */
+    const logo = async () => {
+      const key = `2026/12/10/${randomUUID()}.png`;
+      const row = await testContext.prisma.fileObject.create({
+        data: {
+          bucket: 'brand-logos', key, originalName: 'logo.png', size: 100, contentType: 'image/png',
+          checksumSha256: '', createdBy: testContext.session.user.id, confirmedAt: new Date(),
+        },
+      });
+      return { key, id: row.id };
+    };
+
+    it('removing the logo deletes its file after the commit', async () => {
+      const file = await logo();
+      await testContext.prisma.brand.update({ where: { id: testBrand.id }, data: { logoKey: file.key } });
+
+      const result = await appRouter.createCaller(testContext).brand.update({ id: testBrand.id, data: { logoKey: null } });
+      expect(result.logoUrl).toBeNull();
+
+      // The delete runs in the background after the commit; it removes the `FileObject` row with the file.
+      await vi.waitFor(async () => {
+        expect(await testContext.prisma.fileObject.findUnique({ where: { id: file.id } })).toBeNull();
+      });
+    });
+
+    it('a removal that waited on a concurrent replace deletes the logo that one stored', async () => {
+      const [first, second] = [await logo(), await logo()];
+      await testContext.prisma.brand.update({ where: { id: testBrand.id }, data: { logoKey: first.key } });
+
+      // The held transaction is a concurrent replace: it holds the brand and stores the second logo,
+      // and the removal must read that one, not the logo it found before waiting.
+      const outcome = await whileHeld(
+        holder => holder.query('SELECT 1 FROM brands WHERE id = $1 FOR UPDATE', [testBrand.id]),
+        () => appRouter.createCaller(testContext).brand.update({ id: testBrand.id, data: { logoKey: null } }),
+        holder => holder.query('UPDATE brands SET "logoKey" = $1 WHERE id = $2', [second.key, testBrand.id])
+      );
+
+      expect(outcome.status).toBe('fulfilled');
+      await vi.waitFor(async () => {
+        expect(await testContext.prisma.fileObject.findUnique({ where: { id: second.id } })).toBeNull();
+      });
+      // The first logo was the replace's to delete, not this removal's.
+      expect(await testContext.prisma.fileObject.findUnique({ where: { id: first.id } })).not.toBeNull();
     });
 
     it('should normalize code during update', async () => {

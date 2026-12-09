@@ -4,7 +4,8 @@ import { calcBackoffDelay, type StorageBucket } from '@luke/core';
 
 import { logAudit } from '../lib/auditLog';
 import { runInBackground } from '../lib/backgroundWork';
-import { getStorageProvider, deleteObjectByKey } from '../storage';
+import { getStorageProvider } from '../storage';
+import { deleteStoredFilesAfterCommit } from '../storage/storedFileCleanup';
 
 import { ingestImageAsset } from './asset.service';
 
@@ -82,13 +83,8 @@ export async function uploadBrandLogo(
   });
 
   if (brand.logoKey) {
-    runInBackground(async () => {
-      try {
-        await deleteObjectByKey(ctx, { bucket: 'brand-logos', key: brand.logoKey! });
-      } catch (err) {
-        ctx.logger?.warn({ err }, 'Failed to cleanup old logo');
-      }
-    });
+    const files = [{ bucket: 'brand-logos' as const, key: brand.logoKey }];
+    runInBackground(() => deleteStoredFilesAfterCommit(ctx, files));
   }
 
   await logAudit(ctx, {

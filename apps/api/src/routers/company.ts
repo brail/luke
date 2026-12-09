@@ -31,7 +31,7 @@ import { requirePermission } from '../lib/permissions.js';
 import { PERSON_REFERENCE_SELECT } from '../lib/personReference.js';
 import { withRateLimit } from '../lib/ratelimit.js';
 import { router, protectedProcedure } from '../lib/trpc.js';
-import { deleteObjectByKey } from '../storage';
+import { deleteStoredFilesAfterCommit } from '../storage/storedFileCleanup';
 
 
 // ─── Profile ────────────────────────────────────────────────────────────────
@@ -80,6 +80,9 @@ const companyProfileRouter = router({
       let oldLogoKey: string | null = null;
 
       const profile = await ctx.prisma.$transaction(async tx => {
+        // Raw SQL exception: a row lock, which the ORM cannot express. The logo key read below is then the
+        // one this save replaces and deletes; a concurrent save waits. A profile not created yet locks nothing.
+        await tx.$executeRaw`SELECT 1 FROM company_profile WHERE id = ${SINGLETON_ID} FOR NO KEY UPDATE`;
         const existing = await tx.companyProfile.findUnique({
           where: { id: SINGLETON_ID },
           select: { logoKey: true },
@@ -124,14 +127,8 @@ const companyProfileRouter = router({
       // Until now nothing deleted replaced logos, which stayed in
       // `company-assets` forever.
       if (oldLogoKey && oldLogoKey !== profile.logoKey) {
-        const staleKey = oldLogoKey;
-        runInBackground(async () => {
-          try {
-            await deleteObjectByKey(ctx, { bucket: 'company-assets', key: staleKey });
-          } catch (err) {
-            ctx.logger?.warn({ err }, 'Failed to cleanup old company logo');
-          }
-        });
+        const files = [{ bucket: 'company-assets' as const, key: oldLogoKey }];
+        runInBackground(() => deleteStoredFilesAfterCommit(ctx, files));
       }
 
       await logAudit(ctx, {

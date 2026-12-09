@@ -28,7 +28,7 @@ import { makeUrlResolver } from '../lib/storageUrl';
 import { router, protectedProcedure } from '../lib/trpc';
 import { assertUnreferenced, deleteUnreferenced, previewPurge, purge } from '../services/catalogDelete.service';
 import { getUserAllowedBrandIds } from '../services/context.service.js';
-import { deleteObjectByKey } from '../storage';
+import { deleteStoredFilesAfterCommit } from '../storage/storedFileCleanup';
 
 
 const BRAND_SELECT = {
@@ -220,6 +220,9 @@ export const brandRouter = router({
       let oldLogoKey: string | null = null;
 
       const result = await ctx.prisma.$transaction(async tx => {
+        // Raw SQL exception: a row lock, which the ORM cannot express. The logo key read below is then the
+        // one this write replaces and deletes; a concurrent logo change waits (NO KEY: FK checks pass).
+        await tx.$executeRaw`SELECT 1 FROM brands WHERE id = ${input.id} FOR NO KEY UPDATE`;
         const existingBrand = await tx.brand.findUnique({
           where: { id: input.id },
         });
@@ -281,6 +284,9 @@ export const brandRouter = router({
 
           confirmedLogoKey = confirmedKey;
           oldLogoKey = existingBrand.logoKey;
+        } else if (input.data.logoKey === null) {
+          // A removed logo's file goes after the commit, as a replaced one's does.
+          oldLogoKey = existingBrand.logoKey;
         }
 
         return tx.brand.update({
@@ -291,14 +297,8 @@ export const brandRouter = router({
       }, { timeout: 15000 });
 
       if (oldLogoKey) {
-        const keyToDelete = oldLogoKey;
-        runInBackground(async () => {
-          try {
-            await deleteObjectByKey(ctx, { bucket: 'brand-logos', key: keyToDelete });
-          } catch (err) {
-            ctx.logger?.warn({ err }, 'Failed to cleanup old logo after brand update');
-          }
-        });
+        const files = [{ bucket: 'brand-logos' as const, key: oldLogoKey }];
+        runInBackground(() => deleteStoredFilesAfterCommit(ctx, files));
       }
 
       await logAudit(ctx, { action: 'BRAND_UPDATE', targetType: 'Brand', targetId: input.id, result: 'SUCCESS', metadata: { name: result.name } });
@@ -414,11 +414,7 @@ export const brandRouter = router({
       }
       await logAudit(ctx, { action: 'BRAND_HARD_DELETE', targetType: 'Brand', targetId: input.id, result: 'SUCCESS', metadata: { name: brand.name } });
       // After the delete, best effort: a failure leaves an orphan logo and a log line.
-      if (brand.logoKey) {
-        await deleteObjectByKey(ctx, { bucket: 'brand-logos', key: brand.logoKey }).catch((err: unknown) =>
-          ctx.logger.warn({ err, key: brand.logoKey }, 'Hard delete: brand logo left behind')
-        );
-      }
+      if (brand.logoKey) await deleteStoredFilesAfterCommit(ctx, [{ bucket: 'brand-logos', key: brand.logoKey }]);
       return { success: true };
     }),
 

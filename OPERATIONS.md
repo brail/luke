@@ -563,8 +563,8 @@ events, and the Google calendars Luke created for the season calendars. What it 
 ## Sweeping stored files no record names
 
 Deleting a collection row or group, a specsheet image or a merchandising plan row, replacing or
-removing a row picture, replacing a brand logo, purging a brand, and replacing or removing the company
-logo remove the stored file after the commit, unless another record still names it; a delete that
+removing a row picture, replacing or removing a brand logo, hard-deleting or purging a brand, purging a
+season, and replacing or removing the company logo remove the stored file after the commit, unless another record still names it; a delete that
 fails there is logged and leaves the file behind. Files left by such failures, or by deletes made
 before this clean-up existed, are found by a script, in the image buckets only (`brand-logos`,
 `company-assets`, `collection-row-pictures`, `merchandising-specsheet-images`): a file is an orphan
