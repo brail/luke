@@ -138,6 +138,7 @@ model CollectionLayoutRow {
   @@index([planningGroupId])
   @@index([vendorId])
   @@index([phaseId])
+  @@index([pictureKey])
   @@map("collection_layout_rows")
 }
 
@@ -332,6 +333,7 @@ model CollectionLayoutRowRevision {
   @@unique([revisionId, sourceRowId])
   @@index([sourceRowId, revisionId])
   @@index([sourceGroupRevisionId])
+  @@index([pictureKey])
   @@map("collection_layout_row_revisions")
 }
 

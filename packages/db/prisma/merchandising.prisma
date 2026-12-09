@@ -196,5 +196,6 @@ model MerchandisingImage {
   specsheet MerchandisingSpecsheet @relation(fields: [specsheetId], references: [id], onDelete: Cascade)
 
   @@index([specsheetId, order])
+  @@index([key])
   @@map("merchandising_images")
 }
