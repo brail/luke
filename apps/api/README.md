@@ -685,18 +685,28 @@ Patterns 3): under READ COMMITTED a `$transaction` alone holds nothing. The shap
   materials save, `uncancelMilestone`.
 - **The invariant spans rows**: an advisory lock (`acquireLastAdminLock`,
   `acquireCalendarFreezeLock`) or one parent row. Collection layout writers that place rows or
-  groups, or write several, run in `inLayoutTransaction`: one lock per layout, its brand and season
-  first (the order `purge` takes them), with a 15 s timeout. A single-row writer takes only
+  groups, or write several, run in `inLayoutTransaction`: the edit lock check, then one lock per
+  layout, its brand and season first (the order `purge` takes them), with a 15 s timeout. A single-row writer takes only
   `lockRow`, and nothing takes the layout lock after a row lock. A revision marks every row of the
   layout revised first, which holds them, then reads its snapshot.
 - **A source the transaction copies but does not write**: lock what the copy depends on
   `FOR SHARE` (the target parameter sets of a copy from season), or, for a snapshot across several
   reads, read it in one `RepeatableRead` read-only transaction, which needs no retry. No code does
   the latter yet.
+- **A lock held by another session, which may not exist yet**: the planning wizard's edit lock
+  (`editLock.service.ts`, #305). While another user holds a live lock on a season calendar or a
+  collection layout, no write it covers commits: each guarded write checks it with `assertUnlocked`
+  as the first statement of its own transaction, holding the entity's advisory key shared;
+  `acquireLocks` takes it exclusive, retrying (`pg_try_advisory_xact_lock`) instead of queueing.
+  Writes never wait on each other through it, and a write waits only for an acquire that already
+  holds the key (a few lock-row writes); an acquire retries for up to 10 s while writes are in flight,
+  holding up none of them, then answers CONFLICT (also when a write in flight waits that long on
+  another lock). A renew takes no key: it only extends a live lock its caller holds. A lock past its
+  TTL blocks no one, the holder's own writes pass, and layout revisions are not covered.
 - **Not** `Serializable` or `RepeatableRead` for read → validate → write: there is no retry helper.
 
-Locks are taken in one order wherever they combine: parents before children (brand and season, then
-layout, then row; last-admin and AppConfig write locks, then user row, then credential or links). An audit row written through `tx` fails the change with it
+Locks are taken in one order wherever they combine: the edit lock check (`assertUnlocked`) first in
+every write it guards, then parents before children (brand and season, then layout, then row; last-admin and AppConfig write locks, then user row, then credential or links). An audit row written through `tx` fails the change with it
 (#304). Every held site has a concurrency test: `whileHeld` (`test/helpers/heldTransaction.ts`)
 holds the lock on its own connection, proves the other side waits on it, commits a competing write
 and checks what the waiter did; holding a parent and then a child in `meanwhile` proves the lock

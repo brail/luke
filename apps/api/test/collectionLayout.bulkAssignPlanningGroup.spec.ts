@@ -33,7 +33,7 @@ function buildFakePrisma(opts: FakePrismaOpts = {}) {
 
   const fake: Record<string, unknown> = {
     editLock: {
-      findUnique: vi.fn(async () =>
+      findFirst: vi.fn(async () =>
         opts.lockedByOtherUser
           ? { entityType: 'COLLECTION_LAYOUT', entityId: LAYOUT_ID, lockedByUserId: 'someone-else', expiresAt: new Date(Date.now() + 60_000) }
           : null
@@ -51,6 +51,8 @@ function buildFakePrisma(opts: FakePrismaOpts = {}) {
       })),
     },
     $queryRaw: vi.fn(async () => [{ id: LAYOUT_ID }]),
+    // The edit lock's advisory key.
+    $executeRaw: vi.fn(async () => 0),
     planningGroup: {
       findUnique: vi.fn(async () =>
         opts.planningGroupExists === false

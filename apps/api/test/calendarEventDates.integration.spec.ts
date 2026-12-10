@@ -202,6 +202,9 @@ describe('an event never ends before it starts', () => {
 describe('a write is conditional on the dates it was validated against', () => {
   /** The service's save context (#256): its audit rows are attributed to the admin. */
   const saver = () => ({ prisma, session: adminSession });
+  /** The edit lock check of a write on `event`'s calendar, which no one holds here. */
+  const guard = (event: { calendarId: string }) =>
+    ({ entityType: 'SEASON_CALENDAR' as const, entityIds: [event.calendarId], userId: adminSession.user.id });
 
   it('two updates read from the same row: the second is refused once the first has moved it', async () => {
     // Timed at 00:00 UTC: turning it all-day passes alone, and so does moving it to 09:00 — both
@@ -209,8 +212,8 @@ describe('a write is conditional on the dates it was validated against', () => {
     const event = await createEvent({ startAt: MIDNIGHT, allDay: false });
     const read = { startAt: event.startAt, endAt: event.endAt, allDay: event.allDay };
 
-    await updateMilestone(event.id, { startAt: '2099-06-01T09:00:00.000Z' }, saver(), read);
-    const second = updateMilestone(event.id, { allDay: true, visibilityFunctionIds: [fnB] }, saver(), read);
+    await updateMilestone(event.id, { startAt: '2099-06-01T09:00:00.000Z' }, saver(), read, guard(event));
+    const second = updateMilestone(event.id, { allDay: true, visibilityFunctionIds: [fnB] }, saver(), read, guard(event));
     await expect(second).rejects.toBeInstanceOf(TRPCError);
     await expect(second).rejects.toMatchObject({ code: 'CONFLICT' });
 
@@ -223,8 +226,8 @@ describe('a write is conditional on the dates it was validated against', () => {
   it('an edit that does not touch the dates is refused too once they moved — the lock was judged on them', async () => {
     const event = await createEvent({ startAt: MIDNIGHT, allDay: true });
     const read = { startAt: event.startAt, endAt: event.endAt, allDay: event.allDay };
-    await rescheduleMilestone(event.id, NEXT_MIDNIGHT.toISOString(), null, prisma, undefined, read);
-    await expect(updateMilestone(event.id, { title: 'Rinominato' }, saver(), read)).rejects.toMatchObject({ code: 'CONFLICT' });
+    await rescheduleMilestone(event.id, NEXT_MIDNIGHT.toISOString(), null, prisma, undefined, read, guard(event));
+    await expect(updateMilestone(event.id, { title: 'Rinominato' }, saver(), read, guard(event))).rejects.toMatchObject({ code: 'CONFLICT' });
     expect(await prisma.calendarEvent.findUniqueOrThrow({ where: { id: event.id } })).toMatchObject({ title: event.title });
   });
 
@@ -232,14 +235,14 @@ describe('a write is conditional on the dates it was validated against', () => {
     const event = await createEvent({ startAt: MIDNIGHT, allDay: true });
     const read = { startAt: event.startAt, endAt: event.endAt, allDay: event.allDay };
     await prisma.calendarEvent.delete({ where: { id: event.id } });
-    await expect(updateMilestone(event.id, { title: 'Fantasma' }, saver(), read)).rejects.toMatchObject({ code: 'CONFLICT' });
+    await expect(updateMilestone(event.id, { title: 'Fantasma' }, saver(), read, guard(event))).rejects.toMatchObject({ code: 'CONFLICT' });
   });
 
   it('a reschedule validated against dates that changed meanwhile is refused', async () => {
     const event = await createEvent({ startAt: MIDNIGHT, allDay: true });
     const read = { startAt: event.startAt, endAt: event.endAt, allDay: event.allDay };
     await prisma.calendarEvent.update({ where: { id: event.id }, data: { startAt: NEXT_MIDNIGHT } });
-    await expect(rescheduleMilestone(event.id, MIDNIGHT.toISOString(), null, prisma, undefined, read)).rejects.toMatchObject({ code: 'CONFLICT' });
+    await expect(rescheduleMilestone(event.id, MIDNIGHT.toISOString(), null, prisma, undefined, read, guard(event))).rejects.toMatchObject({ code: 'CONFLICT' });
   });
 });
 

@@ -74,7 +74,7 @@ import {
 } from '../services/collectionLayout.service';
 import { createRevisionsForCompletedPhase } from '../services/collectionLayoutAutoRevision.service';
 import { syncRowQuotations } from '../services/collectionRow.quotation.service';
-import { assertUnlocked } from '../services/editLock.service';
+import { assertUnlocked, guardedTransaction, layoutGuard } from '../services/editLock.service';
 import { missingPhasesForRowInZone } from '../services/phaseAlert.service';
 import { deleteStoredFilesAfterCommit, filesNoLongerNamed } from '../storage/storedFileCleanup';
 
@@ -101,8 +101,7 @@ const groupsRouter = router({
     .use(withIdempotency())
     .mutation(async ({ input, ctx }) => {
       await resolveLayoutBrandAccess(ctx, input.collectionLayoutId);
-      await assertUnlocked('COLLECTION_LAYOUT', input.collectionLayoutId, ctx.session!.user.id, ctx.prisma);
-      const result = await createGroup(input.collectionLayoutId, input.data, ctx.prisma);
+      const result = await createGroup(input.collectionLayoutId, input.data, ctx.prisma, ctx.session!.user.id);
       await logAudit(ctx, { action: 'COLLECTION_GROUP_CREATE', targetType: 'CollectionGroup', targetId: result.id, result: 'SUCCESS', metadata: { collectionLayoutId: input.collectionLayoutId } });
       return result;
     }),
@@ -206,7 +205,7 @@ const rowsRouter = router({
       const layoutScope = { brandId: group.collectionLayout.brandId, seasonId: group.collectionLayout.seasonId };
 
       // Under the layout lock: the new row's order holds, and its group cannot go meanwhile (#249).
-      const { result, quotationsSync, calendarCreated } = await inLayoutTransaction(ctx.prisma, group.collectionLayoutId, async tx => {
+      const { result, quotationsSync, calendarCreated } = await inLayoutTransaction(ctx.prisma, group.collectionLayoutId, ctx.session!.user.id, async tx => {
         const pictureKey = pendingPictureFileObjectId
           ? await confirmRowPicture(tx, pendingPictureFileObjectId, ctx.session!.user.id)
           : undefined;
@@ -254,7 +253,9 @@ const rowsRouter = router({
       const rowAccess = await resolveRowBrandAccess(ctx, input.rowId);
       const layoutScope = { brandId: rowAccess.collectionLayout.brandId, seasonId: rowAccess.collectionLayout.seasonId };
 
-      const { result, before, quotationsSync, replacedFiles } = await ctx.prisma.$transaction(async tx => {
+      // The edit lock first (#305): a row never changes layout, so the id read above is the row's.
+      const editGuard = layoutGuard(rowAccess.collectionLayoutId, ctx.session!.user.id);
+      const { result, before, quotationsSync, replacedFiles } = await guardedTransaction(ctx.prisma, editGuard, async tx => {
         // A group in the input may move the row, which then goes last in its new group: the layout
         // lock first, before the row's (#249). The drawer always sends the group, so most saves take it.
         if (rowData.groupId !== undefined) await lockLayout(tx, rowAccess.collectionLayoutId);
@@ -383,10 +384,12 @@ const rowsRouter = router({
     .use(withRateLimit('configMutations'))
     .input(CollectionRowSetCompletedInputSchema)
     .mutation(async ({ input, ctx }) => {
-      await resolveRowBrandAccess(ctx, input.rowId);
+      const { collectionLayoutId } = await resolveRowBrandAccess(ctx, input.rowId);
 
       const timeZone = await getConfigOrDefault(ctx.prisma, 'app.defaultTimezone');
       const { row, missingPhases, previousPhaseId } = await ctx.prisma.$transaction(async tx => {
+        // A phase move like any other: the layout's edit lock holds it, checked first (#305).
+        if (input.phaseId) await assertUnlocked(tx, layoutGuard(collectionLayoutId, ctx.session!.user.id));
         // The row's phase and planning group, which the missing phases come from, stay true until
         // the commit. The calendar's milestones are not held: an edit to them is a later change.
         await lockRow(tx, input.rowId);
@@ -394,7 +397,7 @@ const rowsRouter = router({
         // keeps its phase, since a completed row's outcome is measured against it.
         const current = await tx.collectionLayoutRow.findUniqueOrThrow({
           where: { id: input.rowId },
-          select: { completedAt: true, phaseId: true, collectionLayoutId: true, phase: { select: { isActive: true } } },
+          select: { completedAt: true, phaseId: true, phase: { select: { isActive: true } } },
         });
         const onRetiredPhase = !input.completed && current.completedAt !== null && current.phase?.isActive === false;
         if (input.phaseId && !onRetiredPhase) {
@@ -404,8 +407,7 @@ const rowsRouter = router({
           throw new TRPCError({ code: 'PRECONDITION_FAILED', message: REOPEN_ON_RETIRED_PHASE });
         }
         if (input.phaseId) {
-          // A phase move like any other: the layout's edit lock holds it, and an unknown phase is not a 500.
-          await assertUnlocked('COLLECTION_LAYOUT', current.collectionLayoutId, ctx.session!.user.id, tx);
+          // An unknown phase is not a 500.
           if (!await tx.phase.findUnique({ where: { id: input.phaseId }, select: { id: true } })) {
             throw new TRPCError({ code: 'NOT_FOUND', message: 'Fase non trovata' });
           }

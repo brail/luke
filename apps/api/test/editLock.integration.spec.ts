@@ -3,21 +3,36 @@
  * carry that condition in their writes, so a transaction waiting on another one rechecks it against
  * what that one committed. Each race holds a transaction open at the point it matters
  * (`whileHeld`), and asserts the final state along with the outcome.
+ *
+ * The lock holds until a guarded write commits (#305): a write checks it first in its transaction under
+ * the entity's advisory key, shared; an acquire takes the key exclusive, retrying for a bounded time
+ * rather than queueing, so it never holds up the writes after it. A renew takes no key.
  */
 
 import { randomUUID } from 'crypto';
 
-import { beforeEach, describe, expect, it } from 'vitest';
+import { Client } from 'pg';
+import { beforeEach, describe, expect, expectTypeOf, it } from 'vitest';
 
-import type { PrismaClient } from '@luke/db';
+import { COLLECTION_STATUS } from '@luke/core';
+import type { LockEntityType, Prisma, PrismaClient } from '@luke/db';
 
-import { acquireLocks, releaseLocks, renewLocks } from '../src/services/editLock.service';
+import {
+  acquireLocks,
+  assertUnlocked,
+  EDIT_LOCK_NAMESPACE,
+  EDIT_LOCK_TAKE_WAIT_MS,
+  editLockKey,
+  releaseLocks,
+  renewLocks,
+  type EditLockTx,
+} from '../src/services/editLock.service';
 
 import { createCallerWithSession, createTestUser, grantBrandAccess, setupTestDb } from './helpers';
-import { createCalendarFixture } from './helpers/calendarFixture';
-import { whileHeld } from './helpers/heldTransaction';
+import { createBrandAndSeason, createCalendarFixture, expectedOf } from './helpers/calendarFixture';
+import { holdRow, waitUntilBlockedOn, whileHeld } from './helpers/heldTransaction';
 
-import type { Client } from 'pg';
+import type { UserSession } from '../src/lib/auth';
 
 const HOUR_MS = 3_600_000;
 const FUTURE = () => new Date(Date.now() + HOUR_MS);
@@ -279,5 +294,301 @@ describe('editLock router: the target has to be in the caller`s brands', () => {
     ).rejects.toMatchObject({ code: 'NOT_FOUND' });
 
     expect(await holderOf(fixture.calendarId)).toBeUndefined();
+  });
+});
+
+// ─── #305: the lock holds until the guarded write commits ────────────────────
+
+type Entity = { entityType: LockEntityType; entityId: string };
+const calendarOf = (entityId: string): Entity => ({ entityType: 'SEASON_CALENDAR', entityId });
+const layoutOf = (entityId: string): Entity => ({ entityType: 'COLLECTION_LAYOUT', entityId });
+
+/** An acquire in flight, for `whileHeld`: the entity's key exclusive, then its lock row for `userId`, uncommitted. */
+const acquiring = (entity: Entity, userId: string) => async (holder: Client) => {
+  await holder.query('SELECT pg_advisory_xact_lock($1::int, hashtext($2))', [EDIT_LOCK_NAMESPACE, editLockKey(entity)]);
+  await holder.query(
+    `INSERT INTO edit_locks (id, "entityType", "entityId", "lockedByUserId", "expiresAt")
+     VALUES ($1, $2::"LockEntityType", $3, $4, now() + interval '1 hour')`,
+    [randomUUID(), entity.entityType, entity.entityId, userId]
+  );
+};
+
+/** Guarded writes in flight, for `whileHeld`: the entities' keys shared, as `assertUnlocked` takes them. */
+const writing = (...entities: Entity[]) => (holder: Client) =>
+  holder.query('SELECT pg_advisory_xact_lock_shared($1::int, hashtext(n)) FROM unnest($2::text[]) AS n', [
+    EDIT_LOCK_NAMESPACE,
+    entities.map(editLockKey),
+  ]);
+
+const settle = <T>(p: Promise<T>): Promise<PromiseSettledResult<T>> =>
+  p.then(value => ({ status: 'fulfilled', value }) as const, reason => ({ status: 'rejected', reason }) as const);
+
+/** Whether `p` is still pending once `ms` have passed: an acquire or renew that retries waits without blocking anyone. */
+async function pendingAfter(p: Promise<unknown>, ms = 300): Promise<boolean> {
+  let settled = false;
+  const mark = () => { settled = true; };
+  p.then(mark, mark);
+  await new Promise(resolve => setTimeout(resolve, ms));
+  return !settled;
+}
+
+/** Runs `body` with a raw connection whose transaction is open, rolled back and closed at the end. */
+async function withHolder<T>(body: (holder: Client) => Promise<T>): Promise<T> {
+  const holder = new Client({ connectionString: process.env.TEST_DATABASE_URL });
+  await holder.connect();
+  try {
+    await holder.query('BEGIN');
+    return await body(holder);
+  } finally {
+    await holder.query('ROLLBACK').catch(() => undefined);
+    await holder.end();
+  }
+}
+
+describe('guarded writes hold the lock until they commit', () => {
+  let admin: UserSession;
+  const asAdmin = () => createCallerWithSession(admin);
+
+  beforeEach(async () => {
+    admin = (await createTestUser('admin')).session;
+  });
+
+  /** A calendar with one event, which the admin can write. */
+  async function calendarWithEvent(prefix = 'LKC') {
+    const fixture = await createCalendarFixture(prisma, { prefix });
+    const event = await prisma.calendarEvent.create({
+      data: { calendarId: fixture.calendarId, planningGroupId: fixture.planningGroupId, title: 'Evento', startAt: new Date('2099-03-01T09:00:00Z') },
+    });
+    return { fixture, event };
+  }
+
+  const rowInput = (groupId: string, line: string) => ({
+    groupId, gender: 'MAN' as const, line, status: COLLECTION_STATUS[0], productCategory: 'TEST', skuForecast: null, qtyForecast: null,
+  });
+
+  /** A layout with a group and `rows` rows, written through the procedures. */
+  async function layoutWithRows(rows = 1, prefix = 'LKL') {
+    const { brandId, seasonId } = await createBrandAndSeason(prisma, prefix);
+    const layout = await prisma.collectionLayout.create({ data: { brandId, seasonId, availableGenders: ['MAN'] } });
+    const group = await asAdmin().collectionLayout.groups.create({ collectionLayoutId: layout.id, data: { name: 'Gruppo' } });
+    const created = [];
+    for (let i = 0; i < rows; i++) created.push(await asAdmin().collectionLayout.rows.create(rowInput(group.id, `Riga ${i}`)));
+    return { brandId, seasonId, layoutId: layout.id, groupId: group.id, rows: created };
+  }
+
+  it('an acquire waits for a guarded write in flight, which commits first', async () => {
+    const { layoutId, rows: [row] } = await layoutWithRows();
+
+    await withHolder(async holder => {
+      // The write takes its key, then waits on its row, held here.
+      await holdRow('collection_layout_rows', row!.id)(holder);
+      const { rows: [self] } = await holder.query<{ pid: number }>('SELECT pg_backend_pid() AS pid');
+      const write = settle(asAdmin().collectionLayout.rows.update({ rowId: row!.id, data: { line: 'Salvata' } }));
+      await waitUntilBlockedOn(holder, self!.pid);
+      const acquire = settle(acquireLocks([layoutOf(layoutId)], alice, prisma));
+      expect(await pendingAfter(acquire)).toBe(true);
+
+      await holder.query('COMMIT');
+      expect(await write).toMatchObject({ status: 'fulfilled' });
+      expect(await acquire).toMatchObject({ status: 'fulfilled' });
+    });
+
+    expect(await prisma.collectionLayoutRow.findUniqueOrThrow({ where: { id: row!.id } })).toMatchObject({ line: 'Salvata' });
+    expect(await holderOf(layoutId)).toBe(alice);
+  });
+
+  type Case = { entity: Entity; write: () => Promise<unknown>; unchanged: () => Promise<void> };
+  const cases: [string, () => Promise<Case>][] = [
+    ['cancelMilestone', async () => {
+      const { fixture, event } = await calendarWithEvent();
+      return {
+        entity: calendarOf(fixture.calendarId),
+        write: () => asAdmin().seasonCalendar.cancelMilestone({ id: event.id, reason: 'prova' }),
+        unchanged: async () => expect((await prisma.calendarEvent.findUniqueOrThrow({ where: { id: event.id } })).cancelledAt).toBeNull(),
+      };
+    }],
+    ['updateMilestone', async () => {
+      const { fixture, event } = await calendarWithEvent();
+      const expected = await expectedOf(prisma, event.id);
+      return {
+        entity: calendarOf(fixture.calendarId),
+        write: () => asAdmin().seasonCalendar.updateMilestone({ id: event.id, data: { title: 'Rinominato' }, expected }),
+        unchanged: async () => expect((await prisma.calendarEvent.findUniqueOrThrow({ where: { id: event.id } })).title).toBe('Evento'),
+      };
+    }],
+    ['rows.update', async () => {
+      const { layoutId, rows: [row] } = await layoutWithRows();
+      return {
+        entity: layoutOf(layoutId),
+        write: () => asAdmin().collectionLayout.rows.update({ rowId: row!.id, data: { line: 'Cambiata' } }),
+        unchanged: async () => expect((await prisma.collectionLayoutRow.findUniqueOrThrow({ where: { id: row!.id } })).line).toBe('Riga 0'),
+      };
+    }],
+    ['rows.reorder', async () => {
+      const { layoutId, groupId, rows } = await layoutWithRows(2);
+      return {
+        entity: layoutOf(layoutId),
+        write: () => asAdmin().collectionLayout.rows.reorder({ groupId, orderedIds: rows.map(r => r.id).reverse() }),
+        unchanged: async () => expect(
+          (await prisma.collectionLayoutRow.findMany({ where: { groupId }, orderBy: { order: 'asc' } })).map(r => r.id)
+        ).toEqual(rows.map(r => r.id)),
+      };
+    }],
+    ['groups.update', async () => {
+      const { layoutId, groupId } = await layoutWithRows(0);
+      return {
+        entity: layoutOf(layoutId),
+        write: () => asAdmin().collectionLayout.groups.update({ groupId, data: { name: 'Rinominato' } }),
+        unchanged: async () => expect((await prisma.collectionGroup.findUniqueOrThrow({ where: { id: groupId } })).name).toBe('Gruppo'),
+      };
+    }],
+    ['rows.setCompleted with a phase', async () => {
+      const { layoutId, rows: [row] } = await layoutWithRows();
+      return {
+        entity: layoutOf(layoutId),
+        write: () => asAdmin().collectionLayout.rows.setCompleted({ rowId: row!.id, completed: false, note: 'prova', phaseId: randomUUID() }),
+        unchanged: async () => expect(await prisma.collectionLayoutRow.findUniqueOrThrow({ where: { id: row!.id } })).toMatchObject({ phaseId: null, completedAt: null }),
+      };
+    }],
+    ['rows.create', async () => {
+      const { layoutId, groupId } = await layoutWithRows(0);
+      return {
+        entity: layoutOf(layoutId),
+        write: () => asAdmin().collectionLayout.rows.create(rowInput(groupId, 'Nuova')),
+        unchanged: async () => expect(await prisma.collectionLayoutRow.count({ where: { groupId } })).toBe(0),
+      };
+    }],
+    ['copyFromSeason onto an existing target', async () => {
+      const source = await layoutWithRows(1, 'LKS');
+      const target = await createBrandAndSeason(prisma, 'LKT');
+      const targetLayout = await prisma.collectionLayout.create({ data: { brandId: target.brandId, seasonId: target.seasonId } });
+      return {
+        entity: layoutOf(targetLayout.id),
+        write: () => asAdmin().collectionLayout.copyFromSeason({
+          fromBrandId: source.brandId, fromSeasonId: source.seasonId, toBrandId: target.brandId, toSeasonId: target.seasonId,
+        }),
+        unchanged: async () => expect(await prisma.collectionGroup.count({ where: { collectionLayoutId: targetLayout.id } })).toBe(0),
+      };
+    }],
+  ];
+
+  it.each(cases)('%s waits for an acquire in flight, then is refused, writing nothing', async (_name, setup) => {
+    const { entity, write, unchanged } = await setup();
+
+    const outcome = await whileHeld(acquiring(entity, alice), write);
+
+    expect(outcome).toMatchObject({ status: 'rejected', reason: { code: 'CONFLICT' } });
+    await unchanged();
+  });
+
+  it('a delete over two calendars is refused while either is being acquired, deleting neither event', async () => {
+    const [a, b] = [await calendarWithEvent('LKA'), await calendarWithEvent('LKB')];
+    const ids = [a.event.id, b.event.id];
+
+    for (const calendarId of [a.fixture.calendarId, b.fixture.calendarId]) {
+      const outcome = await whileHeld(acquiring(calendarOf(calendarId), alice), () => asAdmin().seasonCalendar.deleteMilestones({ ids }));
+      expect(outcome).toMatchObject({ status: 'rejected', reason: { code: 'CONFLICT' } });
+      expect(await prisma.calendarEvent.count({ where: { id: { in: ids } } })).toBe(2);
+    }
+  });
+
+  describe('a copy fills only the target layout whose lock it checked', () => {
+    async function copySetup() {
+      const source = await layoutWithRows(1, 'LKS');
+      const target = await createBrandAndSeason(prisma, 'LKT');
+      const copy = () => asAdmin().collectionLayout.copyFromSeason({
+        fromBrandId: source.brandId, fromSeasonId: source.seasonId, toBrandId: target.brandId, toSeasonId: target.seasonId,
+      });
+      const insertLayout = (holder: Client) => holder.query(
+        `INSERT INTO collection_layouts (id, "brandId", "seasonId", "updatedAt") VALUES ($1, $2, $3, now())`,
+        [randomUUID(), target.brandId, target.seasonId]
+      );
+      return { target, copy, insertLayout };
+    }
+
+    it('refuses a target created after it read none', async () => {
+      const { target, copy, insertLayout } = await copySetup();
+
+      // The copy waits on the target brand (`lockLayoutParents`) while the layout is created.
+      const outcome = await whileHeld(holdRow('brands', target.brandId), copy, insertLayout);
+
+      expect(outcome).toMatchObject({ status: 'rejected', reason: { code: 'CONFLICT' } });
+      expect(await prisma.collectionGroup.count({ where: { collectionLayout: { brandId: target.brandId } } })).toBe(0);
+    });
+
+    it('refuses a target replaced after it read one', async () => {
+      const { target, copy, insertLayout } = await copySetup();
+      const first = await prisma.collectionLayout.create({ data: { brandId: target.brandId, seasonId: target.seasonId } });
+
+      const outcome = await whileHeld(holdRow('brands', target.brandId), copy, async holder => {
+        await holder.query('DELETE FROM collection_layouts WHERE id = $1', [first.id]);
+        await insertLayout(holder);
+      });
+
+      expect(outcome).toMatchObject({ status: 'rejected', reason: { code: 'CONFLICT' } });
+      expect(await prisma.collectionGroup.count({ where: { collectionLayout: { brandId: target.brandId } } })).toBe(0);
+    });
+  });
+
+  it('a write does not wait behind an acquire that waits for writes in flight; the acquire gives up after its bound', async () => {
+    const [a, b] = [await calendarWithEvent('LKA'), await calendarWithEvent('LKB')];
+    const [calA, calB] = [calendarOf(a.fixture.calendarId), calendarOf(b.fixture.calendarId)];
+
+    await withHolder(async holder => {
+      // A write in flight on both calendars; an acquire of each, retrying; then a delete over both.
+      await writing(calA, calB)(holder);
+      const started = Date.now();
+      const acquires = [settle(acquireLocks([calA], alice, prisma)), settle(acquireLocks([calB], bob, prisma))];
+      expect(await pendingAfter(Promise.all(acquires))).toBe(true);
+
+      await expect(asAdmin().seasonCalendar.deleteMilestones({ ids: [a.event.id, b.event.id] })).resolves.toMatchObject({ count: 2 });
+
+      for (const outcome of await Promise.all(acquires)) {
+        expect(outcome).toMatchObject({ status: 'rejected', reason: { code: 'CONFLICT', message: expect.stringContaining('Salvataggio in corso') } });
+      }
+      expect(Date.now() - started).toBeGreaterThanOrEqual(EDIT_LOCK_TAKE_WAIT_MS);
+    });
+
+    expect(await prisma.editLock.count({ where: { entityId: { in: [calA.entityId, calB.entityId] } } })).toBe(0);
+  }, 30_000);
+
+  it("a renew does not wait for guarded writes in flight: the holder's own saves cannot fail its session", async () => {
+    const lock = target();
+    await seedLock(lock.entityId, alice, FUTURE());
+
+    const outcome = await withHolder(async holder => {
+      await writing(lock)(holder);
+      return settle(renewLocks([lock], alice, prisma));
+    });
+
+    expect(outcome).toMatchObject({ status: 'fulfilled', value: [{ lockedByUserId: alice }] });
+  });
+});
+
+describe('assertUnlocked', () => {
+  const check = (entityIds: string[], userId: string) =>
+    prisma.$transaction(tx => assertUnlocked(tx, { entityType: 'COLLECTION_LAYOUT', entityIds, userId }));
+
+  it('lets the holder write', async () => {
+    const id = randomUUID();
+    await seedLock(id, alice, FUTURE());
+    await expect(check([id], alice)).resolves.toBeUndefined();
+  });
+
+  it('ignores an expired lock', async () => {
+    const id = randomUUID();
+    await seedLock(id, alice, PAST());
+    await expect(check([id], bob)).resolves.toBeUndefined();
+  });
+
+  it('refuses several entities when another user holds any of them', async () => {
+    const [free, held] = [randomUUID(), randomUUID()];
+    await seedLock(held, alice, FUTURE());
+    await expect(check([free, held], bob)).rejects.toMatchObject({ code: 'CONFLICT' });
+  });
+
+  it('takes a transaction client only, by type', () => {
+    expectTypeOf<PrismaClient>().not.toExtend<EditLockTx>();
+    expectTypeOf<Prisma.TransactionClient>().toExtend<EditLockTx>();
   });
 });

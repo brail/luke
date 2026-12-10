@@ -27,6 +27,7 @@ import { PERSON_REFERENCE_SELECT } from '../lib/personReference';
 
 import { callerEventVisibility, type BrandScopeCtx } from './brandScope.service';
 import { eventVisibilityWhere, hasBrandAccess, resolveBrandAccess } from './calendarAudience.service';
+import { guardedTransaction, type EditGuard } from './editLock.service';
 import { visibilityOf } from './eventMasking.service';
 import {
   assertTemplateItemFunctionsActive,
@@ -211,8 +212,8 @@ export async function createSeasonCalendar(
  * A group plans only the phases it needs (#159): freezing does not ask for an event per phase of
  * the catalog.
  */
-export async function freezePlanningGroup(planningGroupId: string, prisma: PrismaClient) {
-  return prisma.$transaction(async tx => {
+export async function freezePlanningGroup(planningGroupId: string, prisma: PrismaClient, guard: EditGuard) {
+  return guardedTransaction(prisma, guard, async tx => {
     await acquireCalendarFreezeLock(tx);
     const group = await tx.planningGroup.findUnique({ where: { id: planningGroupId } });
     if (!group) {
@@ -276,8 +277,8 @@ export async function unfreezePlanningGroup(planningGroupId: string, prisma: Pri
  * @throws {TRPCError} NOT_FOUND if the planning group does not exist.
  * @throws {TRPCError} CONFLICT if the group isn't frozen (nothing to amend).
  */
-export async function amendPlanningGroupFreeze(planningGroupId: string, prisma: PrismaClient) {
-  return prisma.$transaction(async tx => {
+export async function amendPlanningGroupFreeze(planningGroupId: string, prisma: PrismaClient, guard: EditGuard) {
+  return guardedTransaction(prisma, guard, async tx => {
     await acquireCalendarFreezeLock(tx);
     const group = await tx.planningGroup.findUnique({ where: { id: planningGroupId } });
     if (!group) {
@@ -367,8 +368,9 @@ export const CALENDAR_VISIBILITY_EXCLUSIVE_TX = { timeout: 30_000 };
  * user takes it `exclusive` before `refuseIfLastPersonOnEvents` counts, so every update in flight has
  * committed and none starts until the removal commits. Only updates remove visibility rows (creation
  * needs a function; template apply and clone only add; a deletion removes the event). Taken first, before
- * any row or other advisory lock a holder may then wait on. Raw SQL by exception (CLAUDE.md): a
- * transaction-scoped advisory lock, so it must run inside a `$transaction` callback.
+ * any row or other advisory lock a holder may then wait on, after only the edit lock check
+ * (`assertUnlocked`). Raw SQL by exception (CLAUDE.md): a transaction-scoped advisory lock, so it must
+ * run inside a `$transaction` callback.
  */
 export async function acquireCalendarVisibilityLock(
   tx: Prisma.TransactionClient,
@@ -426,8 +428,8 @@ export function assertEventsDeletable(
  *
  * @throws {TRPCError} CONFLICT if an event was cancelled or frozen after it was checked.
  */
-export async function deleteEvents(ctx: CalendarWriteCtx, eventIds: string[]) {
-  return ctx.prisma.$transaction(async tx => {
+export async function deleteEvents(ctx: CalendarWriteCtx, eventIds: string[], guard: EditGuard) {
+  return guardedTransaction(ctx.prisma, guard, async tx => {
     await acquireCalendarFreezeLock(tx);
     // Row lock (CLAUDE.md "Raw SQL" exception, `FOR UPDATE`, the lock the delete takes anyway),
     // before the functions are read: an update holds its event's row while it replaces them, so the
@@ -530,12 +532,15 @@ export async function rescheduleMilestone(
   endAt: string | null | undefined,
   prisma: PrismaClient,
   allDay: boolean | undefined,
-  read: EventDates
+  read: EventDates,
+  guard: EditGuard
 ) {
   // A reschedule rewrites both ends: an omitted end is cleared, not kept.
   const next = { startAt: new Date(startAt), endAt: endAt ? new Date(endAt) : null, allDay: allDay ?? read.allDay };
   assertEventDates(next);
-  return prisma.calendarEvent.update({ where: readDates(eventId, read), data: next }).catch(onStaleDates);
+  return guardedTransaction(prisma, guard, async tx => {
+    return tx.calendarEvent.update({ where: readDates(eventId, read), data: next });
+  }).catch(onStaleDates);
 }
 
 // ─── Milestone list ───────────────────────────────────────────────────────────
@@ -765,10 +770,11 @@ export async function createMilestone(
   input: CalendarEventInput & { grantUserIds?: readonly string[]; confirmHidesFromCaller?: boolean },
   calendar: { calendarId: string; brandId: string },
   ctx: EventSaveCtx,
+  guard: EditGuard,
   saverSees?: Prisma.CalendarEventWhereInput
 ): Promise<{ event: CalendarEvent } & ShareOutcome> {
   assertEventDates({ startAt: new Date(input.startAt), endAt: input.endAt ? new Date(input.endAt) : null, allDay: input.allDay });
-  return ctx.prisma.$transaction(async tx => {
+  return guardedTransaction(ctx.prisma, guard, async tx => {
     const event = await refuseOnRetiredPhase(RETIRED_PHASE_CHOSEN, () => tx.calendarEvent.create({
       data: {
         calendarId: calendar.calendarId,
@@ -865,6 +871,7 @@ export async function updateMilestone(
   input: Partial<CalendarEventInput>,
   ctx: EventSaveCtx,
   read: EventDates,
+  guard: EditGuard,
   options: { shares?: ShareDelta; saverSees?: Prisma.CalendarEventWhereInput; confirmHidesFromCaller?: boolean } = {}
 ): Promise<{ event: CalendarEvent } & ShareOutcome> {
   const next: EventDates = {
@@ -875,8 +882,8 @@ export async function updateMilestone(
   // Judged only when the dates change: the event dialog resends them unchanged on every edit, and a
   // row stored before a rule existed must stay editable until its dates are moved.
   if (!sameEventDates(next, read)) assertEventDates(next);
-  return ctx.prisma.$transaction(async tx => {
-    // First, before the freeze lock and the event row: a removal of a user holds it exclusive while it
+  return guardedTransaction(ctx.prisma, guard, async tx => {
+    // Next, before the freeze lock and the event row: a removal of a user holds it exclusive while it
     // checks the events that user is shared on (`refuseIfLastPersonOnEvents`).
     await acquireCalendarVisibilityLock(tx, 'shared');
     // A frozen group's events keep their phase (#110): clearing it would make a frozen
