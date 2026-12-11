@@ -10,6 +10,7 @@ import noRestrictedModuleReferences from './rules/no-restricted-module-reference
 import noUncommentedAny from './rules/no-uncommented-any.js';
 import noUndeclaredWorkspaceImport from './rules/no-undeclared-workspace-import.js';
 import noUncommentedTailwindArbitrary from './rules/no-uncommented-tailwind-arbitrary.js';
+import noUnguardedMutationClick from './rules/no-unguarded-mutation-click.js';
 import noUnreachableDisabledTooltip from './rules/no-unreachable-disabled-tooltip.js';
 
 export default {
@@ -26,6 +27,7 @@ export default {
     'no-uncommented-any': noUncommentedAny,
     'no-undeclared-workspace-import': noUndeclaredWorkspaceImport,
     'no-uncommented-tailwind-arbitrary': noUncommentedTailwindArbitrary,
+    'no-unguarded-mutation-click': noUnguardedMutationClick,
     'no-unreachable-disabled-tooltip': noUnreachableDisabledTooltip,
   },
 };

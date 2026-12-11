@@ -874,6 +874,12 @@ export default [
     rules: { '@luke/no-effect-in-state-updater': 'error' },
   },
   {
+    // Double-click backstop (#248): a click that runs a mutation keeps its control enabled until the
+    // pending state renders, so a second click runs it again. Six controls did.
+    files: WEB_SOURCE_FILES,
+    rules: { '@luke/no-unguarded-mutation-click': 'error' },
+  },
+  {
     // crypto.randomUUID() secure-context backstop — only 'use client' files run in the
     // browser; the rule itself checks for the directive, this just scopes it to apps/web.
     files: WEB_SOURCE_FILES,

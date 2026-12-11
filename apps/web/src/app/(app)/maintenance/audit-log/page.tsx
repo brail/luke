@@ -169,11 +169,11 @@ export default function AuditLogPage() {
               </Button>
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end">
-              <DropdownMenuItem onClick={() => void handleDownload('xlsx')}>
+              <DropdownMenuItem onClick={() => void handleDownload('xlsx')} disabled={getExportLinkMutation.isPending}>
                 <FileSpreadsheet className="mr-2 h-4 w-4" />
                 Excel (.xlsx)
               </DropdownMenuItem>
-              <DropdownMenuItem onClick={() => void handleDownload('csv')}>
+              <DropdownMenuItem onClick={() => void handleDownload('csv')} disabled={getExportLinkMutation.isPending}>
                 <FileText className="mr-2 h-4 w-4" />
                 CSV (.csv)
               </DropdownMenuItem>

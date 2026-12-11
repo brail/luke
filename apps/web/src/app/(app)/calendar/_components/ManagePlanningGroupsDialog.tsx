@@ -198,6 +198,7 @@ export function ManagePlanningGroupsDialog({ open, onClose, calendarId, brandId,
                                   // 11px: below Tailwind's text-xs (12px) floor; compact inline action button
                                   className="h-6 text-[11px] px-2"
                                   onClick={() => amendMutation.mutate({ planningGroupId: g.id })}
+                                  disabled={amendMutation.isPending}
                                 >
                                   {amendMutation.isPending ? 'Estensione…' : 'Estendi freeze'}
                                 </PermissionButton>
