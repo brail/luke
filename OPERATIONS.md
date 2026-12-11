@@ -594,7 +594,7 @@ backup, `.lukebak` export, import on another instance, restore — on real data 
 The RC runs with `LUKE_INSTANCE_ROLE=non-production` (`docker-compose.rc.yml`), so the restore never
 writes production's outbound settings (#200): before touching the RC's database it restores the backup
 into a staging database, removes the mail, NAV, Google, GitHub and LDAP settings and production's
-Google calendar ids there, keeps the RC's own storage, base URL and legacy NextAuth secret, turns
+Google calendar ids there, keeps the RC's own storage, base URL, legacy NextAuth secret and Google owner tag, turns
 `ldap-only` into `local-only`, and restores that copy. `pnpm rc:clone` prints what was removed and
 kept; without the variable it prints a warning that production's settings are live. The drill still
 runs with the RC API cut off from everything outside its stack, as a second barrier until an outbound
@@ -641,13 +641,18 @@ one `closed`.
    - record counts of a few key tables against production (users, collection rows, calendar
      events, parameter sets);
    - the collection layout, calendar and pricing pages open with production's data;
-   - the settings pages mark the credentials this instance cannot read;
+   - the mail, NAV, Google, GitHub and LDAP settings pages are empty: the restore removed production's;
    - the import of a large package succeeded (#197).
 4. Restore the safety snapshot the restore took first (`Manutenzione` → `Backup & Restore`, the entry
    marked `Snapshot di sicurezza`). It must complete; then the mail, NAV, Google, GitHub and LDAP
    settings pages show the RC's own values again.
 
 **After.** Only once step 4 completed: `LUKE_RC_EGRESS_OFF=false`, update the stack, end maintenance.
+
+**A refresh the RC keeps.** To test a candidate on production's data, run steps 1 to 3 and skip step 4.
+Once the restore has removed production's outbound settings (step 2, as `pnpm rc:clone` printed them),
+set `LUKE_RC_EGRESS_OFF=false`, update the stack and end maintenance. Set the RC's own mail (a test
+sink only: the RC's users are real people), LDAP, NAV, Google and GitHub again before relying on them.
 
 **Record.** Each drill leaves a record outside this repository, since it holds production sizes and
 counts; the drill's issue gets only the outcome. Template:
@@ -658,7 +663,7 @@ Production version / RC version:
 Isolation checked (network internal, no egress): yes / no
 Backup: scope, size, id
 Time: backup / export / import / restore / snapshot restore
-Checks: sign-in, record counts (table: production / RC), pages, unreadable credentials, large import
+Checks: sign-in, record counts (table: production / RC), pages, outbound settings empty, large import
 Outcome: passed / failed
 Problems (one issue each):
 ```

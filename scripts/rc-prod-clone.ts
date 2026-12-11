@@ -2,13 +2,12 @@
 /**
  * Luke — Clone production into RC via the built-in backup/export/import pipeline.
  *
- * Successor to `refresh-rc-db.sh`, once prod runs 3.0.0 or later (the export download route)
- * and this script neutralizes the restored configuration as that one does
- * (`docs/rc-prod-clone.md`). It does not yet: run it only with the RC API cut off from outside
- * systems (`LUKE_RC_EGRESS_OFF=true`, `OPERATIONS.md`, "Restore drill on the RC"). Unlike that script, this one never touches Docker and never opens
- * a network path between the prod and RC stacks — it only talks to each instance's
- * already-authenticated HTTP/tRPC API, the same surface a human admin uses from the browser.
- * Neither script copies prod's master key (`~/.luke/secret.key`).
+ * The only way to refresh the RC (`docs/rc-prod-clone.md`); needs prod on 3.0.0 or later (the
+ * export download route). Run it as `OPERATIONS.md` says ("Restore drill on the RC"), with the RC
+ * API cut off from outside systems. It never touches Docker and never opens a network path between
+ * the prod and RC stacks — it only talks to each instance's already-authenticated HTTP/tRPC API,
+ * the same surface a human admin uses from the browser — and never copies prod's master key
+ * (`~/.luke/secret.key`).
  *
  * Flow:
  *   1. Log into PROD (`auth.login`) with credentials prompted interactively — never persisted,
@@ -31,16 +30,12 @@
  *   6. Restore that backup into RC's real database (after an interactive confirmation, unless
  *      `--yes`).
  *
- * Known limitation: the AppConfig rows carried inside the dump (LDAP/SMTP passwords, etc.)
- * stay encrypted with PROD's master key at the column level — a separate encryption layer from
- * the backup's own DEK (see `apps/api/src/lib/configManager.ts`). RC cannot decrypt those
- * specific values after this restore; reading them throws at the point of use rather than at
- * boot. That protects encrypted values only: one saved in plaintext (the generic config API's
- * default) works on RC as on prod, and unlike `refresh-rc-db.sh` this script deletes no config
- * row, so RC's schedulers start on prod's configuration. Re-save those keys with RC-appropriate
- * values afterward if you need working LDAP/SMTP on RC.
+ * Configuration: on an RC with `LUKE_INSTANCE_ROLE=non-production` the restore removes
+ * production's outbound settings and keeps the RC's own (`docs/rc-prod-clone.md`, "Known
+ * limitations"); this script prints what was removed and kept. Without the variable the restore
+ * keeps prod's configuration and the script warns: the network switch is then the only protection.
  *
- * Known limitation #2: the upload step buffers the whole `.lukebak` package in memory (no
+ * Known limitation: the upload step buffers the whole `.lukebak` package in memory (no
  * streaming multipart client in scope here). Fine for a `DB`-only backup on this app's data
  * volume; reconsider if this is ever extended to `DB_AND_FILES`.
  */
@@ -253,7 +248,9 @@ async function main() {
     if (compat.classification === 'NEWER_OR_UNKNOWN') {
       throw new Error(
         `Backup schema is newer than RC's, or unknown (RC: ${compat.currentSchemaMigrationName}). ` +
-        `Upgrade the RC image to a version ≥ the backup's first.`
+        `If the backup is newer, upgrade the RC image to a version ≥ the backup's first. If the RC database ` +
+        `holds a migration this image does not bundle, the RC went back to an earlier candidate: it moves ` +
+        `forward only (docker-compose.rc.yml).`
       );
     }
     if (compat.classification === 'OLDER') {
@@ -298,7 +295,7 @@ async function main() {
       console.log(`   removed: ${restored.neutralized.removedKeys.join(', ') || 'none'}`);
       console.log(`   kept from RC: ${restored.neutralized.copiedKeys.join(', ') || 'none'}`);
       console.log(`   cleared: ${restored.neutralized.clearedTables.join(', ') || 'none'}`);
-      console.log('Set mail, NAV, Google, GitHub and LDAP for RC again before relying on them.');
+      console.log('Set mail (a test sink only: RC users are real people), NAV, Google, GitHub and LDAP for RC again before relying on them.');
     } else {
       console.log('WARNING: RC restored as production (LUKE_INSTANCE_ROLE not set to non-production): production\'s mail, NAV, Google, GitHub and LDAP settings are live on RC. Keep egress off and fix the compose.');
       process.exitCode = 1;

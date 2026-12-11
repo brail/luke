@@ -16,18 +16,16 @@ RC volume so that encrypted `AppConfig` values stay readable. Rejected because:
 - it needs a Docker network shared between two otherwise isolated stacks;
 - it needs a prod Postgres credential stored in RC's configuration.
 
-`scripts/refresh-rc-db.sh` takes a narrower route (see the comment at the top of
-the file): with both stacks on the same Docker host, it streams `pg_dump` from
-prod into RC **without** the master key, then deletes the `AppConfig` rows
-through which RC could reach real systems before the RC API starts. LDAP is
-switched off on RC until it is saved again with RC values: sign in with a local
-administrator account. It is the
-only path while prod runs a version older than 3.0.0: the flow below downloads
-the export from `/download/backup/:id/export`, which those versions serve under
-`/maintenance/` instead, where the web app does not forward it.
+The flow below is the only way to refresh the RC. It goes through each instance's
+own API, never copies prod's master key, and restores on an RC that runs
+`LUKE_INSTANCE_ROLE=non-production`, so the restore removes production's outbound
+settings before the RC's database is touched (`OPERATIONS.md`, "Restore drill on
+the RC", which also covers a refresh the RC keeps). It needs prod on 3.0.0 or later,
+which serves the export download route.
 
-An RC refreshed by an earlier version of the script may still hold prod's key in
-its `api_rc_data` volume. Check once, on the Docker host:
+An RC refreshed by an early version of `scripts/refresh-rc-db.sh`, the retired
+direct-dump script, may still hold prod's key in its `api_rc_data` volume. Check
+once, on the Docker host:
 
 ```bash
 docker exec <prod-api-container> sha256sum /root/.luke/secret.key
@@ -115,7 +113,8 @@ history.
   NAV, Google, GitHub and LDAP settings and keeps the RC's own storage, base URL,
   NextAuth secret and Google owner tag, so nothing encrypted with **prod's** master
   key is left to fail and the RC never writes to Google as production (an RC
-  without a tag mints its own, ADR-054); set mail, NAV, Google, GitHub and LDAP for RC again before relying on
+  without a tag mints its own, ADR-054); set mail (towards a test sink only: the RC's users are real people with
+  real addresses), NAV, Google, GitHub and LDAP for RC again before relying on
   them. Without the variable, every encrypted `AppConfig` value stays encrypted
   at column level with prod's master key (independent of the backup's DEK, see
   `apps/api/src/lib/configManager.ts`) and throws at the point of use, not at
@@ -140,10 +139,8 @@ history.
   (`apps/web/src/app/upload/[...path]/route.ts`); before 3.1.0 its rewrite proxy
   kept only the first 10 MB of the body, so a larger package failed to import.
 
-## Relationship with `refresh-rc-db.sh`
+## Retired: `refresh-rc-db.sh`
 
-The two scripts coexist. As of 2026-10-07 this flow has not been used in a real
-release, and it cannot clone a prod older than 3.0.0, so `refresh-rc-db.sh`
-remains the operational path. The 3.1.0-rc.3 drill ran this flow and the restore now
-neutralizes the configuration (#200): the script is retired once an RC refresh has
-run through `rc:clone` with it.
+The direct-dump script `scripts/refresh-rc-db.sh` was retired (#200) once an RC refresh
+had run through `rc:clone` with the neutralizing restore. Its last version is in the parent of the commit that
+deleted it: `git log --diff-filter=D -- scripts/refresh-rc-db.sh`.
