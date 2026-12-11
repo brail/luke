@@ -19,6 +19,7 @@ import { randomUUID } from 'crypto';
 
 import type { Prisma, PrismaClient } from '@luke/db';
 
+import { exemptTransaction } from '../../src/services/editLock.service';
 import { resolveDefaultPlanningGroupId } from '../../src/services/seasonCalendar.service';
 
 import type { AppRouter } from '../../src/routers/index';
@@ -58,7 +59,7 @@ export interface CalendarFixtureOptions {
 
 /** The id of a brand+season's default planning group, made with its calendar when missing, as a mutation would. */
 export async function defaultPlanningGroupOf(prisma: PrismaClient, brandId: string, seasonId: string): Promise<string> {
-  return (await prisma.$transaction(tx => resolveDefaultPlanningGroupId(brandId, seasonId, tx, { prisma }))).planningGroupId;
+  return (await exemptTransaction(prisma, 'create-if-absent', tx => resolveDefaultPlanningGroupId(brandId, seasonId, tx, { prisma }))).planningGroupId;
 }
 
 /**

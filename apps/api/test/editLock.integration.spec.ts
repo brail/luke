@@ -17,6 +17,7 @@ import { beforeEach, describe, expect, expectTypeOf, it } from 'vitest';
 import { COLLECTION_STATUS } from '@luke/core';
 import type { LockEntityType, Prisma, PrismaClient } from '@luke/db';
 
+import { inLayoutTransaction } from '../src/services/collectionLayout.service';
 import {
   acquireLocks,
   assertUnlocked,
@@ -25,11 +26,13 @@ import {
   editLockKey,
   releaseLocks,
   renewLocks,
+  exemptTransaction,
   type EditLockTx,
+  type GuardedTx,
 } from '../src/services/editLock.service';
 
 import { createCallerWithSession, createTestUser, grantBrandAccess, setupTestDb } from './helpers';
-import { createBrandAndSeason, createCalendarFixture, expectedOf } from './helpers/calendarFixture';
+import { createBrandAndSeason, createCalendarFixture, createTestEvent, createTestTemplate, expectedOf } from './helpers/calendarFixture';
 import { holdRow, waitUntilBlockedOn, whileHeld } from './helpers/heldTransaction';
 
 import type { UserSession } from '../src/lib/auth';
@@ -44,8 +47,8 @@ let bob: string;
 
 const target = (entityId: string = randomUUID()) => ({ entityType: 'COLLECTION_LAYOUT' as const, entityId });
 
-const seedLock = (entityId: string, lockedByUserId: string, expiresAt: Date) =>
-  prisma.editLock.create({ data: { ...target(entityId), lockedByUserId, expiresAt } });
+const seedLock = (entityId: string, lockedByUserId: string, expiresAt: Date, entityType: LockEntityType = 'COLLECTION_LAYOUT') =>
+  prisma.editLock.create({ data: { entityType, entityId, lockedByUserId, expiresAt } });
 
 const holderOf = async (entityId: string) =>
   (await prisma.editLock.findFirst({ where: { entityId } }))?.lockedByUserId;
@@ -563,6 +566,180 @@ describe('guarded writes hold the lock until they commit', () => {
 
     expect(outcome).toMatchObject({ status: 'fulfilled', value: [{ lockedByUserId: alice }] });
   });
+
+  // ─── #340: every writer of the calendar being planned ───────────────────────
+
+  /** A writer the lock now covers: its calendar, the call, and whether its change landed. */
+  type Writer = { calendarId: string; write: () => Promise<unknown>; changed: () => Promise<boolean> };
+  const newWriters: [string, () => Promise<Writer>][] = [
+    ['applyTemplate', async () => {
+      const fixture = await createCalendarFixture(prisma, { prefix: 'LTA' });
+      const tpl = await createTestTemplate(prisma, [{ title: 'Item', functionIds: [] }]);
+      return {
+        calendarId: fixture.calendarId,
+        write: () => asAdmin().seasonCalendar.applyTemplate({ planningGroupId: fixture.planningGroupId, templateId: tpl.id, anchorDate: '2099-03-02', force: false }),
+        changed: async () => (await prisma.calendarEvent.count({ where: { planningGroupId: fixture.planningGroupId } })) > 0,
+      };
+    }],
+    ['cloneFromBrandSeason onto an existing target', async () => {
+      const source = await createCalendarFixture(prisma, { prefix: 'LTS' });
+      await createTestEvent(prisma, { calendarId: source.calendarId, planningGroupId: source.planningGroupId }, [], { startAt: new Date('2099-03-02T00:00:00.000Z'), allDay: true });
+      const target = await createCalendarFixture(prisma, { prefix: 'LTT' });
+      return {
+        calendarId: target.calendarId,
+        write: () => asAdmin().seasonCalendar.cloneFromBrandSeason({
+          sourceBrandId: source.brandId, sourceSeasonId: source.seasonId, targetBrandId: target.brandId, targetSeasonId: target.seasonId,
+          sourcePlanningGroupIds: [source.planningGroupId], dateShiftDays: 0, includeCancelled: false,
+        }),
+        changed: async () => (await prisma.calendarEvent.count({ where: { calendarId: target.calendarId } })) > 0,
+      };
+    }],
+    ['unfreezePlanningGroup', async () => {
+      const fixture = await createCalendarFixture(prisma, { prefix: 'LTU' });
+      await prisma.planningGroup.update({ where: { id: fixture.planningGroupId }, data: { frozenAt: new Date() } });
+      return {
+        calendarId: fixture.calendarId,
+        write: () => asAdmin().seasonCalendar.unfreezePlanningGroup({ planningGroupId: fixture.planningGroupId }),
+        changed: async () => (await prisma.planningGroup.findUniqueOrThrow({ where: { id: fixture.planningGroupId } })).frozenAt === null,
+      };
+    }],
+    ['planningGroup.create', async () => {
+      const fixture = await createCalendarFixture(prisma, { prefix: 'LTC' });
+      return {
+        calendarId: fixture.calendarId,
+        write: () => asAdmin().planningGroup.create({ calendarId: fixture.calendarId, name: 'Nuovo' }),
+        changed: async () => (await prisma.planningGroup.count({ where: { calendarId: fixture.calendarId, name: 'Nuovo' } })) === 1,
+      };
+    }],
+    ['planningGroup.rename', async () => {
+      const fixture = await createCalendarFixture(prisma, { prefix: 'LTR' });
+      return {
+        calendarId: fixture.calendarId,
+        write: () => asAdmin().planningGroup.rename({ id: fixture.planningGroupId, name: 'Rinominato' }),
+        changed: async () => (await prisma.planningGroup.findUniqueOrThrow({ where: { id: fixture.planningGroupId } })).name === 'Rinominato',
+      };
+    }],
+    ['planningGroup.delete', async () => {
+      const fixture = await createCalendarFixture(prisma, { prefix: 'LTD' });
+      return {
+        calendarId: fixture.calendarId,
+        write: () => asAdmin().planningGroup.delete({ id: fixture.planningGroupId }),
+        changed: async () => (await prisma.planningGroup.count({ where: { id: fixture.planningGroupId } })) === 0,
+      };
+    }],
+  ];
+
+  it.each(newWriters)('%s waits for an acquire in flight on its calendar, then is refused, writing nothing', async (_name, setup) => {
+    const { calendarId, write, changed } = await setup();
+
+    const outcome = await whileHeld(acquiring(calendarOf(calendarId), alice), write);
+
+    expect(outcome).toMatchObject({ status: 'rejected', reason: { code: 'CONFLICT' } });
+    expect(await changed()).toBe(false);
+  });
+
+  it.each(newWriters)('%s passes for the lock`s holder', async (_name, setup) => {
+    const { calendarId, write, changed } = await setup();
+    await seedLock(calendarId, admin.user.id, FUTURE(), 'SEASON_CALENDAR');
+
+    await write();
+
+    expect(await changed()).toBe(true);
+  });
+
+  describe('a clone fills only the target calendar whose lock it checked', () => {
+    async function cloneSetup(existingTarget: boolean) {
+      const source = await createCalendarFixture(prisma, { prefix: 'LCS' });
+      await createTestEvent(prisma, { calendarId: source.calendarId, planningGroupId: source.planningGroupId }, [], { startAt: new Date('2099-03-02T00:00:00.000Z'), allDay: true });
+      const target = await createBrandAndSeason(prisma, 'LCT');
+      const first = existingTarget ? await prisma.seasonCalendar.create({ data: { brandId: target.brandId, seasonId: target.seasonId } }) : null;
+      const clone = () => asAdmin().seasonCalendar.cloneFromBrandSeason({
+        sourceBrandId: source.brandId, sourceSeasonId: source.seasonId, targetBrandId: target.brandId, targetSeasonId: target.seasonId,
+        sourcePlanningGroupIds: [source.planningGroupId], dateShiftDays: 0, includeCancelled: false,
+      });
+      const insertCalendar = (holder: Client) => holder.query(
+        `INSERT INTO season_calendars (id, "brandId", "seasonId", "updatedAt") VALUES ($1, $2, $3, now())`,
+        [randomUUID(), target.brandId, target.seasonId]
+      );
+      const copies = () => prisma.calendarEvent.count({ where: { calendar: { brandId: target.brandId } } });
+      return { first, clone, insertCalendar, copies };
+    }
+
+    it('refuses a target calendar created after it read none', async () => {
+      const { clone, insertCalendar, copies } = await cloneSetup(false);
+
+      // Inserted, uncommitted: the clone's read sees none, then its own insert waits on this one.
+      const outcome = await whileHeld(insertCalendar, clone);
+
+      expect(outcome).toMatchObject({ status: 'rejected', reason: { code: 'CONFLICT', message: expect.stringContaining('cambiato durante la clonazione') } });
+      expect(await copies()).toBe(0);
+    });
+
+    it('refuses a target calendar replaced after it read one', async () => {
+      const { first, clone, insertCalendar, copies } = await cloneSetup(true);
+
+      // The read calendar's key, held: the clone's check waits on it while the target is replaced.
+      const holdKey = (holder: Client) =>
+        holder.query('SELECT pg_advisory_xact_lock($1::int, hashtext($2))', [EDIT_LOCK_NAMESPACE, editLockKey(calendarOf(first!.id))]);
+      const outcome = await whileHeld(holdKey, clone, async holder => {
+        await holder.query('DELETE FROM planning_groups WHERE "calendarId" = $1', [first!.id]);
+        await holder.query('DELETE FROM season_calendars WHERE id = $1', [first!.id]);
+        await insertCalendar(holder);
+      });
+
+      expect(outcome).toMatchObject({ status: 'rejected', reason: { code: 'CONFLICT', message: expect.stringContaining('cambiato durante la clonazione') } });
+      expect(await copies()).toBe(0);
+    });
+
+    it('goes on onto an absent target (preservation)', async () => {
+      const { clone, copies } = await cloneSetup(false);
+      await expect(clone()).resolves.toMatchObject({ milestonesCreated: 1 });
+      expect(await copies()).toBe(1);
+    });
+  });
+
+  describe('exemptions pass under another user`s lock (preservation)', () => {
+    it('a row completion without a phase move', async () => {
+      const { layoutId, rows: [row] } = await layoutWithRows();
+      await seedLock(layoutId, alice, FUTURE());
+
+      await asAdmin().collectionLayout.rows.setCompleted({ rowId: row!.id, completed: true, note: 'prova', force: true });
+
+      expect((await prisma.collectionLayoutRow.findUniqueOrThrow({ where: { id: row!.id } })).completedAt).not.toBeNull();
+    });
+
+    it('a manual revision', async () => {
+      const { layoutId } = await layoutWithRows();
+      await seedLock(layoutId, alice, FUTURE());
+
+      await asAdmin().collectionLayoutRevision.create({ collectionLayoutId: layoutId, revisionTypeValue: 'REVISIONE_PROGETTUALE' });
+
+      expect(await prisma.collectionLayoutRevision.count({ where: { collectionLayoutId: layoutId } })).toBe(1);
+    });
+
+    it('a template deletion', async () => {
+      const { fixture } = await calendarWithEvent('LTX');
+      const tpl = await createTestTemplate(prisma, [{ title: 'Item', functionIds: [] }]);
+      await prisma.calendarEvent.updateMany({ where: { calendarId: fixture.calendarId }, data: { templateItemId: (await prisma.milestoneTemplateItem.findFirstOrThrow({ where: { templateId: tpl.id } })).id } });
+      await seedLock(fixture.calendarId, alice, FUTURE(), 'SEASON_CALENDAR');
+
+      await asAdmin().seasonCalendar.deleteTemplate({ id: tpl.id });
+
+      expect(await prisma.calendarEvent.count({ where: { calendarId: fixture.calendarId, templateItemId: null } })).toBe(1);
+    });
+
+    it('a purge of the brand: the holder`s next save finds its calendar gone', async () => {
+      const { fixture, event } = await calendarWithEvent('LTP');
+      await prisma.brand.update({ where: { id: fixture.brandId }, data: { isActive: false } });
+      await seedLock(fixture.calendarId, alice, FUTURE(), 'SEASON_CALENDAR');
+      const brand = await prisma.brand.findUniqueOrThrow({ where: { id: fixture.brandId } });
+
+      await asAdmin().brand.purge({ id: brand.id, confirmName: brand.name });
+
+      expect(await prisma.seasonCalendar.count({ where: { id: fixture.calendarId } })).toBe(0);
+      expect(await prisma.calendarEvent.count({ where: { id: event.id } })).toBe(0);
+    });
+  });
 });
 
 describe('assertUnlocked', () => {
@@ -590,5 +767,18 @@ describe('assertUnlocked', () => {
   it('takes a transaction client only, by type', () => {
     expectTypeOf<PrismaClient>().not.toExtend<EditLockTx>();
     expectTypeOf<Prisma.TransactionClient>().toExtend<EditLockTx>();
+  });
+
+  it('a planning writer takes only a guarded or exempt transaction, by type (#340)', () => {
+    expectTypeOf<Prisma.TransactionClient>().not.toExtend<GuardedTx>();
+    expectTypeOf<EditLockTx>().not.toExtend<GuardedTx>();
+    // Never run: what does not compile is the point.
+    const typeOnly = () => {
+      // @ts-expect-error — an exemption is one of the named reasons
+      void exemptTransaction(prisma, 'because', async () => undefined);
+      // @ts-expect-error — a layout editor is a user or a named exemption, never a bare string
+      void inLayoutTransaction(prisma, randomUUID(), 'revision', async () => undefined);
+    };
+    expect(typeof typeOnly).toBe('function');
   });
 });

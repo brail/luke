@@ -125,8 +125,7 @@ export async function createRevision(
   // Under the layout lock (#249): a revision marks every row revised, so it is a multi-row writer;
   // the lock also serializes revisions of the layout, so two cannot take the same number (under READ
   // COMMITTED the `_max` read alone holds nothing). A 2000-row layout takes about 1 s.
-  // `null`: the planning edit lock does not cover revisions; they change no planning field.
-  return inLayoutTransaction(prisma, input.collectionLayoutId, null, async tx => {
+  return inLayoutTransaction(prisma, input.collectionLayoutId, { exemption: 'revision' }, async tx => {
     // Mark the rows revised first: the update holds each of them until the commit, so the snapshot
     // read below is what each stamped row holds. A concurrent single-row save either committed before
     // it or waits for the commit; a row creator waits on the layout lock.

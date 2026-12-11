@@ -22,6 +22,7 @@ import {
   resolveCalendarBrandAccess,
   resolvePlanningGroupBrandAccess,
 } from '../services/brandScope.service.js';
+import { calendarGuard } from '../services/editLock.service.js';
 import { requestGoogleSync } from '../services/googleCalendarSync.service.js';
 import {
   findSeasonCalendar,
@@ -62,7 +63,7 @@ export const planningGroupRouter = router({
     .mutation(async ({ input, ctx }) => {
       await resolveCalendarBrandAccess(ctx, input.calendarId);
 
-      const result = await createPlanningGroup(input.calendarId, input.name, ctx.prisma);
+      const result = await createPlanningGroup(input.calendarId, input.name, ctx.prisma, calendarGuard([input.calendarId], ctx.session.user.id));
       await logAudit(ctx, { action: 'PLANNING_GROUP_CREATE', targetType: 'PlanningGroup', targetId: result.id, result: 'SUCCESS', metadata: { name: result.name } });
       return result;
     }),
@@ -81,7 +82,7 @@ export const planningGroupRouter = router({
     .mutation(async ({ input, ctx }) => {
       const group = await resolvePlanningGroupBrandAccess(ctx, input.id);
 
-      const result = await renamePlanningGroup(input.id, input.name, ctx.prisma);
+      const result = await renamePlanningGroup(input.id, input.name, ctx.prisma, calendarGuard([group.calendarId], ctx.session.user.id));
       await logAudit(ctx, { action: 'PLANNING_GROUP_RENAME', targetType: 'PlanningGroup', targetId: input.id, result: 'SUCCESS', metadata: { name: input.name } });
       // The group's name prefixes its events' titles on Google.
       void requestGoogleSync(ctx.prisma, ctx.logger, group.calendarId, 'all');
@@ -103,7 +104,7 @@ export const planningGroupRouter = router({
     .mutation(async ({ input, ctx }) => {
       const group = await resolvePlanningGroupBrandAccess(ctx, input.id);
 
-      await deletePlanningGroup(input.id, ctx.prisma);
+      await deletePlanningGroup(input.id, ctx.prisma, calendarGuard([group.calendarId], ctx.session.user.id));
       await logAudit(ctx, { action: 'PLANNING_GROUP_DELETE', targetType: 'PlanningGroup', targetId: input.id, result: 'SUCCESS', metadata: { calendarId: group.calendarId, brandId: group.calendar.brandId, seasonId: group.calendar.seasonId } });
       return { success: true };
     }),

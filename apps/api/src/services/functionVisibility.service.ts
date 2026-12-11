@@ -19,6 +19,8 @@ import { Prisma } from '@luke/db';
 
 import { refuseOnInactiveFunction } from '../lib/error.js';
 
+import type { GuardedTx } from './editLock.service.js';
+
 /** A trigger refusal that the checks here did not answer first. */
 const INACTIVE = 'Una funzione scelta è disattivata. Ricarica e riprova.';
 
@@ -64,7 +66,7 @@ async function lockActiveFunctions(tx: Prisma.TransactionClient, carriers: reado
  * Inserts the visibility rows of new events. A write of many events (template apply, clone) passes
  * them all, named, in one call, and is refused whole.
  */
-export async function insertEventVisibilities(tx: Prisma.TransactionClient, events: readonly FunctionCarrier[]): Promise<void> {
+export async function insertEventVisibilities(tx: GuardedTx, events: readonly FunctionCarrier[]): Promise<void> {
   await lockActiveFunctions(tx, events);
   await refuseOnInactiveFunction(INACTIVE, () => tx.calendarEventVisibility.createMany({
     data: events.flatMap(e => e.functionIds.map(functionId => ({ eventId: e.id, functionId }))),
@@ -79,7 +81,7 @@ export async function insertEventVisibilities(tx: Prisma.TransactionClient, even
  * @returns The functions the event had before.
  */
 export async function replaceEventVisibilities(
-  tx: Prisma.TransactionClient,
+  tx: GuardedTx,
   eventId: string,
   functionIds: readonly string[],
   current?: readonly string[]

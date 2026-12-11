@@ -123,11 +123,6 @@ export const UNCOVERED_NAMESPACES: Record<string, UncoveredDeclaration> = {
       'criticalityForRow and bottleneckByEvent are invoked by collectionRowCompletion.integration.spec.ts (the outcome of a completed row, and excluding completed rows from the bottleneck index), saturationHeatmap by the brand-scope spec, seasonPhaseOrder by its own spec (order and brand scope), criticalityForLayout by the visibility spec; the thresholds get/update pair remains uncovered',
     uncovered: 2,
   },
-  planningGroup: {
-    reason:
-      'list is invoked by collectionLayoutCopy.integration.spec.ts (the default group\'s displayed name), rename by the Google sweep spec (#110); create and delete remain uncovered, even though a group is the scope of events and layout rows',
-    uncovered: 2,
-  },
   catalog: {
     reason:
       'no tests written on the brand/season lists filtered by the user whitelist',

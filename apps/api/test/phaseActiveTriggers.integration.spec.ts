@@ -23,6 +23,7 @@ import { Prisma, type PrismaClient } from '@luke/db';
 
 import { isRetiredPhaseRefusal, refuseOnRetiredPhase, RETIRED_PHASE_CHOSEN } from '../src/lib/error';
 import { REOPEN_ON_RETIRED_PHASE, setRowCompleted } from '../src/services/collectionLayout.service';
+import { exemptTransaction } from '../src/services/editLock.service';
 
 import {
   asLegacy,
@@ -427,7 +428,7 @@ describe('rows.setCompleted on a completed row whose phase was retired', () => {
   it('the service alone, past the router\'s check: the database refuses with the reopen text', async () => {
     const { row } = await completedOnRetired();
 
-    const err = await rejectionOf(prisma.$transaction(tx => setRowCompleted(row.id, false, tx)));
+    const err = await rejectionOf(exemptTransaction(prisma, 'row-completion', tx => setRowCompleted(row.id, false, tx)));
 
     expectTriggerRefusal(err, REOPEN_ON_RETIRED_PHASE);
     expect((await prisma.collectionLayoutRow.findUniqueOrThrow({ where: { id: row.id } })).completedAt).not.toBeNull();

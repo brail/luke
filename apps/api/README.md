@@ -685,8 +685,8 @@ Patterns 3): under READ COMMITTED a `$transaction` alone holds nothing. The shap
   materials save, `uncancelMilestone`.
 - **The invariant spans rows**: an advisory lock (`acquireLastAdminLock`,
   `acquireCalendarFreezeLock`) or one parent row. Collection layout writers that place rows or
-  groups, or write several, run in `inLayoutTransaction`: the edit lock check, then one lock per
-  layout, its brand and season first (the order `purge` takes them), with a 15 s timeout. A single-row writer takes only
+  groups, or write several, run in `inLayoutTransaction`: the edit lock check for a user (a named
+  exemption, such as a revision, skips it), then one lock per layout, its brand and season first (the order `purge` takes them), with a 15 s timeout. A single-row writer takes only
   `lockRow`, and nothing takes the layout lock after a row lock. A revision marks every row of the
   layout revised first, which holds them, then reads its snapshot.
 - **A source the transaction copies but does not write**: lock what the copy depends on
@@ -702,7 +702,12 @@ Patterns 3): under READ COMMITTED a `$transaction` alone holds nothing. The shap
   holds the key (a few lock-row writes); an acquire retries for up to 10 s while writes are in flight,
   holding up none of them, then answers CONFLICT (also when a write in flight waits that long on
   another lock). A renew takes no key: it only extends a live lock its caller holds. A lock past its
-  TTL blocks no one, the holder's own writes pass, and layout revisions are not covered.
+  TTL blocks no one and the holder's own writes pass. Every write on the planning models (calendars,
+  planning groups, events and their visibilities, collection groups and rows) runs on a `GuardedTx`,
+  minted only by `guardedTransaction` or by `exemptTransaction` with a named reason (revisions,
+  create-if-absent, row completion, the catalog purge); `.semgrep/rules/planning-write-guarded.yml`
+  refuses a write on any other client (#340). A user's hard delete and a template deletion reach planning
+  rows only through database cascades, outside the lock.
 - **Not** `Serializable` or `RepeatableRead` for read → validate → write: there is no retry helper.
 
 Locks are taken in one order wherever they combine: the edit lock check (`assertUnlocked`) first in

@@ -27,7 +27,7 @@ import { PERSON_REFERENCE_SELECT } from '../lib/personReference';
 
 import { callerEventVisibility, type BrandScopeCtx } from './brandScope.service';
 import { eventVisibilityWhere, hasBrandAccess, resolveBrandAccess } from './calendarAudience.service';
-import { guardedTransaction, type EditGuard } from './editLock.service';
+import { calendarGuard, exemptTransaction, guardedOrExempt, guardedTransaction, type EditGuard, type GuardedTx } from './editLock.service';
 import { visibilityOf } from './eventMasking.service';
 import {
   assertTemplateItemFunctionsActive,
@@ -89,10 +89,13 @@ async function recordVisibilityChanges(ctx: AuditContext, tx: Prisma.Transaction
 
 // ─── Calendar get/create ──────────────────────────────────────────────────────
 
-/** The id of a calendar's default PlanningGroup, created if missing. Runs on the caller's client or transaction. */
+/**
+ * The id of a calendar's default PlanningGroup, created if missing (`create-if-absent`, #340: the one
+ * write it may make in a calendar that already exists). Runs in the caller's guarded or exempt transaction.
+ */
 async function ensureDefaultPlanningGroup(
   calendarId: string,
-  prisma: PrismaClient | Prisma.TransactionClient
+  prisma: GuardedTx
 ): Promise<string> {
   const where = { calendarId, isDefault: true };
   const existing = await prisma.planningGroup.findFirst({ where, select: { id: true } });
@@ -123,7 +126,7 @@ async function ensureDefaultPlanningGroup(
 async function ensureSeasonCalendar(
   brandId: string,
   seasonId: string,
-  tx: Prisma.TransactionClient,
+  tx: GuardedTx,
   audit: AuditContext
 ) {
   const { count } = await tx.seasonCalendar.createMany({ data: [{ brandId, seasonId }], skipDuplicates: true });
@@ -150,7 +153,7 @@ async function ensureSeasonCalendar(
 export async function resolveDefaultPlanningGroupId(
   brandId: string,
   seasonId: string,
-  tx: Prisma.TransactionClient,
+  tx: GuardedTx,
   audit: AuditContext
 ): Promise<{ planningGroupId: string; calendarCreated: boolean }> {
   const { defaultGroupId, created } = await ensureSeasonCalendar(brandId, seasonId, tx, audit);
@@ -185,7 +188,7 @@ export async function createSeasonCalendar(
   ctx: AuditContext & { prisma: PrismaClient }
 ) {
   try {
-    return await ctx.prisma.$transaction(async tx => {
+    return await exemptTransaction(ctx.prisma, 'create-if-absent', async tx => {
       const { calendarId, created } = await ensureSeasonCalendar(brandId, seasonId, tx, ctx);
       const calendar = await tx.seasonCalendar.findUniqueOrThrow({ where: { id: calendarId }, include: CALENDAR_INCLUDE });
       return { calendar, created };
@@ -244,8 +247,8 @@ export async function freezePlanningGroup(planningGroupId: string, prisma: Prism
  * @throws {TRPCError} NOT_FOUND if the planning group does not exist.
  * @throws {TRPCError} CONFLICT if the group is not currently frozen.
  */
-export async function unfreezePlanningGroup(planningGroupId: string, prisma: PrismaClient) {
-  return prisma.$transaction(async tx => {
+export async function unfreezePlanningGroup(planningGroupId: string, prisma: PrismaClient, guard: EditGuard) {
+  return guardedTransaction(prisma, guard, async tx => {
     await acquireCalendarFreezeLock(tx);
     const group = await tx.planningGroup.findUnique({ where: { id: planningGroupId } });
     if (!group) {
@@ -301,7 +304,7 @@ export async function amendPlanningGroupFreeze(planningGroupId: string, prisma: 
 /** Snapshots each event's current startAt/endAt into its baselineStartAt/baselineEndAt. Shared by
  * freezePlanningGroup (all group events) and amendPlanningGroupFreeze (only events still missing one). */
 async function snapshotEventBaselines(
-  tx: Prisma.TransactionClient,
+  tx: GuardedTx,
   events: { id: string; startAt: Date; endAt: Date | null }[]
 ) {
   await Promise.all(
@@ -688,7 +691,7 @@ type EventSaveCtx = CalendarWriteCtx & { session: { user: { id: string } } };
  * added or removed (#222).
  */
 async function applyEventShares(
-  tx: Prisma.TransactionClient,
+  tx: GuardedTx,
   ctx: EventSaveCtx,
   event: { id: string; brandId: string; personOnly: boolean },
   delta: ShareDelta,
@@ -1077,10 +1080,11 @@ export async function applyTemplate(
   templateId: string,
   requestedAnchor: CalendarDate | undefined,
   force: boolean,
-  ctx: CalendarWriteCtx
+  ctx: CalendarWriteCtx,
+  guard: EditGuard
 ) {
   const businessZone = await getConfigOrDefault(ctx.prisma, 'app.defaultTimezone');
-  return ctx.prisma.$transaction(async tx => {
+  return guardedTransaction(ctx.prisma, guard, async tx => {
     const group = await tx.planningGroup.findUnique({ where: { id: planningGroupId } });
     if (!group) throw new TRPCError({ code: 'NOT_FOUND', message: 'Gruppo di pianificazione non trovato' });
     // Without an anchor in the request, the one recorded by the group's last apply.
@@ -1154,8 +1158,8 @@ export async function applyTemplate(
 /**
  * Creates a new (non-default) PlanningGroup within a SeasonCalendar.
  */
-export async function createPlanningGroup(calendarId: string, name: string, prisma: PrismaClient) {
-  return prisma.planningGroup.create({ data: { calendarId, name, isDefault: false } });
+export async function createPlanningGroup(calendarId: string, name: string, prisma: PrismaClient, guard: EditGuard) {
+  return guardedTransaction(prisma, guard, tx => tx.planningGroup.create({ data: { calendarId, name, isDefault: false } }));
 }
 
 /**
@@ -1205,13 +1209,15 @@ export async function listPlanningGroups(calendarId: string, prisma: PrismaClien
  * @throws {TRPCError} NOT_FOUND if the group does not exist.
  * @throws {TRPCError} BAD_REQUEST if the group is the default one.
  */
-export async function renamePlanningGroup(id: string, name: string, prisma: PrismaClient) {
-  const group = await prisma.planningGroup.findUnique({ where: { id } });
-  if (!group) throw new TRPCError({ code: 'NOT_FOUND', message: 'Gruppo di pianificazione non trovato' });
-  if (group.isDefault) {
-    throw new TRPCError({ code: 'BAD_REQUEST', message: 'Il gruppo predefinito non può essere rinominato' });
-  }
-  return prisma.planningGroup.update({ where: { id }, data: { name } });
+export async function renamePlanningGroup(id: string, name: string, prisma: PrismaClient, guard: EditGuard) {
+  return guardedTransaction(prisma, guard, async tx => {
+    const group = await tx.planningGroup.findUnique({ where: { id } });
+    if (!group) throw new TRPCError({ code: 'NOT_FOUND', message: 'Gruppo di pianificazione non trovato' });
+    if (group.isDefault) {
+      throw new TRPCError({ code: 'BAD_REQUEST', message: 'Il gruppo predefinito non può essere rinominato' });
+    }
+    return tx.planningGroup.update({ where: { id }, data: { name } });
+  });
 }
 
 /**
@@ -1222,22 +1228,24 @@ export async function renamePlanningGroup(id: string, name: string, prisma: Pris
  * @throws {TRPCError} BAD_REQUEST if the group is the default one.
  * @throws {TRPCError} CONFLICT if the group still owns events or rows.
  */
-export async function deletePlanningGroup(id: string, prisma: PrismaClient) {
-  const group = await prisma.planningGroup.findUnique({
-    where: { id },
-    include: { _count: { select: { events: true, rows: true } } },
-  });
-  if (!group) throw new TRPCError({ code: 'NOT_FOUND', message: 'Gruppo di pianificazione non trovato' });
-  if (group.isDefault) {
-    throw new TRPCError({ code: 'BAD_REQUEST', message: 'Il gruppo predefinito non può essere eliminato' });
-  }
-  if (group._count.events > 0 || group._count.rows > 0) {
-    throw new TRPCError({
-      code: 'CONFLICT',
-      message: 'Il gruppo contiene ancora eventi o righe — riassegnale prima di eliminarlo',
+export async function deletePlanningGroup(id: string, prisma: PrismaClient, guard: EditGuard) {
+  await guardedTransaction(prisma, guard, async tx => {
+    const group = await tx.planningGroup.findUnique({
+      where: { id },
+      include: { _count: { select: { events: true, rows: true } } },
     });
-  }
-  await prisma.planningGroup.delete({ where: { id } });
+    if (!group) throw new TRPCError({ code: 'NOT_FOUND', message: 'Gruppo di pianificazione non trovato' });
+    if (group.isDefault) {
+      throw new TRPCError({ code: 'BAD_REQUEST', message: 'Il gruppo predefinito non può essere eliminato' });
+    }
+    if (group._count.events > 0 || group._count.rows > 0) {
+      throw new TRPCError({
+        code: 'CONFLICT',
+        message: 'Il gruppo contiene ancora eventi o righe — riassegnale prima di eliminarlo',
+      });
+    }
+    await tx.planningGroup.delete({ where: { id } });
+  });
 }
 
 // ─── Template CRUD ────────────────────────────────────────────────────────────
@@ -1395,7 +1403,7 @@ function clonedDates(event: EventDates, name: string, days: number, businessZone
  *   nothing is copied, and no function is dropped.
  *   A refusal names only the events the caller can list.
  */
-export async function cloneFromBrandSeason(input: CloneSeasonCalendarInput, ctx: BrandScopeCtx & AuditContext) {
+export async function cloneFromBrandSeason(input: CloneSeasonCalendarInput, ctx: BrandScopeCtx & AuditContext, userId: string) {
   const { prisma } = ctx;
   const { sourceBrandId, sourceSeasonId, targetBrandId, targetSeasonId, sourcePlanningGroupIds, dateShiftDays, includeCancelled } = input;
 
@@ -1449,8 +1457,18 @@ export async function cloneFromBrandSeason(input: CloneSeasonCalendarInput, ctx:
   // Shifted before the transaction opens: a refused event writes nothing.
   const groups = sourceGroups.map(g => ({ ...g, events: g.events.map(e => ({ ...e, ...clonedDates(e, nameOf(e), dateShiftDays, businessZone) })) }));
 
-  return prisma.$transaction(async tx => {
-    const { calendarId: targetCalendarId, defaultGroupId } = await ensureSeasonCalendar(targetBrandId, targetSeasonId, tx, ctx);
+  // The target calendar's id, for its edit lock check, first in the transaction (#340). Absent, the clone
+  // creates it, and goes on only in the calendar this transaction created: create-if-absent authorizes
+  // no edit to one that appeared meanwhile.
+  const checked = await prisma.seasonCalendar.findUnique({
+    where: { brandId_seasonId: { brandId: targetBrandId, seasonId: targetSeasonId } },
+    select: { id: true },
+  });
+  const clone = async (tx: GuardedTx) => {
+    const { calendarId: targetCalendarId, defaultGroupId, created } = await ensureSeasonCalendar(targetBrandId, targetSeasonId, tx, ctx);
+    if (checked ? targetCalendarId !== checked.id : !created) {
+      throw new TRPCError({ code: 'CONFLICT', message: 'Il calendario di destinazione è cambiato durante la clonazione: riprova' });
+    }
 
     let totalCreated = 0;
     const createdEventIds: string[] = [];
@@ -1512,7 +1530,8 @@ export async function cloneFromBrandSeason(input: CloneSeasonCalendarInput, ctx:
       milestonesCreated: totalCreated,
       createdEventIds,
     };
-  });
+  };
+  return guardedOrExempt(prisma, checked ? calendarGuard([checked.id], userId) : null, 'create-if-absent', clone);
 }
 
 // ─── Sync status ──────────────────────────────────────────────────────────────

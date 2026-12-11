@@ -1,0 +1,50 @@
+rules:
+  - id: luke-planning-write-guarded
+    languages: [typescript]
+    severity: ERROR
+    message: >-
+      Write the planning models (season calendars, planning groups, calendar events and their
+      visibilities, collection groups and rows) only on a GuardedTx: the transaction parameter of
+      guardedTransaction, exemptTransaction, guardedOrExempt or inLayoutTransaction, or a parameter typed GuardedTx
+      (editLock.service.ts). guardedTransaction checks the planning edit lock first; exemptTransaction
+      names why the lock does not cover the write (#340). A write on any other client — ctx.prisma, a
+      plain $transaction, a helper widened to Prisma.TransactionClient — commits under another user's
+      lock without anyone seeing it.
+    pattern-either:
+      - patterns:
+          - pattern: $TX.$MODEL.$M(...)
+          - metavariable-regex:
+              metavariable: $MODEL
+              regex: ^(seasonCalendar|planningGroup|calendarEvent|calendarEventVisibility|calendarEventUserVisibility|collectionGroup|collectionLayoutRow)$
+          - metavariable-regex:
+              metavariable: $M
+              regex: ^(create|createMany|createManyAndReturn|update|updateMany|updateManyAndReturn|upsert|delete|deleteMany)$
+          # The receiver is the transaction the guard or the exemption opened…
+          - pattern-not-inside: guardedTransaction($P, $G, async ($TX) => { ... }, ...)
+          - pattern-not-inside: guardedTransaction($P, $G, ($TX) => $E, ...)
+          - pattern-not-inside: exemptTransaction($P, $R, async ($TX) => { ... }, ...)
+          - pattern-not-inside: exemptTransaction($P, $R, ($TX) => $E, ...)
+          - pattern-not-inside: inLayoutTransaction($P, $L, $W, async ($TX) => { ... })
+          - pattern-not-inside: guardedOrExempt($P, $G, $R, async ($TX) => { ... }, ...)
+          # …or a parameter typed GuardedTx.
+          - pattern-not-inside: |
+              function $F(..., $TX: GuardedTx, ...) { ... }
+          - pattern-not-inside: |
+              async function $F(..., $TX: GuardedTx, ...) { ... }
+          - pattern-not-inside: |
+              async ($TX: GuardedTx, ...) => { ... }
+          - pattern-not-inside: |
+              ($TX: GuardedTx, ...) => $E
+      # A nested write into a planning relation, through any parent.
+      - patterns:
+          - pattern: '$X.$PARENT.$M(<... { ..., $REL: { ..., $K: $V, ... }, ... } ...>)'
+          - metavariable-regex:
+              metavariable: $REL
+              regex: ^(seasonCalendars|planningGroups|events|calendarEvents|cancelledCalendarEvents|visibilities|userVisibilities|calendarEventVisibilities|calendarEventVisibilitiesReceived|calendarEventVisibilitiesGranted|groups|rows|collectionRows|collectionLayoutRows)$
+          - metavariable-regex:
+              metavariable: $K
+              regex: ^(create|createMany|connect|connectOrCreate|upsert|update|updateMany|delete|deleteMany|set|disconnect)$
+    paths:
+      # Application code. Seeds (apps/api/prisma), scripts and tests write fixtures on purpose.
+      include:
+        - '/apps/api/src/**'

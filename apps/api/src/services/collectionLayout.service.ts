@@ -40,7 +40,7 @@ import {
 } from '../lib/error.js';
 import { filesNoLongerNamed, type StoredFile } from '../storage/storedFileCleanup.js';
 
-import { assertUnlocked, guardedTransaction, layoutGuard } from './editLock.service.js';
+import { exemptTransaction, guardedOrExempt, guardedTransaction, layoutGuard, type GuardedTx, type LayoutEditor } from './editLock.service.js';
 import { resolveDefaultPlanningGroupId } from './seasonCalendar.service.js';
 
 import type { AuditContext } from '../lib/auditLog.js';
@@ -392,7 +392,7 @@ export async function copyFromSeason(
   const hiddenColumns = readHiddenColumns(source.hiddenColumns);
 
   // The target's id, for its edit lock check, which comes first in the transaction (#305); `copyTarget`
-  // refuses a layout found there under another id.
+  // refuses a layout found there under another id, or found where none was read.
   const checked = await prisma.collectionLayout.findUnique({
     where: { brandId_seasonId: { brandId: toBrandId, seasonId: toSeasonId } },
     select: { id: true },
@@ -400,10 +400,9 @@ export async function copyFromSeason(
 
   let committed: { layoutId: string; calendarCreated: boolean };
   try {
-    committed = await prisma.$transaction(async tx => {
-      if (checked) {
-        await assertUnlocked(tx, layoutGuard(checked.id, audit.session.user.id));
-      }
+    // An existing target is checked first (`guardedTransaction`); an absent one is created
+    // (`copyTarget` refuses one created meanwhile).
+    const copy = async (tx: GuardedTx) => {
       // Brand and season first, as `purge` takes them, then the layout: the copy may go on to create
       // the target calendar (#249).
       await lockLayoutParents(tx, toBrandId, toSeasonId);
@@ -457,7 +456,10 @@ export async function copyFromSeason(
         ),
       });
       return { layoutId: layout.id, calendarCreated: defaultGroup?.calendarCreated ?? false };
-    }, { timeout: COPY_TIMEOUT_MS });
+    };
+    const options = { timeout: COPY_TIMEOUT_MS };
+    const guard = checked ? layoutGuard(checked.id, audit.session.user.id) : null;
+    committed = await guardedOrExempt(prisma, guard, 'create-if-absent', copy, options);
   } catch (err) {
     throw copyFailure(err) ?? err;
   }
@@ -487,7 +489,7 @@ export async function createGroup(
   prisma: PrismaClient,
   userId: string
 ): Promise<CollectionGroup> {
-  return inLayoutTransaction(prisma, collectionLayoutId, userId, async tx => {
+  return inLayoutTransaction(prisma, collectionLayoutId, { userId }, async tx => {
     const { _max } = await tx.collectionGroup.aggregate({ where: { collectionLayoutId }, _max: { order: true } });
     return tx.collectionGroup.create({
       data: { collectionLayoutId, name: input.name, order: placedLast(_max.order), skuBudget: input.skuBudget ?? null },
@@ -551,7 +553,7 @@ export async function deleteGroup(
   }
 
   // Its rows go with it (cascade): a multi-row write, under the layout lock.
-  return inLayoutTransaction(prisma, group.collectionLayoutId, userId, async tx => {
+  return inLayoutTransaction(prisma, group.collectionLayoutId, { userId }, async tx => {
     // The rows the cascade deletes, held first so their keys are the last ones saved: a single-row
     // save holds its row alone, and this read waits for it. The cascade would take the same locks, in
     // the same order (layout, then rows).
@@ -586,7 +588,7 @@ type RowWrite = Omit<CollectionLayoutRowInput, 'removePicture' | 'pendingPicture
  */
 export async function createRow(
   input: RowWrite,
-  prisma: Prisma.TransactionClient,
+  prisma: GuardedTx,
   audit: ActorContext
 ): Promise<{ row: RowWithVendor; calendarCreated: boolean }> {
   const group = await prisma.collectionGroup.findUnique({
@@ -709,24 +711,24 @@ export async function lockLayout(tx: Prisma.TransactionClient, layoutId: string)
 export const LAYOUT_LOCK_TIMEOUT_MS = 15_000;
 
 /**
- * A transaction that holds `layoutId` (`lockLayout`) from its start, with its timeout. With an
- * `editorId`, it first checks the layout's edit lock for that writer (`assertUnlocked`, before
- * `lockLayout`); `null` only for a writer the edit lock does not cover.
+ * A transaction that holds `layoutId` (`lockLayout`) from its start, with its timeout. For a user it
+ * first checks the layout's edit lock (`assertUnlocked`, before `lockLayout`); an exemption names why
+ * the edit lock does not cover the write (`EditLockExemption`).
  */
 export function inLayoutTransaction<T>(
   prisma: PrismaClient,
   layoutId: string,
-  editorId: string | null,
-  write: (tx: Prisma.TransactionClient) => Promise<T>
+  editor: LayoutEditor,
+  write: (tx: GuardedTx) => Promise<T>
 ): Promise<T> {
-  const locked = async (tx: Prisma.TransactionClient) => {
+  const locked = async (tx: GuardedTx) => {
     await lockLayout(tx, layoutId);
     return write(tx);
   };
   const options = { timeout: LAYOUT_LOCK_TIMEOUT_MS };
-  return editorId === null
-    ? prisma.$transaction(locked, options)
-    : guardedTransaction(prisma, layoutGuard(layoutId, editorId), locked, options);
+  return 'exemption' in editor
+    ? exemptTransaction(prisma, editor.exemption, locked, options)
+    : guardedTransaction(prisma, layoutGuard(layoutId, editor.userId), locked, options);
 }
 
 /** The order after `max`, the highest one present (none: first). Under `lockLayout`: a count would tie after a delete. */
@@ -793,7 +795,7 @@ export async function updateRow(
   rowId: string,
   input: Partial<RowWrite>,
   existingRow: Pick<CollectionLayoutRow, 'collectionLayoutId' | 'groupId' | 'phaseId' | 'planningGroupId' | 'completedAt'>,
-  prisma: Prisma.TransactionClient,
+  prisma: GuardedTx,
   userId: string
 ): Promise<RowWithVendor> {
   const movesPhase = input.phaseId !== undefined && input.phaseId !== existingRow.phaseId;
@@ -883,7 +885,7 @@ export async function bulkAssignRowsPlanningGroup(
   // look like an intended partial success. The write repeats the condition, so it holds until the
   // commit: a row completed or moved since the read falls short, and the transaction rolls back.
   // Several rows: under the layout lock (#249).
-  return inLayoutTransaction(prisma, layoutId, userId, async tx => {
+  return inLayoutTransaction(prisma, layoutId, { userId }, async tx => {
     const expected = await tx.collectionLayoutRow.findMany({
       where: {
         id: { in: rowIds },
@@ -925,7 +927,7 @@ export async function bulkAssignRowsPlanningGroup(
 export async function setRowCompleted(
   rowId: string,
   completed: boolean,
-  tx: Prisma.TransactionClient,
+  tx: GuardedTx,
   moveTo?: { phaseId: string; userId: string }
 ): Promise<{ id: string; completedAt: Date | null; phaseId: string | null; planningGroupId: string; collectionLayoutId: string }> {
   await refuseOnRetiredPhase(moveTo ? RETIRED_PHASE_CHOSEN : REOPEN_ON_RETIRED_PHASE, () => tx.collectionLayoutRow.updateMany({
@@ -994,7 +996,7 @@ export async function duplicateRow(
     });
   // Shifts siblings, so under the layout lock; then the source row, which a single-row save or delete
   // holds alone: the copy is of what committed (#249).
-  return refuseOnForeignKey(FOREIGN_KEYS.quotationParameterSet, setGone, () => inLayoutTransaction(prisma, located.collectionLayoutId, userId, async tx => {
+  return refuseOnForeignKey(FOREIGN_KEYS.quotationParameterSet, setGone, () => inLayoutTransaction(prisma, located.collectionLayoutId, { userId }, async tx => {
     await lockRow(tx, rowId);
     const row = await tx.collectionLayoutRow.findUnique({
       where: { id: rowId },
@@ -1090,7 +1092,7 @@ export async function reorderRows(
 
   const rowsChanged = () => new TRPCError({ code: 'CONFLICT', message: 'Le righe del gruppo sono cambiate: ricarica e riprova' });
   // Several rows: under the layout lock (#249).
-  await inLayoutTransaction(prisma, group.collectionLayoutId, userId, async tx => {
+  await inLayoutTransaction(prisma, group.collectionLayoutId, { userId }, async tx => {
     // Exactly the group's rows, each once: a partial list would leave the omitted rows tied with
     // the renumbered ones, and a stale one would drop a row added meanwhile.
     const current = await tx.collectionLayoutRow.findMany({ where: { groupId }, select: { id: true, order: true } });

@@ -11,6 +11,7 @@ import { logAudit } from '../lib/auditLog';
 import { FOREIGN_KEYS, isForeignKeyViolation } from '../lib/error.js';
 import { deleteStoredFilesAfterCommit, filesNoLongerNamed, type StoredFile } from '../storage/storedFileCleanup';
 
+import { exemptTransaction } from './editLock.service';
 import { deleteGoogleCalendars, deleteGoogleCopies } from './googleCalendarSync.service';
 
 import type { Context } from '../lib/context.js';
@@ -307,7 +308,8 @@ export async function purge(ctx: Context, kind: PurgeKind, id: string, confirmNa
   const e = ENTITY[kind];
   let result;
   try {
-    result = await ctx.prisma.$transaction(async tx => {
+    // Outside the edit lock (owner, #340): the purge wins; a holder's next write finds its calendar gone.
+    result = await exemptTransaction(ctx.prisma, 'catalog-purge', async tx => {
       // Raw SQL exception: a row lock, which the ORM cannot express, inside an interactive
       // transaction. Taken before the guards, so they hold to the commit; FOR UPDATE also makes a new
       // layout, calendar, plan or set wait on its foreign key check.

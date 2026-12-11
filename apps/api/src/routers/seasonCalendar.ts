@@ -61,7 +61,7 @@ import {
   resolvePlanningGroupBrandAccess,
 } from '../services/brandScope.service.js';
 import { hasBrandAccess, listUsersWithBrandAccess, resolveBrandAccess, resolveEventAudience, resolveEventAudienceOne, usersReachedByFunctions } from '../services/calendarAudience.service.js';
-import { guardedTransaction, type EditGuard } from '../services/editLock.service.js';
+import { calendarGuard, guardedTransaction } from '../services/editLock.service.js';
 import { maskHolidayOverlaps, visibilityOf } from '../services/eventMasking.service.js';
 import { assertEventFunctionsActive } from '../services/functionVisibility.service.js';
 import {
@@ -160,10 +160,6 @@ async function notifyShareChanges(
   ]);
 }
 
-/** The edit lock check of a write on `calendarIds` by the caller (`assertUnlocked`, #305). */
-const calendarGuard = (ctx: { session: { user: { id: string } } }, calendarIds: string[]): EditGuard =>
-  ({ entityType: 'SEASON_CALENDAR', entityIds: calendarIds, userId: ctx.session.user.id });
-
 export const seasonCalendarRouter = router({
   // ─── Calendar management ────────────────────────────────────────────────────
 
@@ -221,7 +217,7 @@ export const seasonCalendarRouter = router({
     .input(z.object({ planningGroupId: z.uuid() }))
     .mutation(async ({ input, ctx }) => {
       const group = await resolvePlanningGroupBrandAccess(ctx, input.planningGroupId);
-      const result = await freezePlanningGroup(input.planningGroupId, ctx.prisma, calendarGuard(ctx, [group.calendarId]));
+      const result = await freezePlanningGroup(input.planningGroupId, ctx.prisma, calendarGuard([group.calendarId], ctx.session.user.id));
       await logAudit(ctx, { action: 'PLANNING_GROUP_FROZEN', targetType: 'PlanningGroup', targetId: input.planningGroupId, result: 'SUCCESS', metadata: { calendarId: group.calendarId, brandId: group.calendar.brandId, seasonId: group.calendar.seasonId } });
       sseStore.pushToAll({ type: 'calendar-updated', seasonId: group.calendar.seasonId });
       return result;
@@ -241,7 +237,7 @@ export const seasonCalendarRouter = router({
     .input(z.object({ planningGroupId: z.uuid() }))
     .mutation(async ({ input, ctx }) => {
       const group = await resolvePlanningGroupBrandAccess(ctx, input.planningGroupId);
-      const result = await unfreezePlanningGroup(input.planningGroupId, ctx.prisma);
+      const result = await unfreezePlanningGroup(input.planningGroupId, ctx.prisma, calendarGuard([group.calendarId], ctx.session.user.id));
       await logAudit(ctx, { action: 'PLANNING_GROUP_UNFROZEN', targetType: 'PlanningGroup', targetId: input.planningGroupId, result: 'SUCCESS', metadata: { calendarId: group.calendarId, brandId: group.calendar.brandId, seasonId: group.calendar.seasonId } });
       sseStore.pushToAll({ type: 'calendar-updated', seasonId: group.calendar.seasonId });
       return result;
@@ -262,7 +258,7 @@ export const seasonCalendarRouter = router({
     .input(z.object({ planningGroupId: z.uuid() }))
     .mutation(async ({ input, ctx }) => {
       const group = await resolvePlanningGroupBrandAccess(ctx, input.planningGroupId);
-      const result = await amendPlanningGroupFreeze(input.planningGroupId, ctx.prisma, calendarGuard(ctx, [group.calendarId]));
+      const result = await amendPlanningGroupFreeze(input.planningGroupId, ctx.prisma, calendarGuard([group.calendarId], ctx.session.user.id));
       await logAudit(ctx, { action: 'PLANNING_GROUP_FREEZE_AMENDED', targetType: 'PlanningGroup', targetId: input.planningGroupId, result: 'SUCCESS', metadata: { amendedCount: result.amendedCount } });
       sseStore.pushToAll({ type: 'calendar-updated', seasonId: group.calendar.seasonId });
       return result;
@@ -385,7 +381,7 @@ export const seasonCalendarRouter = router({
       // Confirmed: nothing left to check (#199).
       const saverSees = input.confirmHidesFromCaller ? undefined : await callerEventVisibility(ctx);
       const { event: result, ...shares } = await createMilestone(
-        input, { calendarId: group.calendarId, brandId: group.calendar.brandId }, ctx, calendarGuard(ctx, [group.calendarId]), saverSees
+        input, { calendarId: group.calendarId, brandId: group.calendar.brandId }, ctx, calendarGuard([group.calendarId], ctx.session.user.id), saverSees
       );
       // Not awaited: the change notice resolves an audience the answer need not wait for.
       notifyCalendarChange(ctx.prisma, {
@@ -462,7 +458,7 @@ export const seasonCalendarRouter = router({
       // its shares and its audit rows in one transaction (#256).
       // Confirmed: nothing left to check (#199).
       const saverSees = input.confirmHidesFromCaller ? undefined : await callerEventVisibility(ctx);
-      const { event: result, ...shares } = await updateMilestone(input.id, input.data, ctx, datesFromExpected(input.expected), calendarGuard(ctx, [event.calendarId]), {
+      const { event: result, ...shares } = await updateMilestone(input.id, input.data, ctx, datesFromExpected(input.expected), calendarGuard([event.calendarId], ctx.session.user.id), {
         shares: { grant: input.grantUserIds ?? [], revoke: input.revokeUserIds ?? [] },
         saverSees,
         confirmHidesFromCaller: input.confirmHidesFromCaller,
@@ -504,7 +500,7 @@ export const seasonCalendarRouter = router({
       const event = await resolveEventBrandAccess(ctx, input.id);
       if (event.cancelledAt) throw new TRPCError({ code: 'CONFLICT', message: 'Evento annullato: non può essere spostato' });
       const result = await rescheduleMilestone(
-        input.id, input.startAt, input.endAt, ctx.prisma, input.allDay, datesFromExpected(input.expected), calendarGuard(ctx, [event.calendarId]),
+        input.id, input.startAt, input.endAt, ctx.prisma, input.allDay, datesFromExpected(input.expected), calendarGuard([event.calendarId], ctx.session.user.id),
       );
 
       sseStore.pushToAll({ type: 'calendar-updated', seasonId: event.calendar.seasonId });
@@ -550,7 +546,7 @@ export const seasonCalendarRouter = router({
 
       // Snapshot visibility before delete so digest and notification can use it afterward
       const visibleUserIds = await resolveEventAudienceOne(input.id, ctx.prisma);
-      const { deletedIds, googleCopies } = await deleteEvents(ctx, [input.id], calendarGuard(ctx, [event.calendarId]));
+      const { deletedIds, googleCopies } = await deleteEvents(ctx, [input.id], calendarGuard([event.calendarId], ctx.session.user.id));
       // Deleted meanwhile by someone else: the end state is reached, but this call did not reach it.
       if (deletedIds.length === 0) throw new TRPCError({ code: 'NOT_FOUND', message: 'Evento non trovato' });
       await logAudit(ctx, {
@@ -604,7 +600,7 @@ export const seasonCalendarRouter = router({
 
       // Snapshot visibility for each event before deletion (for digest + notifications)
       const visibilityMap = await resolveEventAudience(events.map(e => e.id), ctx.prisma);
-      const { deletedIds, googleCopies } = await deleteEvents(ctx, events.map(e => e.id), calendarGuard(ctx, calendarIds));
+      const { deletedIds, googleCopies } = await deleteEvents(ctx, events.map(e => e.id), calendarGuard(calendarIds, ctx.session.user.id));
       // Ids deleted meanwhile by someone else are not this call's to report.
       const deleted = events.filter(e => deletedIds.includes(e.id));
       if (deleted.length === 0) return { success: true, count: 0 };
@@ -658,7 +654,7 @@ export const seasonCalendarRouter = router({
       const event = await resolveEventBrandAccess(ctx, input.id);
       if (event.cancelledAt) throw new TRPCError({ code: 'CONFLICT', message: 'Evento già annullato' });
 
-      const result = await guardedTransaction(ctx.prisma, calendarGuard(ctx, [event.calendarId]), async tx => {
+      const result = await guardedTransaction(ctx.prisma, calendarGuard([event.calendarId], ctx.session.user.id), async tx => {
         // Conditional on the check above (rule 3): of two concurrent cancels one writes, the other
         // finds nothing left to cancel — one reason, one audit row, one notification.
         const cancelled = await tx.calendarEvent.update({
@@ -707,7 +703,7 @@ export const seasonCalendarRouter = router({
     .mutation(async ({ input, ctx }) => {
       const event = await resolveEventBrandAccess(ctx, input.id);
 
-      const result = await guardedTransaction(ctx.prisma, calendarGuard(ctx, [event.calendarId]), async tx => {
+      const result = await guardedTransaction(ctx.prisma, calendarGuard([event.calendarId], ctx.session.user.id), async tx => {
         // The event first, then its functions (`assertEventFunctionsActive`), as every writer does. Raw SQL
         // exception: a row lock inside an interactive transaction; what is checked below is re-read
         // under it, so a concurrent cancel, uncancel or visibility change cannot slip in between.
@@ -841,7 +837,7 @@ export const seasonCalendarRouter = router({
     .mutation(async ({ input, ctx }) => {
       const group = await resolvePlanningGroupBrandAccess(ctx, input.planningGroupId);
 
-      const result = await applyTemplate(input.planningGroupId, input.templateId, input.anchorDate, input.force, ctx);
+      const result = await applyTemplate(input.planningGroupId, input.templateId, input.anchorDate, input.force, ctx, calendarGuard([group.calendarId], ctx.session.user.id));
       await logAudit(ctx, { action: 'PLANNING_GROUP_APPLY_TEMPLATE', targetType: 'PlanningGroup', targetId: input.planningGroupId, result: 'SUCCESS', metadata: { templateId: input.templateId, count: result.length } });
       sseStore.pushToAll({ type: 'calendar-updated', seasonId: group.calendar.seasonId });
       void requestGoogleSync(ctx.prisma, ctx.logger, group.calendarId, result.map(e => e.id));
@@ -986,7 +982,7 @@ export const seasonCalendarRouter = router({
       await assertBrandAccess(ctx, input.sourceBrandId);
       await assertBrandAccess(ctx, input.targetBrandId);
 
-      const result = await cloneFromBrandSeason(input, ctx);
+      const result = await cloneFromBrandSeason(input, ctx, ctx.session.user.id);
       await logAudit(ctx, { action: 'SEASON_CALENDAR_CLONE', targetType: 'SeasonCalendar', targetId: result.calendarId, result: 'SUCCESS', metadata: { sourceBrandId: input.sourceBrandId, sourceSeasonId: input.sourceSeasonId, sourcePlanningGroupIds: input.sourcePlanningGroupIds } });
       sseStore.pushToAll({ type: 'calendar-updated', seasonId: input.targetSeasonId });
       void requestGoogleSync(ctx.prisma, ctx.logger, result.calendarId, result.createdEventIds);

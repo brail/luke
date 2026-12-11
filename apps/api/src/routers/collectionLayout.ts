@@ -74,7 +74,7 @@ import {
 } from '../services/collectionLayout.service';
 import { createRevisionsForCompletedPhase } from '../services/collectionLayoutAutoRevision.service';
 import { syncRowQuotations } from '../services/collectionRow.quotation.service';
-import { assertUnlocked, guardedTransaction, layoutGuard } from '../services/editLock.service';
+import { guardedOrExempt, guardedTransaction, layoutGuard, type GuardedTx } from '../services/editLock.service';
 import { missingPhasesForRowInZone } from '../services/phaseAlert.service';
 import { deleteStoredFilesAfterCommit, filesNoLongerNamed } from '../storage/storedFileCleanup';
 
@@ -205,7 +205,7 @@ const rowsRouter = router({
       const layoutScope = { brandId: group.collectionLayout.brandId, seasonId: group.collectionLayout.seasonId };
 
       // Under the layout lock: the new row's order holds, and its group cannot go meanwhile (#249).
-      const { result, quotationsSync, calendarCreated } = await inLayoutTransaction(ctx.prisma, group.collectionLayoutId, ctx.session!.user.id, async tx => {
+      const { result, quotationsSync, calendarCreated } = await inLayoutTransaction(ctx.prisma, group.collectionLayoutId, { userId: ctx.session!.user.id }, async tx => {
         const pictureKey = pendingPictureFileObjectId
           ? await confirmRowPicture(tx, pendingPictureFileObjectId, ctx.session!.user.id)
           : undefined;
@@ -387,9 +387,7 @@ const rowsRouter = router({
       const { collectionLayoutId } = await resolveRowBrandAccess(ctx, input.rowId);
 
       const timeZone = await getConfigOrDefault(ctx.prisma, 'app.defaultTimezone');
-      const { row, missingPhases, previousPhaseId } = await ctx.prisma.$transaction(async tx => {
-        // A phase move like any other: the layout's edit lock holds it, checked first (#305).
-        if (input.phaseId) await assertUnlocked(tx, layoutGuard(collectionLayoutId, ctx.session!.user.id));
+      const complete = async (tx: GuardedTx) => {
         // The row's phase and planning group, which the missing phases come from, stay true until
         // the commit. The calendar's milestones are not held: an edit to them is a later change.
         await lockRow(tx, input.rowId);
@@ -423,7 +421,12 @@ const rowsRouter = router({
         }
         const row = await setRowCompleted(input.rowId, input.completed, tx, moveTo);
         return { row, missingPhases, previousPhaseId: current.phaseId };
-      }, { timeout: LAYOUT_LOCK_TIMEOUT_MS }); // as long as the save it can wait on
+      };
+      const options = { timeout: LAYOUT_LOCK_TIMEOUT_MS }; // as long as the save it can wait on
+      // A phase move like any other: the layout's edit lock holds it, checked first (#305). A completion
+      // or reopening alone is outside the lock (owner, #340).
+      const guard = input.phaseId ? layoutGuard(collectionLayoutId, ctx.session!.user.id) : null;
+      const { row, missingPhases, previousPhaseId } = await guardedOrExempt(ctx.prisma, guard, 'row-completion', complete, options);
 
       await Promise.all([
         // As for a phase change on save: the move may complete an event's phase for the group.

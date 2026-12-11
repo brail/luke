@@ -11,6 +11,14 @@
  * Limits: a lock past its TTL no longer blocks anyone (a write that read it expired may commit after a
  * late renew); the holder's own writes always pass; an acquire is refused, retryable, when a guarded
  * write stays in flight longer than `EDIT_LOCK_TAKE_WAIT_MS`, waiting on another lock included.
+ *
+ * Coverage (#340): every write on the planning models — `SeasonCalendar`, `PlanningGroup`,
+ * `CalendarEvent`, its function and person visibilities, `CollectionGroup`, `CollectionLayoutRow` — runs
+ * on a `GuardedTx`, which only `guardedTransaction` (the check) and `exemptTransaction` (a named
+ * exemption) produce; `.semgrep/rules/planning-write-guarded.yml` refuses a write on any other client.
+ * Exempt by owner decision (#340), besides the `EditLockExemption` values: a user's hard delete and a
+ * template or template-item deletion, which reach planning rows only through database cascades (a
+ * user's person shares and attributions; an event's template link, provenance only).
  */
 
 import { setTimeout as sleep } from 'node:timers/promises';
@@ -30,6 +38,26 @@ type LockRef = { entityType: LockEntityType; entityId: string };
  * client; it cannot prove where a client widened by hand came from.
  */
 export type EditLockTx = Prisma.TransactionClient & { $connect?: never };
+
+declare const GUARDED: unique symbol;
+
+/**
+ * A transaction whose edit lock was checked (`guardedTransaction`) or that a named exemption runs
+ * (`exemptTransaction`): the only client a writer of the planning models accepts. Nothing else mints it.
+ */
+export type GuardedTx = EditLockTx & { readonly [GUARDED]: true };
+
+/**
+ * Writes the edit lock does not cover, by owner decision (#340), each with its reason:
+ * - `revision`: a layout revision, automatic or manual, stamps rows as revised — a snapshot that must
+ *   not be dropped, and no planning field changes;
+ * - `create-if-absent`: a calendar, its default group or a copy's target created where none existed —
+ *   no lock can exist yet on what is being created;
+ * - `row-completion`: completing or reopening a row without a phase move — the wizard does not read it;
+ * - `catalog-purge`: an administrator's brand or season purge wins; the holder's next write then finds
+ *   its calendar gone.
+ */
+export type EditLockExemption = 'revision' | 'create-if-absent' | 'row-completion' | 'catalog-purge';
 
 /** What a guarded write checks: the entities it changes, and who writes. */
 export interface EditGuard {
@@ -210,6 +238,10 @@ export async function assertUnlocked(tx: EditLockTx, { entityType, entityIds, us
   if (held) throw new TRPCError({ code: 'CONFLICT', message: 'Pianificazione in corso da un altro utente — riprova più tardi' });
 }
 
+/** The guard of a write on season calendars. */
+export const calendarGuard = (calendarIds: readonly string[], userId: string): EditGuard =>
+  ({ entityType: 'SEASON_CALENDAR', entityIds: calendarIds, userId });
+
 /** The guard of a write on one collection layout. */
 export const layoutGuard = (layoutId: string, userId: string): EditGuard =>
   ({ entityType: 'COLLECTION_LAYOUT', entityIds: [layoutId], userId });
@@ -221,11 +253,37 @@ export const layoutGuard = (layoutId: string, userId: string): EditGuard =>
 export function guardedTransaction<T>(
   prisma: PrismaClient,
   guard: EditGuard,
-  write: (tx: EditLockTx) => Promise<T>,
+  write: (tx: GuardedTx) => Promise<T>,
   options?: { timeout?: number }
 ): Promise<T> {
   return prisma.$transaction(async tx => {
     await assertUnlocked(tx, guard);
-    return write(tx);
+    // The check above is what the brand records; this is one of the two places that mint it.
+    return write(tx as GuardedTx);
   }, options);
 }
+
+/** The transaction of a write the edit lock does not cover, by `reason` (`EditLockExemption`). */
+export function exemptTransaction<T>(
+  prisma: PrismaClient,
+  _reason: EditLockExemption, // named at the call site, for the reader; nothing to check
+  write: (tx: GuardedTx) => Promise<T>,
+  options?: { timeout?: number }
+): Promise<T> {
+  // The named exemption is what the brand records here; the other place that mints it.
+  return prisma.$transaction(tx => write(tx as GuardedTx), options);
+}
+
+/** `guardedTransaction` with `guard`, or, with nothing to check, `exemptTransaction` for `reason`. */
+export function guardedOrExempt<T>(
+  prisma: PrismaClient,
+  guard: EditGuard | null,
+  reason: EditLockExemption,
+  write: (tx: GuardedTx) => Promise<T>,
+  options?: { timeout?: number }
+): Promise<T> {
+  return guard ? guardedTransaction(prisma, guard, write, options) : exemptTransaction(prisma, reason, write, options);
+}
+
+/** Who writes under `inLayoutTransaction`: a user, whose edit lock is checked, or a named exemption. */
+export type LayoutEditor = { userId: string } | { exemption: EditLockExemption };
