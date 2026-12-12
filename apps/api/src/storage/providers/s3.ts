@@ -47,6 +47,7 @@ import type {
   StoragePutParams,
   StoragePutResult,
 } from '@luke/core';
+import { assertOutboundAllowed } from '@luke/core/server';
 
 import { generateStorageKey } from '../keys';
 
@@ -63,7 +64,9 @@ export class S3Provider implements IStorageProvider {
   private readonly presignClient: S3Client;
   private readonly config: S3StorageConfig;
 
+  /** @throws {OutboundRefusedError} when this instance may not call object storage: the storage boundary (#309). */
   constructor(config: S3StorageConfig) {
+    assertOutboundAllowed('storage');
     this.config = config;
     const protocol = config.useSSL ? 'https' : 'http';
     const internalEndpoint = `${protocol}://${config.endpoint}:${config.port}`;

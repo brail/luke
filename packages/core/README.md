@@ -8,9 +8,9 @@ Shared, runtime-neutral contracts for the Luke monorepo: Zod schemas and their i
 
 <!-- luke-docs:start:dependents -->
 - `@luke/web` (`apps/web`) — form schemas, shared types, permission evaluation, storage contracts and API URL builders
-- `@luke/api` (`apps/api`) — request validation, AppConfig contracts, RBAC, pricing, storage and server-only secret helpers
-- `@luke/calendar` (`packages/calendar`) — the `initials` text helper that prefixes synchronized Google event titles and participates in their content hashes, the calendar-day helpers, and `toErrorMessage` for the connection test's error text
-- `@luke/nav` (`packages/nav`) — `toErrorMessage` for the connection-test steps' and the sync runs' error text
+- `@luke/api` (`apps/api`) — request validation, AppConfig contracts, RBAC, pricing, storage, server-only secret helpers and the outbound policy (`initOutboundPolicy`, `assertOutboundAllowed`, `outboundFetch`)
+- `@luke/calendar` (`packages/calendar`) — the `initials` text helper that prefixes synchronized Google event titles and participates in their content hashes, the calendar-day helpers, `toErrorMessage` for the connection test's error text, and `assertOutboundAllowed('google')` in its client builders
+- `@luke/nav` (`packages/nav`) — `toErrorMessage` for the connection-test steps' and the sync runs' error text, and `assertOutboundAllowed('nav')` before a pool opens
 <!-- luke-docs:end:dependents -->
 
 ## Main Exports
@@ -53,7 +53,7 @@ Shared, runtime-neutral contracts for the Luke monorepo: Zod schemas and their i
 
 ### Additional entry points
 
-- `@luke/core/server` exports the master-key secret derivation helpers and the AppConfig-backed RBAC cache (`getRbacConfig`, which reads the stored role defaults per entry and merges them per section over the static table; `mergeSectionAccessDefaults`; `setRbacConfigWarningHandler`). It is server-only and must never be imported by a client component.
+- `@luke/core/server` exports the master-key secret derivation helpers and the AppConfig-backed RBAC cache (`getRbacConfig`, which reads the stored role defaults per entry and merges them per section over the static table; `mergeSectionAccessDefaults`; `setRbacConfigWarningHandler`), and the outbound policy (ADR-058: `OUTBOUND_FAMILIES`, `initOutboundPolicy`, `assertOutboundAllowed`, `outboundFetch`, `OutboundRefusedError`, the test seam `resetOutboundPolicyForTests`), kept on `globalThis` so every copy of the module reads one policy. It is server-only and must never be imported by a client component.
 - There is no other entry point (ADR-037): the date helpers (`CalendarDate`, `calendarDateIn`, `formatInstant`, `formatCalendarDate`, …) are in the main entry.
 <!-- luke-docs:end:exports -->
 

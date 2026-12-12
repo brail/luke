@@ -3,6 +3,8 @@
  * Always live fetch, never cached: no server-side result persistence.
  */
 
+import { outboundFetch } from '@luke/core/server';
+
 import { rootLogger } from './logger';
 
 const logger = rootLogger.child({ module: 'quotable' });
@@ -22,7 +24,7 @@ export interface QuotableQuote {
  */
 export async function fetchRandomQuote(): Promise<QuotableQuote | null> {
   try {
-    const res = await fetch(QUOTABLE_URL, {
+    const res = await outboundFetch('public-data', QUOTABLE_URL, {
       signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
     });
 

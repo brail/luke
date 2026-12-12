@@ -42,7 +42,7 @@ import { registerGoogleSyncScheduler } from './lib/googleSyncScheduler';
 import { setupGracefulShutdown } from './lib/gracefulShutdown';
 import { buildHelmetConfig } from './lib/helmet';
 import { idempotencyStore } from './lib/idempotency';
-import { parseInstanceRole, setInstanceRole } from './lib/instanceRole';
+import { initInstance } from './lib/instanceRole';
 import { registerKimoSyncScheduler } from './lib/kimoSyncScheduler';
 import { rootLogger } from './lib/logger';
 import { registerMaintenanceModeScheduler } from './lib/maintenanceModeScheduler';
@@ -79,8 +79,9 @@ import { getStorageProvider, resolveLocalBasePath } from './storage';
  */
 const fastifyLogger: FastifyBaseLogger = rootLogger;
 
-// Before anything connects or schedules: an invalid role stops the boot here (lib/instanceRole.ts).
-setInstanceRole(parseInstanceRole(process.env.LUKE_INSTANCE_ROLE));
+// Before anything connects or schedules: an invalid role or outbound allowance stops the boot here
+// (lib/instanceRole.ts).
+initInstance({ role: process.env.LUKE_INSTANCE_ROLE, outboundAllow: process.env.LUKE_OUTBOUND_ALLOW });
 
 /** Fastify instance shared across all route registrations in this module. */
 const fastify = Fastify({

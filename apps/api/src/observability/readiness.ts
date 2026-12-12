@@ -6,14 +6,13 @@
  * `getReadinessChecks` without modifying the runner or HTTP route.
  */
 
-import { Client } from 'ldapts';
 
-import { deriveSecret, validateMasterKey } from '@luke/core/server';
+import { deriveSecret, OutboundRefusedError, validateMasterKey } from '@luke/core/server';
 import type { PrismaClient } from '@luke/db';
 
 import { getLdapConfig, isLdapEnabled } from '../lib/configManager';
 import { toErrorMessage } from '../lib/error';
-import { ldapClientOptions } from '../lib/ldapTls';
+import { createLdapClient } from '../lib/ldapTls';
 
 import type { FastifyBaseLogger } from 'fastify';
 
@@ -61,7 +60,8 @@ export async function checkSecrets(): Promise<{
 /**
  * Probes the LDAP server with a bind/unbind cycle if LDAP is enabled in AppConfig.
  *
- * Skips and returns `ok: true` when LDAP is disabled. Uses a 2-second connect/operation timeout.
+ * Skips and returns `ok: true` when LDAP is disabled, or when this instance may not call LDAP (#309).
+ * Uses a 2-second connect/operation timeout.
  *
  * @returns `{ ok: true }` on success, or `{ ok: false, message }` if the bind fails.
  */
@@ -76,7 +76,7 @@ export async function checkLdap(
     const config = await getLdapConfig(prisma);
 
     // Ping LDAP with a short timeout (ldapts: lazy connection on first bind)
-    const client = new Client(ldapClientOptions(config, { timeout: 2000, connectTimeout: 2000 }));
+    const client = createLdapClient(config, { timeout: 2000, connectTimeout: 2000 });
 
     try {
       await client.bind(config.bindDN, config.bindPassword);
@@ -91,6 +91,11 @@ export async function checkLdap(
       }
     }
   } catch (error: unknown) {
+    // A policy refusal is not an outage (#309): this instance may not call LDAP at all. A policy
+    // never set is a wiring fault, reported as a failure below.
+    if (error instanceof OutboundRefusedError && error.reason === 'not-allowed') {
+      return { ok: true, message: 'LDAP outbound refused on this instance, skipped' };
+    }
     // The runner publishes only ok/failed and logs this message, so it may name the broken key.
     return { ok: false, message: toErrorMessage(error) };
   }

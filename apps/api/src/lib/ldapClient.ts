@@ -10,16 +10,16 @@
  */
 
 import { TRPCError } from '@trpc/server';
-import { Client, FilterParser, InvalidCredentialsError, ResultCodeError } from 'ldapts';
+import { FilterParser, InvalidCredentialsError, ResultCodeError } from 'ldapts';
 import pino from 'pino';
 
 import { calcBackoffDelay, type LdapResilienceConfig } from '@luke/core';
 
 import { ServiceUnavailableError, toErrorMessage } from './error';
-import { ldapClientOptions } from './ldapTls';
+import { createLdapClient } from './ldapTls';
 
 import type { LdapConfig } from './configManager';
-import type { SearchOptions, Entry } from 'ldapts';
+import type { Client, SearchOptions, Entry } from 'ldapts';
 
 /**
  * The directory gave no usable answer: nothing came back, or it kept answering busy/unavailable,
@@ -192,12 +192,10 @@ export class ResilientLdapClient {
       }
     }
 
-    this._client = new Client(
-      ldapClientOptions(this.ldapConfig, {
-        timeout: this.resilienceConfig.timeoutMs,
-        connectTimeout: Math.min(this.resilienceConfig.timeoutMs, 5000),
-      })
-    );
+    this._client = createLdapClient(this.ldapConfig, {
+      timeout: this.resilienceConfig.timeoutMs,
+      connectTimeout: Math.min(this.resilienceConfig.timeoutMs, 5000),
+    });
   }
 
   /**

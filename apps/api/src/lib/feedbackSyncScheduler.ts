@@ -1,4 +1,5 @@
 import { GitHubIssueCommentPageSchema, GitHubIssueSchema } from '@luke/core';
+import { outboundFetch } from '@luke/core/server';
 import type { PrismaClient, FeedbackSubmission } from '@luke/db';
 
 import { getConfig, getTypedConfig } from './configManager';
@@ -13,7 +14,7 @@ type Logger = FastifyInstance['log'];
 const GITHUB_API_ORIGIN = 'https://api.github.com';
 
 function getGitHub(url: string, token: string): Promise<Response> {
-  return fetch(url, {
+  return outboundFetch('github', url, {
     signal: AbortSignal.timeout(10_000),
     headers: {
       Authorization: `Bearer ${token}`,

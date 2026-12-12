@@ -3,8 +3,9 @@ rules:
     languages: [typescript]
     severity: ERROR
     message: >-
-      Build an ldapts Client from ldapClientOptions(config, timeouts) in
-      apps/api/src/lib/ldapTls.ts (#281). It is the one place that verifies the
+      Build an ldapts Client through createLdapClient(config, timeouts) in
+      apps/api/src/lib/ldapTls.ts, which applies ldapClientOptions (#281) and the
+      outbound check (#309). ldapClientOptions is the one place that verifies the
       server over ldaps:// against the public CAs plus the trusted certificates,
       sets rejectUnauthorized explicitly (left out, Node takes it from
       NODE_TLS_REJECT_UNAUTHORIZED) and passes no TLS option over ldap://, where

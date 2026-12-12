@@ -455,7 +455,8 @@ logins.
 
 `/readyz` runs its checks in parallel (`src/observability/readiness.ts`):
 `database` (a `SELECT 1`), `secrets` (derives `api.jwt`) and `ldap` (a
-connection when LDAP is enabled, skipped otherwise). The response carries each
+connection when LDAP is enabled; skipped, `ok`, when LDAP is disabled or the
+instance may not call LDAP, ADR-058). The response carries each
 check's status, `ok` or `failed`; a failed check's reason goes to the API log
 (`Readiness check failed`), never to the response:
 
@@ -476,13 +477,16 @@ from another. See [ADR-020](../../docs/decisions/020-master-key-scope-and-rotati
 
 The process exits with code 1 when any of these fails at startup:
 
-1. `createTrustProxy` while the Fastify instance is built — in production,
+1. `initInstance` when `server.ts` loads — `LUKE_INSTANCE_ROLE` other than
+   `production` or `non-production`, or `LUKE_OUTBOUND_ALLOW` malformed, or set on
+   production (`src/lib/instanceRole.ts`, ADR-058);
+2. `createTrustProxy` while the Fastify instance is built — in production,
    `LUKE_TRUSTED_PROXY_CIDR` missing or invalid;
-2. `assertEnvPolicy()` — in production, a forbidden variable in the environment
+3. `assertEnvPolicy()` — in production, a forbidden variable in the environment
    (see the environment table below), or `NODE_TLS_REJECT_UNAUTHORIZED=0`;
-3. `checkBootstrapDependencies` — `prisma.$connect()`, `validateMasterKey()` and
+4. `checkBootstrapDependencies` — `prisma.$connect()`, `validateMasterKey()` and
    `deriveSecret('api.jwt')`;
-4. `validateCriticalConfig` — in production, a key in `CRITICAL_CONFIG_KEYS`
+5. `validateCriticalConfig` — in production, a key in `CRITICAL_CONFIG_KEYS`
    missing or invalid (elsewhere it logs a warning).
 
 **Known limit — this is not a guarantee that the master key is the expected one.**
@@ -607,6 +611,7 @@ values in the environment table below, and no configuration file is read. Ration
 | `LUKE_CORS_ALLOWED_ORIGINS` | comma-separated list | — | Allowed CORS origins outside development; in development every origin is reflected and the variable is ignored. Unset, `localhost:3000` and `:5173` are allowed when `NODE_ENV` is neither development nor production, and no origin in production |
 | `LUKE_TRUSTED_PROXY_CIDR` | comma-separated addresses/ranges | — | The range the reverse proxy speaks from. `X-Forwarded-*` is honoured only at hop 0 and only from inside this range, so `keyBy: 'ip'` rate limits and audit rows cannot be steered by a forged header. Missing or invalid in production, the server refuses to start (`src/lib/trustProxy.ts`) |
 | `LUKE_INSTANCE_ROLE` | enum | `production` | `production` or `non-production` (the RC). A backup restore on a non-production instance writes none of the backup's mail, NAV, Google, GitHub and LDAP settings and keeps its own storage (`src/lib/backup/nonProductionRestore.ts`). Any other value refuses to start (`src/lib/instanceRole.ts`) |
+| `LUKE_OUTBOUND_ALLOW` | list | — | Non-production only: the families of outside systems the instance may call, comma-separated (`mail`, `ldap`, `nav`, `google`, `github`, `storage`, `public-data`); unset allows none. Set on production, or with an unknown family, it refuses to start (`src/lib/instanceRole.ts`, ADR-058) |
 | `OTEL_EXPORTER_OTLP_ENDPOINT` | URL | — | OTLP trace collector. Tracing stays off while this is empty |
 | `OTEL_ENABLED` | boolean | `true` | Set to `false` to disable tracing even with an endpoint configured (`src/instrument.ts`) |
 | `LOG_LEVEL` | enum | `warn` in production, `info` otherwise | Pino level of the root logger (`src/lib/logger.ts`): Fastify and every module logger. In production the modules' `info` lines (an LDAP login, a sent email) need `LOG_LEVEL=info`. The tracing bootstrap logger (`src/instrument.ts`) reads it too, with `info` as its default |

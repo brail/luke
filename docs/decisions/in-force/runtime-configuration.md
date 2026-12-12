@@ -2,7 +2,7 @@
 
 > Current guidance, kept up to date; not a decision record. The ADRs linked here decide: where this page and an Accepted ADR disagree, the ADR holds.
 
-_Last reviewed: 2026-12-06_
+_Last reviewed: 2026-12-11_
 
 ## Rules in force
 
@@ -16,6 +16,7 @@ _Last reviewed: 2026-12-06_
 - The web start window is accepted: between `listen` and the exit Next may answer static files and the HTTP rewrites to apps/api, and the choice is revisited when a rewrite targets an `https` destination or a `middleware.ts` or `proxy.ts` makes outbound calls. [ADR-046](../046-web-server-refuses-tls-verification-switched-off.md)
 - The TLS check covers the two server starts only: `prisma migrate deploy` in `entrypoint.sh`, the `db:*` scripts and the seeds do not pass through it. [ADR-045](../045-bootstrap-guard-refuses-tls-verification-switched-off.md)
 - `luke-no-direct-env` (`.semgrep/rules/no-direct-env.yml`) rejects every use of `process.env` in application code except a dot read of a `NEXT_PUBLIC_*`, `NODE_ENV` or `APP_VERSION` name; one read is exempted in place with a reasoned `// nosemgrep: luke-no-direct-env`, and whole-file exclusions remain for the test and script trees and a few modules. [ADR-018](../018-runtime-configuration-and-bootstrap-environment.md#errata)
+- A non-production instance calls only the families of outside systems `LUKE_OUTBOUND_ALLOW` lists (`mail`, `ldap`, `nav`, `google`, `github`, `storage`, `public-data`), none when unset; production calls every family and refuses to start with the variable set. `initInstance` (`apps/api/src/lib/instanceRole.ts`) sets the policy from the environment in the server and in every script, before anything connects, and an unset policy refuses every call. Each adapter checks its family first (`assertOutboundAllowed`, `outboundFetch` in `@luke/core/server`); `.semgrep/rules/outbound-boundary.yml` refuses a client built without that check. The allowance is per family, not per destination. [ADR-058](../058-non-production-instances-refuse-outbound-calls-unless-allowed.md)
 - `apps/web/src/auth.ts` throws when `NEXTAUTH_SECRET` is absent in production; outside production it derives the secret from the master key. [ADR-018](../018-runtime-configuration-and-bootstrap-environment.md)
 - Every AppConfig key is declared in `AppConfigRegistry` (`packages/core/src/schemas/config.ts`) with a Zod schema, numeric bounds included, every value is stored as a string, and `saveConfig` and `saveConfigs` accept only a registered key and validate its plaintext against that schema before writing. [ADR-018](../018-runtime-configuration-and-bootstrap-environment.md)
 - A setting that is not configured is absent, removed with `deleteConfig`, never stored empty; `integrations.auth.saveLdapConfig` removes an empty mapped value and keeps the stored Bind DN or bind password when either is left blank. [ADR-018](../018-runtime-configuration-and-bootstrap-environment.md#errata)

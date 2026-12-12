@@ -198,6 +198,14 @@ packages/
 - **URLs in frontend**: never hardcode `localhost:3001` in `apps/web/src` — use `buildApiUrl()`,
   `buildTrpcUrl()` from `@luke/core` (the package publishes only `.` and `./server`, ADR-037).
   Enforced by `.semgrep/rules/no-hardcoded-api-url.yml`.
+- **Outside systems**: in `apps/api` and the packages, every call to a system outside the stack
+  goes through its family's boundary — an adapter builder that begins with
+  `assertOutboundAllowed('<family>')`, or `outboundFetch('<family>', …)` from `@luke/core/server`
+  — never the global `fetch`, an HTTP or socket module, or a client built elsewhere, so a
+  non-production instance calls only what `LUKE_OUTBOUND_ALLOW` lists (ADR-058). Every call is
+  refused until `initInstance` runs: a script opens its client with `createScriptPrismaClient`,
+  which calls it. A new transport library goes into `.semgrep/rules/outbound-boundary.yml`, which
+  enforces the rule (`luke-outbound-*`); a new family also into `OUTBOUND_FAMILIES`.
 
 ## Development Patterns — Mandatory Rules
 
@@ -431,10 +439,12 @@ Two distinct layers that must stay in sync.
 - Four strategies via `auth.strategy`: `local-first` | `ldap-first` | `local-only` | `ldap-only` —
   never hardcode
 - Circuit breaker active (`auth.ldap.resilience.*`) — don't bypass the resilience wrapper
-- Build every ldapts `Client` with `ldapClientOptions` (`apps/api/src/lib/ldapTls.ts`); never
-  disable TLS certificate verification (a test fixture that must carries a reasoned `// nosemgrep`).
-  Enforced by `luke-ldap-client-options` and `luke-tls-verification-off` in
-  `.semgrep/rules/ldap-client-tls-options.yml`.
+- Build every ldapts `Client` through `createLdapClient` (`apps/api/src/lib/ldapTls.ts`), which
+  applies `ldapClientOptions` and the outbound check (ADR-058); never disable TLS certificate
+  verification (a test fixture that must carries a reasoned `// nosemgrep`).
+  `luke-ldap-client-options` and `luke-tls-verification-off` in
+  `.semgrep/rules/ldap-client-tls-options.yml` enforce the options and the verification,
+  `luke-outbound-boundary` the check.
 - `auth.ldap.roleMapping`: JSON string mapping LDAP groups → Luke roles
 
 ## Pricing Engine
@@ -533,11 +543,16 @@ root), e.g. `pnpm -C apps/web exec eslint --fix <files>` with paths relative to 
 `.env` allows ONLY infrastructural bootstrap. Everything else goes in AppConfig.
 
 **Allowed in API `.env`**: `DATABASE_URL`, `PORT`, `HOST`, `NODE_ENV`, `LUKE_CORS_ALLOWED_ORIGINS`,
-`LUKE_TRUSTED_PROXY_CIDR`, `OTEL_*`, `LOG_LEVEL`, `APP_VERSION`, `LUKE_INSTANCE_ROLE`. An invalid
-`LUKE_TRUSTED_PROXY_CIDR` stops apps/api at boot, and so does a missing one in production
-(`apps/api/src/lib/trustProxy.ts`). `LUKE_INSTANCE_ROLE` — bootstrap instance role (`production` or
-`non-production`); absence defaults to `production`, and any other value refuses API startup before
-database access or scheduler startup (`apps/api/src/lib/instanceRole.ts`).
+`LUKE_TRUSTED_PROXY_CIDR`, `OTEL_*`, `LOG_LEVEL`, `APP_VERSION`, `LUKE_INSTANCE_ROLE`,
+`LUKE_OUTBOUND_ALLOW`. An invalid `LUKE_TRUSTED_PROXY_CIDR` stops apps/api at boot, and so does a
+missing one in production (`apps/api/src/lib/trustProxy.ts`). `LUKE_INSTANCE_ROLE` — bootstrap
+instance role (`production` or `non-production`); absence defaults to `production`, and any other
+value refuses API startup before database access or scheduler startup
+(`apps/api/src/lib/instanceRole.ts`). `LUKE_OUTBOUND_ALLOW` — bootstrap outbound allowance for a
+`non-production` instance, read once at startup as a comma-separated list from
+`OUTBOUND_FAMILIES`; absence allows none, and a malformed value, or any value on a `production`
+instance, refuses API startup at the same point (same file); the allowance is never stored in
+AppConfig or restored from a backup.
 
 **Allowed in Web `.env`** (framework exceptions): `INTERNAL_API_URL`, `NEXT_PUBLIC_FRONTEND_URL`,
 `NEXTAUTH_URL`, `NEXTAUTH_SECRET`, `COOKIE_SECURE`, `NEXT_PUBLIC_APP_VERSION`,

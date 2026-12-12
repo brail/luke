@@ -17,6 +17,7 @@ import {
   type CalendarDate,
   type WidgetConfigItem,
 } from '@luke/core';
+import { outboundFetch } from '@luke/core/server';
 import { type Prisma } from '@luke/db';
 
 import { APPROVED_USER_WHERE } from '../lib/approvedUsers';
@@ -238,7 +239,7 @@ export const dashboardRouter = router({
 
       /** Frankfurter's rates at `path`, validated; `null`, with a warning, when it fails or answers something else. */
       const fetchRates = async (path: string) => {
-        const res = await fetch(`https://api.frankfurter.app/${path}`, { signal: AbortSignal.timeout(8000) }).catch((err: unknown) => {
+        const res = await outboundFetch('public-data', `https://api.frankfurter.app/${path}`, { signal: AbortSignal.timeout(8000) }).catch((err: unknown) => {
           ctx.logger.warn({ err, path }, 'forex fetch failed');
           return null;
         });

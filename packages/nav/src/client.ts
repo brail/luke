@@ -1,6 +1,7 @@
 import mssql from 'mssql';
 
 import { toErrorMessage } from '@luke/core';
+import { assertOutboundAllowed } from '@luke/core/server';
 
 import { NAV_LONG_QUERY_TIMEOUT_MS } from './sync/utils.js';
 
@@ -16,6 +17,33 @@ export interface NavConnectionStep {
   message: string;
   /** The driver's error, for the caller's log only: never sent to a client. */
   detail?: string;
+}
+
+/**
+ * Opens a connection pool to the NAV SQL Server: the NAV outbound boundary (#309). The second
+ * argument sets the caller's timeouts and pool size; the connection settings are always `config`'s.
+ *
+ * @throws {OutboundRefusedError} when this instance may not call NAV (as a rejected promise).
+ */
+async function openPool(
+  config: NavDbConfig,
+  { options, ...extra }: Pick<mssql.config, 'requestTimeout' | 'pool'> & { options?: { connectTimeout?: number } }
+): Promise<mssql.ConnectionPool> {
+  assertOutboundAllowed('nav');
+  return new mssql.ConnectionPool({
+    server: config.host,
+    port: config.port,
+    database: config.database,
+    user: config.user,
+    password: config.password,
+    ...extra,
+    options: {
+      encrypt: false,
+      trustServerCertificate: true,
+      readOnlyIntent: config.readOnly,
+      ...options,
+    },
+  }).connect();
 }
 
 /**
@@ -35,20 +63,10 @@ export async function testNavConnection(config: NavDbConfig): Promise<{
 
   // Step 1: connection + SQL Server authentication
   try {
-    testPool = await new mssql.ConnectionPool({
-      server: config.host,
-      port: config.port,
-      database: config.database,
-      user: config.user,
-      password: config.password,
-      options: {
-        encrypt: false,
-        trustServerCertificate: true,
-        readOnlyIntent: config.readOnly,
-        connectTimeout: 10_000,
-      },
+    testPool = await openPool(config, {
+      options: { connectTimeout: 10_000 },
       pool: { max: 1, min: 0, idleTimeoutMillis: 5_000 },
-    }).connect();
+    });
 
     steps.push({
       name: 'Autenticazione SQL Server',
@@ -182,17 +200,7 @@ export async function getPool(
   // Connect in progress: return the same Promise to avoid duplicate pools
   if (connectingPromise) return connectingPromise;
 
-  connectingPromise = new mssql.ConnectionPool({
-    server: config.host,
-    port: config.port,
-    database: config.database,
-    user: config.user,
-    password: config.password,
-    options: {
-      encrypt: false,
-      trustServerCertificate: true,
-      readOnlyIntent: config.readOnly,
-    },
+  connectingPromise = openPool(config, {
     requestTimeout: NAV_LONG_QUERY_TIMEOUT_MS, // a request that sets no bound of its own
     pool: {
       max: 5,
@@ -200,7 +208,6 @@ export async function getPool(
       idleTimeoutMillis: 30_000,
     },
   })
-    .connect()
     .then(p => {
       pool = p;
       currentConfig = config;

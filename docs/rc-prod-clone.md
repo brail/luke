@@ -115,7 +115,8 @@ history.
   key is left to fail and the RC never writes to Google as production (an RC
   without a tag mints its own, ADR-054); set mail (towards a test sink only: the RC's users are real people with
   real addresses), NAV, Google, GitHub and LDAP for RC again before relying on
-  them. Without the variable, every encrypted `AppConfig` value stays encrypted
+  them, and allow each in the stack's `LUKE_RC_OUTBOUND_ALLOW`: the RC calls only
+  the families it lists (ADR-058). Without `LUKE_INSTANCE_ROLE=non-production`, every encrypted `AppConfig` value stays encrypted
   at column level with prod's master key (independent of the backup's DEK, see
   `apps/api/src/lib/configManager.ts`) and throws at the point of use, not at
   boot: LDAP login, mail, S3 storage, NAV sync, Google sync and GitHub feedback
@@ -131,7 +132,9 @@ history.
   (mail, NAV, Google, GitHub, LDAP), plaintext or not, before the RC's database is
   touched, and the script prints what it removed (#200). Without the variable the
   restore keeps prod's configuration and the script warns: then the network switch
-  (`LUKE_RC_EGRESS_OFF=true`) is the only protection.
+  (`LUKE_RC_EGRESS_OFF=true`) is the only protection (the outbound allowance applies
+  only to a non-production instance, and the RC stack, which sets it, does not start
+  without the role).
 - The script reads the whole `.lukebak` package into memory before uploading it
   (no streaming multipart client in scope). Acceptable for `DB`-only backups; to
   be revisited if the flow is ever extended to `DB_AND_FILES`. Past the script,

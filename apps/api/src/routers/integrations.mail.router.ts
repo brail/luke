@@ -4,14 +4,13 @@
  */
 
 import { TRPCError } from '@trpc/server';
-import nodemailer from 'nodemailer';
 
 import { mailSmtpConfigSchema, mailTestSchema } from '@luke/core';
 
 import { logAudit } from '../lib/auditLog';
 import { getConfigForForm, getConfigsMasked, rethrowUnreadable, saveConfigs } from '../lib/configManager';
 import { externalCheckFailed } from '../lib/error';
-import { getSmtpConfig } from '../lib/mailer';
+import { createMailTransport, getSmtpConfig } from '../lib/mailer';
 import { requirePermission } from '../lib/permissions';
 import { router, protectedProcedure } from '../lib/trpc';
 
@@ -116,12 +115,7 @@ export const mailRouter = router({
       // rather than read as an SMTP refusal (#193).
       const smtp = await getSmtpConfig(ctx.prisma).catch(rethrowUnreadable);
       try {
-        const transporter = nodemailer.createTransport({
-          host: smtp.host,
-          port: smtp.port,
-          secure: smtp.secure, // true for SSL/TLS, false for STARTTLS
-          auth: smtp.auth,
-        });
+        const transporter = createMailTransport(smtp);
 
         // Verifies the connection
         await transporter.verify();

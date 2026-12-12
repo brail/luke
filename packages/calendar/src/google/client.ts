@@ -2,6 +2,8 @@ import { isDeepStrictEqual } from 'node:util';
 
 import { google } from 'googleapis';
 
+import { assertOutboundAllowed } from '@luke/core/server';
+
 import { withRetry } from './retry.js';
 
 import type { calendar_v3 } from 'googleapis';
@@ -65,11 +67,17 @@ function normalizeKey(key: string): string {
   return key.replace(/\\n/g, '\n');
 }
 
+/**
+ * The Google boundary (#309) is every builder of an auth client or API client below: each checks the
+ * family first, since every Google request goes through one of them.
+ */
 function newOAuth2Client(clientId: string, clientSecret: string, redirectUri?: string) {
+  assertOutboundAllowed('google');
   return new google.auth.OAuth2({ clientId, clientSecret, redirectUri, transporterOptions: authTransporterOptions() });
 }
 
 function authFor(config: CalendarConfig) {
+  assertOutboundAllowed('google');
   if (config.mode === 'service_account') {
     return new google.auth.GoogleAuth({
       credentials: {
@@ -86,6 +94,7 @@ function authFor(config: CalendarConfig) {
 }
 
 function buildCalendarClientFromConfig(config: CalendarConfig): GoogleCalendarClient {
+  assertOutboundAllowed('google');
   return google.calendar({ version: 'v3', auth: authFor(config) });
 }
 
@@ -195,6 +204,7 @@ export async function exchangeOAuthCode(
   redirectUri: string,
   code: string
 ): Promise<{ refreshToken: string; userEmail: string | null }> {
+  assertOutboundAllowed('google');
   const oauth2Client = newOAuth2Client(clientId, clientSecret, redirectUri);
   const { tokens } = await oauth2Client.getToken(code);
   if (!tokens.refresh_token) {

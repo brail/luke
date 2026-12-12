@@ -217,8 +217,9 @@ export const googleRouter = router({
         });
       }
       const state = randomBytes(32).toString('base64url');
-      pendingOAuthStates.set(ctx.session.user.id, { state, expiresAt: Date.now() + OAUTH_STATE_TTL_MS });
+      // The URL first: an instance that may not call Google refuses here (#309) and keeps no state.
       const url = generateOAuthUrl(clientId, clientSecret, input.redirectUri, state);
+      pendingOAuthStates.set(ctx.session.user.id, { state, expiresAt: Date.now() + OAUTH_STATE_TTL_MS });
       return { url };
     }),
 

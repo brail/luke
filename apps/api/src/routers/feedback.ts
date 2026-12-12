@@ -1,6 +1,7 @@
 import { TRPCError } from '@trpc/server';
 
 import { FeedbackSubmitInputSchema, GitHubCreatedIssueSchema, fullName } from '@luke/core';
+import { outboundFetch } from '@luke/core/server';
 
 import { logAudit } from '../lib/auditLog';
 import { getTypedConfig } from '../lib/configManager';
@@ -55,7 +56,7 @@ export const feedbackRouter = router({
           message: 'Errore nella creazione della segnalazione. Riprova.',
         });
 
-      const res = await fetch(`https://api.github.com/repos/${repo}/issues`, {
+      const res = await outboundFetch('github', `https://api.github.com/repos/${repo}/issues`, {
         signal: AbortSignal.timeout(10_000),
         method: 'POST',
         headers: {

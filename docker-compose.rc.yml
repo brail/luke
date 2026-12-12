@@ -36,6 +36,13 @@
 #   COOKIE_SECURE         — "true" for HTTPS; default "false"
 #   LUKE_RC_EDGE_SUBNET   — subnet of the `edge` network; default 10.254.20.0/24
 #   LOG_LEVEL             — API log level; default "warn" ("info" adds logins and sent emails)
+#   LUKE_RC_OUTBOUND_ALLOW — families of outside systems apps/api may call
+#                           (ADR-058); default "storage,public-data". Add "ldap"
+#                           to test LDAPS, "mail" only with the RC's own mail
+#                           server: a family reaches whatever its settings name.
+#                           The default is the least that keeps the RC working
+#                           (no storage, no files); to reach nothing outside the
+#                           stack, use LUKE_RC_EGRESS_OFF
 #   LUKE_RC_EGRESS_OFF    — "true" cuts apps/api off from every system outside the
 #                           stack (the `edge` network below becomes internal): the
 #                           setting for a restore drill with production data
@@ -93,6 +100,10 @@ services:
       # Not production: a restore of a production backup drops production's mail, NAV, Google,
       # GitHub and LDAP settings and keeps this RC's storage (apps/api/src/lib/instanceRole.ts).
       LUKE_INSTANCE_ROLE: non-production
+      # The only outside systems this RC may call, whatever its settings say (ADR-058): its own
+      # SeaweedFS (`storage`, without it no file is served) and the public rates, holidays and
+      # quotes. Widen it in Portainer with LUKE_RC_OUTBOUND_ALLOW (header).
+      LUKE_OUTBOUND_ALLOW: ${LUKE_RC_OUTBOUND_ALLOW:-storage,public-data}
       PORT: 3001
       DATABASE_URL: postgresql://luke:${POSTGRES_PASSWORD_RC:?POSTGRES_PASSWORD_RC not set}@postgres-rc:5432/luke
       LUKE_CORS_ALLOWED_ORIGINS: ''

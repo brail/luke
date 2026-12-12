@@ -2,6 +2,7 @@ import { TRPCError } from '@trpc/server';
 import { z } from 'zod';
 
 import { NagerHolidaysSchema, parseCalendarDate, utcMidnightOf, VendorClosureUpsertInputSchema } from '@luke/core';
+import { outboundFetch } from '@luke/core/server';
 import { Prisma } from '@luke/db';
 
 import { logAudit } from '../lib/auditLog.js';
@@ -53,7 +54,7 @@ const NagerImportInputSchema = z.object({
  *   an answer that is not a list of holidays on existing days.
  */
 async function fetchNagerHolidays(countryCode: string, year: number) {
-  const res = await fetch(`${NAGER_BASE}/PublicHolidays/${year}/${countryCode}`, { signal: AbortSignal.timeout(10_000) })
+  const res = await outboundFetch('public-data', `${NAGER_BASE}/PublicHolidays/${year}/${countryCode}`, { signal: AbortSignal.timeout(10_000) })
     .catch((cause: unknown) => {
       throw new TRPCError({ code: 'BAD_REQUEST', message: `Nager.Date non risponde per ${countryCode}`, cause });
     });

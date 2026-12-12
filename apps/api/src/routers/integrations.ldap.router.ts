@@ -4,7 +4,7 @@
  */
 
 import { TRPCError } from '@trpc/server';
-import { Client, InvalidCredentialsError } from 'ldapts';
+import { InvalidCredentialsError, type Client } from 'ldapts';
 
 import { LDAP_TEST_FIELDS, LdapStrategyInputSchema, ldapConfigSchema, ldapSearchTestSchema } from '@luke/core';
 
@@ -17,7 +17,7 @@ import {
 } from '../lib/configManager';
 import { externalCheckFailed, toErrorCode, toErrorMessage } from '../lib/error';
 import { fillLdapFilter } from '../lib/ldapAuth';
-import { ldapClientOptions, trustedCertificateDetails } from '../lib/ldapTls';
+import { createLdapClient, trustedCertificateDetails } from '../lib/ldapTls';
 import { requirePermission } from '../lib/permissions';
 import { withRateLimit } from '../lib/ratelimit';
 import { tlsFailureKind, type TlsFailureKind } from '../lib/tlsErrors';
@@ -302,7 +302,7 @@ export const ldapRouter = router({
         ctx.logger.info('Testing LDAP connection');
 
         // Create LDAP client (ldapts: lazy connection on first bind)
-        client = new Client(ldapClientOptions(config, { timeout: 10000, connectTimeout: 5000 }));
+        client = createLdapClient(config, { timeout: 10000, connectTimeout: 5000 });
 
         // Test connection and bind
         try {
@@ -379,7 +379,7 @@ export const ldapRouter = router({
         }
 
         // Create LDAP client (ldapts: lazy connection on first bind)
-        client = new Client(ldapClientOptions(config, { timeout: 10000, connectTimeout: 5000 }));
+        client = createLdapClient(config, { timeout: 10000, connectTimeout: 5000 });
 
         // Administrative bind
         try {

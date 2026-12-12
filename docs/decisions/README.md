@@ -73,6 +73,7 @@ Decisions in force, by area ([ADR-047](047-documentation-architecture-decisions-
 | [055](055-google-calendar-a-binding-whose-calendar-is-gone-is-rebound-braked.md) | Google Calendar: a Binding Whose Calendar Is Gone Is Rebound, Braked | Accepted |
 | [056](056-api-queries-never-write-enforced-at-runtime.md) | API Queries Never Write, Enforced at Runtime | Accepted |
 | [057](057-stored-files-deleted-after-commit-and-swept-on-request.md) | Stored Files Deleted After Commit, and Swept on Request | Accepted |
+| [058](058-non-production-instances-refuse-outbound-calls-unless-allowed.md) | Non-production Instances Refuse Outbound Calls Unless the Stack Allows Them | Accepted |
 
-_Last updated: 2026-12-10_
+_Last updated: 2026-12-11_
 <!-- luke-docs:end:adr-index -->

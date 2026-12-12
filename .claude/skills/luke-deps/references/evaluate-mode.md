@@ -25,6 +25,12 @@ Every verdict carries:
 - migration blast radius: workspaces, generated code, tests, CI, deployment;
 - ecosystem and tooling maturity, including the peer ranges that gate it;
 - security implications;
+- outbound calls — does it open network connections to systems outside the
+  stack? Then it is an outbound adapter (ADR-058): name its family in
+  `OUTBOUND_FAMILIES`, build its clients in one boundary function that begins
+  with `assertOutboundAllowed('<family>')`, and add its constructors or calls to
+  `luke-outbound-boundary` and its module to `luke-outbound-runtime-load` (or
+  its HTTP module to `luke-outbound-fetch`) in `.semgrep/rules/outbound-boundary.yml`;
 - agent-engineering implications — does it make the architecture more or less
   visible to a coding agent?
 - rollback path;

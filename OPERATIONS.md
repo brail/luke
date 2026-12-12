@@ -596,9 +596,13 @@ writes production's outbound settings (#200): before touching the RC's database 
 into a staging database, removes the mail, NAV, Google, GitHub and LDAP settings and production's
 Google calendar ids there, keeps the RC's own storage, base URL, legacy NextAuth secret and Google owner tag, turns
 `ldap-only` into `local-only`, and restores that copy. `pnpm rc:clone` prints what was removed and
-kept; without the variable it prints a warning that production's settings are live. The drill still
-runs with the RC API cut off from everything outside its stack, as a second barrier until an outbound
-kill switch exists (#309). Its volumes are the RC's own; nothing in the RC stack mounts production's.
+kept; without the variable it prints a warning that production's settings are live. The RC also
+calls only the outside systems its stack allows, whatever its settings say: `LUKE_OUTBOUND_ALLOW`,
+set from `LUKE_RC_OUTBOUND_ALLOW` (default `storage,public-data`: its own SeaweedFS and the public
+rates, holidays and quotes; ADR-058). The allowance is per family, not per destination: a family
+allowed reaches whatever its settings name. The drill still runs with the RC API cut off from
+everything outside its stack, as an independent barrier. Its volumes are the RC's own; nothing in the
+RC stack mounts production's.
 
 A non-production restore needs the `CREATEDB` privilege for the API's database role (as the migration
 bridge does), disk for the unpacked backup, the staging database, the neutralized dump and the safety
@@ -652,7 +656,9 @@ one `closed`.
 **A refresh the RC keeps.** To test a candidate on production's data, run steps 1 to 3 and skip step 4.
 Once the restore has removed production's outbound settings (step 2, as `pnpm rc:clone` printed them),
 set `LUKE_RC_EGRESS_OFF=false`, update the stack and end maintenance. Set the RC's own mail (a test
-sink only: the RC's users are real people), LDAP, NAV, Google and GitHub again before relying on them.
+sink only: the RC's users are real people), LDAP, NAV, Google and GitHub again before relying on them,
+and add each family to `LUKE_RC_OUTBOUND_ALLOW` (`ldap`, `mail`, …), then update the stack: until
+then the RC refuses to call them.
 
 **Record.** Each drill leaves a record outside this repository, since it holds production sizes and
 counts; the drill's issue gets only the outcome. Template:

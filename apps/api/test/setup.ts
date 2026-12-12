@@ -12,7 +12,16 @@
 
 import { afterAll, afterEach, beforeEach } from 'vitest';
 
+import { resetOutboundPolicyForTests } from '@luke/core/server';
+
+import { initInstance } from '../src/lib/instanceRole';
+
 process.env.NODE_ENV = 'test';
+
+// The role and outbound policy a production boot sets, through the server's own helper (#309).
+// Reset first: `@luke/core/server` can be shared across test files in one worker.
+resetOutboundPolicyForTests();
+initInstance({ role: undefined, outboundAllow: undefined });
 
 if (process.env.TEST_DATABASE_URL) {
   process.env.DATABASE_URL = process.env.TEST_DATABASE_URL;

@@ -1,0 +1,197 @@
+rules:
+  - id: luke-outbound-boundary
+    languages: [typescript]
+    severity: ERROR
+    message: >-
+      A client of an outside system is built only by a function whose first
+      statement is `assertOutboundAllowed('<family>')` for that client's family
+      (#309, ADR-058): mail (nodemailer), ldap (ldapts Client), nav (mssql
+      pool), storage (S3Client), google (googleapis / google-auth-library). The
+      check must come first and unconditionally, outside any `try`, so a
+      non-production instance cannot reach the system unless its stack allows
+      the family (LUKE_OUTBOUND_ALLOW). Reuse the boundary: createMailTransport
+      (lib/mailer.ts), createLdapClient (lib/ldapTls.ts), openPool
+      (packages/nav/src/client.ts), the S3Provider constructor, the builders in
+      packages/calendar/src/google/client.ts.
+    patterns:
+      - pattern-either:
+          # mail
+          - patterns:
+              - pattern-either:
+                  - pattern-inside: |
+                      import $M from 'nodemailer';
+                      ...
+                  - pattern-inside: |
+                      import * as $M from 'nodemailer';
+                      ...
+              - pattern: $M.createTransport(...)
+              - pattern-not-inside: |
+                  function $F(...) { assertOutboundAllowed('mail'); ... }
+          - patterns:
+              - pattern-inside: |
+                  import { ..., createTransport, ... } from 'nodemailer';
+                  ...
+              - pattern: createTransport(...)
+              - pattern-not-inside: |
+                  function $F(...) { assertOutboundAllowed('mail'); ... }
+          # ldap
+          - patterns:
+              - pattern-inside: |
+                  import { ..., Client, ... } from 'ldapts';
+                  ...
+              - pattern: new Client(...)
+              - pattern-not-inside: |
+                  function $F(...) { assertOutboundAllowed('ldap'); ... }
+          - patterns:
+              - pattern-inside: |
+                  import { ..., Client as $C, ... } from 'ldapts';
+                  ...
+              - pattern: new $C(...)
+              - pattern-not-inside: |
+                  function $F(...) { assertOutboundAllowed('ldap'); ... }
+          - patterns:
+              - pattern-inside: |
+                  import * as $L from 'ldapts';
+                  ...
+              - pattern: new $L.Client(...)
+              - pattern-not-inside: |
+                  function $F(...) { assertOutboundAllowed('ldap'); ... }
+          # nav
+          - patterns:
+              - pattern-either:
+                  - pattern-inside: |
+                      import $M from 'mssql';
+                      ...
+                  - pattern-inside: |
+                      import * as $M from 'mssql';
+                      ...
+              - pattern-either:
+                  - pattern: new $M.ConnectionPool(...)
+                  - pattern: $M.connect(...)
+              - pattern-not-inside: |
+                  function $F(...) { assertOutboundAllowed('nav'); ... }
+          - patterns:
+              - pattern-inside: |
+                  import { ..., ConnectionPool, ... } from 'mssql';
+                  ...
+              - pattern: new ConnectionPool(...)
+              - pattern-not-inside: |
+                  function $F(...) { assertOutboundAllowed('nav'); ... }
+          # storage
+          - patterns:
+              - pattern-inside: |
+                  import { ..., S3Client, ... } from '@aws-sdk/client-s3';
+                  ...
+              - pattern: new S3Client(...)
+              - pattern-not-inside: |
+                  class $K { ... constructor(...) { assertOutboundAllowed('storage'); ... } ... }
+              - pattern-not-inside: |
+                  function $F(...) { assertOutboundAllowed('storage'); ... }
+          # google
+          - patterns:
+              - pattern-inside: |
+                  import { ..., google, ... } from 'googleapis';
+                  ...
+              - pattern-either:
+                  - pattern: new google.auth.$A(...)
+                  - pattern: google.$API(...)
+              - pattern-not-inside: |
+                  function $F(...) { assertOutboundAllowed('google'); ... }
+          - patterns:
+              - pattern-inside: |
+                  import { ..., $A, ... } from 'google-auth-library';
+                  ...
+              - pattern: new $A(...)
+              - pattern-not-inside: |
+                  function $F(...) { assertOutboundAllowed('google'); ... }
+    # One scope for every rule here; outbound.ts is the policy itself (the global fetch, a family
+    # parameter, the test seam's definition).
+    paths: &outbound-paths
+      include:
+        - '/apps/api/src/**'
+        - '/apps/api/scripts/**'
+        - '/apps/api/prisma/**'
+        - '/packages/*/src/**'
+      exclude:
+        - '/packages/core/src/server/outbound.ts'
+        # Tests build clients and call the seam on purpose, against fakes and local listeners.
+        - '/apps/api/test/'
+        - '**/__tests__/**'
+
+  - id: luke-outbound-fetch
+    languages: [typescript]
+    severity: ERROR
+    message: >-
+      Call outside systems through `outboundFetch('<family>', url, init)` from
+      `@luke/core/server`, never the global `fetch` (#309, ADR-058): it checks
+      the family against this instance's outbound policy first, and a refusal
+      rejects where a network error would. No HTTP client or socket module
+      either, imported or loaded at runtime, and no runtime load of the
+      boundary libraries: a new transport library gets its family, its boundary
+      function and its primitives in `.semgrep/rules/outbound-boundary.yml`
+      (the `/luke-deps evaluate` checklist).
+    pattern-either:
+      # The global, called or handed on as a value (an alias would call it unchecked). Its type
+      # (`typeof fetch`) and a property or key named fetch are not uses of it.
+      - pattern: fetch(...)
+      - pattern: globalThis.fetch
+      - pattern: global.fetch
+      - pattern: const $V = fetch
+      - pattern: let $V = fetch
+      - pattern: $V = fetch
+      - pattern: $F(..., fetch, ...)
+      - pattern: '{ ..., $K: fetch, ... }'
+      - patterns:
+          - pattern-either:
+              - pattern: import $X from '$MOD'
+              - pattern: import * as $X from '$MOD'
+              - pattern: import { ... } from '$MOD'
+              - pattern: import('$MOD')
+              - pattern: require('$MOD')
+          - metavariable-regex:
+              metavariable: $MOD
+              regex: ^(node:)?(https?|http2|net|dgram)$|^(undici|node-fetch|axios|got|ws)$
+    paths: *outbound-paths
+
+  - id: luke-outbound-runtime-load
+    languages: [typescript]
+    severity: ERROR
+    message: >-
+      Load a client library of an outside system with a static import, never
+      `import()` or `require()` at runtime (#309): `luke-outbound-boundary`
+      recognizes its clients only through the static import, so a runtime load
+      would build them unchecked.
+    patterns:
+      - pattern-either:
+          - pattern: import('$MOD')
+          - pattern: require('$MOD')
+      - metavariable-regex:
+          metavariable: $MOD
+          regex: ^(nodemailer|ldapts|mssql|@aws-sdk/client-s3|googleapis|google-auth-library)$
+    paths: *outbound-paths
+
+  - id: luke-outbound-family-literal
+    languages: [typescript]
+    severity: ERROR
+    message: >-
+      Name the outbound family as a literal (`'github'`, `'public-data'`, …) where
+      the call is made (#309): the family is the decision the reviewer reads.
+    pattern-either:
+      - patterns:
+          - pattern-either:
+              - pattern: outboundFetch($FAM, ...)
+              - pattern: assertOutboundAllowed($FAM)
+          - metavariable-pattern:
+              metavariable: $FAM
+              patterns:
+                - pattern-not: "'...'"
+    paths: *outbound-paths
+
+  - id: luke-outbound-test-seam
+    languages: [typescript]
+    severity: ERROR
+    message: >-
+      `resetOutboundPolicyForTests` is a test seam (#309): production code sets
+      the outbound policy once, at boot, through `initInstance`.
+    pattern: resetOutboundPolicyForTests(...)
+    paths: *outbound-paths

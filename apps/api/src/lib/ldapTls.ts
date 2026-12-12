@@ -1,18 +1,20 @@
 /**
  * LDAP over TLS for every ldapts client (#281): the options each one is built with, and the check of
- * the certificates an admin trusts besides the public CAs.
+ * the certificates an admin trusts besides the public CAs. Also the LDAP outbound boundary (#309):
+ * every client is built by `createLdapClient`.
  */
 
 import { X509Certificate } from 'node:crypto';
 import { getCACertificates } from 'node:tls';
 
 import { TRPCError } from '@trpc/server';
+import { Client } from 'ldapts';
 
 import { PEM_CERTIFICATE_BLOCK, TRUSTED_CERTIFICATES_MESSAGE } from '@luke/core';
+import { assertOutboundAllowed } from '@luke/core/server';
 
 import type { LdapConfig } from './configManager';
 import type { ClientOptions } from 'ldapts';
-
 
 /** Each certificate of a stored value, parsed; throws on a block that is not a certificate. */
 export function parseTrustedCertificates(pem: string): X509Certificate[] {
@@ -63,6 +65,20 @@ export function ldapClientOptions(
       ...(config.trustedCertificates && { ca: [...getCACertificates('default'), config.trustedCertificates] }),
     },
   };
+}
+
+/**
+ * An ldapts `Client` for `config` (the connection opens at its first bind or search): the LDAP
+ * boundary (#309).
+ *
+ * @throws {OutboundRefusedError} when this instance may not call LDAP servers.
+ */
+export function createLdapClient(
+  config: Pick<LdapConfig, 'url' | 'trustedCertificates'>,
+  timeouts: { timeout: number; connectTimeout?: number }
+): Client {
+  assertOutboundAllowed('ldap');
+  return new Client(ldapClientOptions(config, timeouts));
 }
 
 /** What the settings page shows of a trusted certificate. */

@@ -11,8 +11,13 @@
 
 import { createPrismaClient, type PrismaClient } from '@luke/db';
 
+import { initInstance } from '../../src/lib/instanceRole.js';
+
 /**
- * Creates a Prisma client for a CLI script.
+ * Creates a Prisma client for a CLI script, after setting the process's instance role and outbound
+ * policy from `LUKE_INSTANCE_ROLE` / `LUKE_OUTBOUND_ALLOW` (#309), as the server does at boot: every
+ * script opens its client here first, so none reaches an outbound adapter (storage, Google, mail)
+ * outside the instance's allowance.
  *
  * @param connectionString - Database URL. Default: `DATABASE_URL`.
  * @throws If the URL is not defined — better an explicit error here than a
@@ -21,5 +26,6 @@ import { createPrismaClient, type PrismaClient } from '@luke/db';
 export function createScriptPrismaClient(
   connectionString = process.env.DATABASE_URL
 ): PrismaClient {
+  initInstance({ role: process.env.LUKE_INSTANCE_ROLE, outboundAllow: process.env.LUKE_OUTBOUND_ALLOW });
   return createPrismaClient({ connectionString });
 }

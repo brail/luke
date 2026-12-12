@@ -87,6 +87,13 @@ What 3.1 changes for the operator so far:
   or fewer on a small installation, wait for `Conferma eliminazioni`). Calendars Luke made before tokens and no longer binds are only
   listed, under `Pulizia dei calendari` on the `Google Workspace` settings page: after the update,
   read that card to see how many there are.
+- **The RC calls only the outside systems its stack allows.** On an instance started with
+  `LUKE_INSTANCE_ROLE=non-production`, every outbound call is refused unless its family is listed
+  in `LUKE_OUTBOUND_ALLOW` (ADR-058). The RC stack sets it from `LUKE_RC_OUTBOUND_ALLOW`, default
+  `storage,public-data`: before updating the RC, add in Portainer every family it really uses
+  (`ldap` to sign in through the directory or test LDAPS, `mail` only with its own mail server),
+  or those calls fail. Production has nothing to set and must not set the variable: 3.1 refuses to
+  start with it.
 
 ## 1. Shell variables
 

@@ -10,6 +10,7 @@ import { TRPCError } from '@trpc/server';
 import nodemailer from 'nodemailer';
 
 import { calcBackoffDelay, DEFAULT_LOCALE, formatInstant } from '@luke/core';
+import { assertOutboundAllowed } from '@luke/core/server';
 import type { PrismaClient } from '@luke/db';
 
 import { getConfig, getConfigOrDefault, getStoredConfigOrDefault, InvalidStoredConfigError } from './configManager';
@@ -80,6 +81,22 @@ export async function getSmtpConfig(prisma: PrismaClient): Promise<SmtpConfig> {
 }
 
 /**
+ * The SMTP transport for `smtp`: the mail boundary (#309). Every message, the settings test's
+ * included, goes through it.
+ *
+ * @throws {OutboundRefusedError} when this instance may not call mail servers.
+ */
+export function createMailTransport(smtp: SmtpConfig) {
+  assertOutboundAllowed('mail');
+  return nodemailer.createTransport({
+    host: smtp.host,
+    port: smtp.port,
+    secure: smtp.secure, // true for SSL/TLS, false for STARTTLS
+    auth: smtp.auth,
+  });
+}
+
+/**
  * Sends a generic email with automatic retry (up to 3 attempts, exponential backoff).
  * The SMTP transporter is created fresh on each attempt and closed afterwards.
  *
@@ -111,12 +128,8 @@ export async function sendEmail(
   };
 
   for (let attempt = 0; attempt < retries; attempt++) {
-    const transporter = nodemailer.createTransport({
-      host: smtpConfig.host,
-      port: smtpConfig.port,
-      secure: smtpConfig.secure,
-      auth: smtpConfig.auth,
-    });
+    // Outside the `try`: a refused family is not an SMTP failure to retry.
+    const transporter = createMailTransport(smtpConfig);
 
     try {
       await transporter.sendMail(mailOptions);

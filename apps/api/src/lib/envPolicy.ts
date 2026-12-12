@@ -20,6 +20,8 @@ import type { FastifyBaseLogger } from 'fastify';
  *   LUKE_TRUSTED_PROXY_CIDR   — reverse-proxy range for `trustProxy`, read before any DB exists
  *   LUKE_INSTANCE_ROLE        — `production` (default) or `non-production`; any other value refuses
  *                               startup before database access or scheduler startup (`instanceRole.ts`)
+ *   LUKE_OUTBOUND_ALLOW       — non-production only: outside-system families it may call (ADR-058);
+ *                               set on production, or malformed, it refuses startup (`instanceRole.ts`)
  *   OTEL_*, LOG_LEVEL         — observability infra
  *
  * Web container exceptions (not touched by this guard):
