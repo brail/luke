@@ -160,6 +160,7 @@ export default function MaintenanceBackupPage() {
         // In the toast too: the restoring administrator may not be among the restored users notified.
         toast.warning(`Configurazione di accesso da verificare: ${result.authWarnings.join(' ')}`);
       }
+      if (result.storageWarning) toast.warning(result.storageWarning);
       setRestoreTarget(null);
       void utils.maintenance.backup.list.invalidate();
     },

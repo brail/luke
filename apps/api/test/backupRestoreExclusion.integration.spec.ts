@@ -48,6 +48,8 @@ import { isSseSessionLive, registerSseRoute } from '../src/routes/sse';
 
 import { TEST_USER_PASSWORD, createCallerWithIP, createCallerWithSession, createSilentLogger, createTestContext, createTestUser, setupTestDb } from './helpers';
 import { multipartRequest, pngPart } from './helpers/multipart';
+import { RESTORE_TAIL } from './helpers/restoreTail';
+
 
 const STAGED = { workDir: '/nonexistent', dumpPath: '/nonexistent/db.dump', stagedFiles: [] };
 
@@ -152,6 +154,7 @@ async function restoreHeldInApply(during?: () => Promise<void>) {
     await during?.();
     applying.open();
     await held.opened;
+    return RESTORE_TAIL;
   });
   const result = restore();
   await applying.opened;
@@ -219,7 +222,7 @@ describe('a restore and backup work (#308)', () => {
     await upload;
 
     // Every claim was released: the restore runs, its safety snapshot included.
-    vi.spyOn(restorePipeline, 'applyStagedRestore').mockResolvedValue(undefined);
+    vi.spyOn(restorePipeline, 'applyStagedRestore').mockResolvedValue(RESTORE_TAIL);
     await vi.waitFor(() => expect(restore()).resolves.toMatchObject({ success: true }));
     expect(await prisma.backupRecord.count({ where: { trigger: 'PRE_RESTORE_SAFETY', status: 'COMPLETED' } })).toBeGreaterThan(0);
   });
@@ -235,7 +238,7 @@ describe('a restore and backup work (#308)', () => {
       .rejects.toMatchObject({ code: 'BAD_REQUEST', message: 'Backup non trovato o non completato' });
     await expect(caller.maintenance.backup.delete({ id: gone.id })).rejects.toMatchObject({ code: 'NOT_FOUND' });
 
-    vi.spyOn(restorePipeline, 'applyStagedRestore').mockResolvedValue(undefined);
+    vi.spyOn(restorePipeline, 'applyStagedRestore').mockResolvedValue(RESTORE_TAIL);
     await expect(restore()).resolves.toMatchObject({ success: true });
   });
 });
@@ -259,7 +262,7 @@ describe('a scheduled tick (#308)', () => {
 
     job.open();
     await tick;
-    vi.spyOn(restorePipeline, 'applyStagedRestore').mockResolvedValue(undefined);
+    vi.spyOn(restorePipeline, 'applyStagedRestore').mockResolvedValue(RESTORE_TAIL);
     await expect(restore()).resolves.toMatchObject({ success: true });
   });
 
@@ -273,7 +276,7 @@ describe('a scheduled tick (#308)', () => {
     job.mockRejectedValueOnce(new Error('storage down'));
     expect((await importUpload()).statusCode).toBe(500);
 
-    vi.spyOn(restorePipeline, 'applyStagedRestore').mockResolvedValue(undefined);
+    vi.spyOn(restorePipeline, 'applyStagedRestore').mockResolvedValue(RESTORE_TAIL);
     await expect(restore()).resolves.toMatchObject({ success: true });
   });
 });
@@ -394,7 +397,7 @@ describe('a restore that cannot write its state back (#308)', () => {
     await expect(writeBackRestoreLockdown(prisma, createSilentLogger())).resolves.toBe(true);
     expect(refusedByRestoreLockdown('editor')).toBe(false);
     expect(await getMaintenanceState(prisma)).toMatchObject({ status: 'ACTIVE', message: 'Ripristino database in corso' });
-    vi.spyOn(restorePipeline, 'applyStagedRestore').mockResolvedValue(undefined);
+    vi.spyOn(restorePipeline, 'applyStagedRestore').mockResolvedValue(RESTORE_TAIL);
     await expect(restore()).resolves.toMatchObject({ success: true, authWarnings: [] });
   });
 });

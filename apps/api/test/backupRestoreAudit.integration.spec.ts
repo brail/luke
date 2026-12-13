@@ -20,27 +20,36 @@
 
 import { execFileSync } from 'child_process';
 import { randomBytes } from 'crypto';
-import { mkdtemp, readFile, rm } from 'fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'fs/promises';
 import { tmpdir } from 'os';
 import { join } from 'path';
+import { Readable } from 'stream';
+import { buffer } from 'stream/consumers';
 
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
+import type { MaintenanceModeState } from '@luke/core';
 import { createPrismaClient, type PrismaClient } from '@luke/db';
 
-import { runPgBinary } from '../src/lib/backup/pgConnection';
+import { AUDIT_STAGE_EXCLUDE_ARG, AUDIT_STAGE_PREFIX } from '../src/lib/backup/auditStage';
+import { buildPostgresUrl, runPgBinary } from '../src/lib/backup/pgConnection';
 import {
+  applyStagedRestore,
+  completeRestoreTail,
   dropAuditStage,
   mergeStashedAuditLog,
   restoreDatabaseFromFile,
-  restoreStashedBackupRecords,
   stashPreservedTables,
 } from '../src/lib/backup/restorePipeline';
+import { DEFAULT_STATE } from '../src/lib/maintenanceMode';
+import { getStorageProvider, resetStorageProvider } from '../src/storage';
 
 import { ensureTestSchema, getTestPrismaClient } from './helpers/database';
+import { createSilentLogger } from './helpers/logger';
 import { partsFrom, pgToolchainSkew, TEST_DATABASE_URL } from './helpers/pgTools';
 
 import type { PgConnectionParts } from '../src/lib/backup/pgConnection';
+import type { StagedRestore } from '../src/lib/backup/restorePipeline';
 
 const skew = pgToolchainSkew('backupRestoreAudit');
 
@@ -49,6 +58,10 @@ const skew = pgToolchainSkew('backupRestoreAudit');
  * at the postgres:16-alpine defaults (64 × (100 + 0)), which docker-compose.prod.yml does not change.
  */
 const PRODUCTION_LOCK_SLOTS = 64 * 100;
+
+/** The state a restore closes the instance with. */
+const RESTORE_MAINTENANCE: MaintenanceModeState = { ...DEFAULT_STATE, status: 'ACTIVE', message: 'Ripristino database in corso' };
+const silentLogger = createSilentLogger();
 
 describe.skipIf(!TEST_DATABASE_URL || skew !== null)('restore: preservazione audit log', () => {
   const scratchName = `luke_test_restore_${randomBytes(6).toString('hex')}`;
@@ -86,7 +99,7 @@ describe.skipIf(!TEST_DATABASE_URL || skew !== null)('restore: preservazione aud
     await restoreDatabaseFromFile(schemaPath, { db: scratchDb, clean: false });
 
     prisma = createPrismaClient({
-      connectionString: `postgresql://${encodeURIComponent(scratchDb.user)}:${encodeURIComponent(scratchDb.password)}@${scratchDb.host}:${scratchDb.port}/${scratchName}`,
+      connectionString: buildPostgresUrl(scratchDb),
     });
   }, 120_000);
 
@@ -132,9 +145,9 @@ describe.skipIf(!TEST_DATABASE_URL || skew !== null)('restore: preservazione aud
     // --- restore ---
     const stage = await stashPreservedTables(prisma);
     await restoreDatabaseFromFile(backupPath, { db: scratchDb });
-    const merged = await mergeStashedAuditLog(prisma, stage);
-    await restoreStashedBackupRecords(prisma, stage);
-    await dropAuditStage(prisma, stage);
+    const { mergedRows: merged } = await completeRestoreTail(prisma, {
+      stashSchema: stage, preserveAuditLog: true, maintenance: RESTORE_MAINTENANCE,
+    });
 
     // Application data goes back to the snapshot. This is the silent-partial-restore regression:
     // excluding audit_logs via the TOC left `users` unrestored altogether.
@@ -233,6 +246,153 @@ describe.skipIf(!TEST_DATABASE_URL || skew !== null)('restore: preservazione aud
     expect(held, `${held} locks held at the commit`).toBeLessThan(PRODUCTION_LOCK_SLOTS / 2);
   }, 60_000);
 
+  /** The scratch database's full dump, as a backup would hold it. */
+  const dumpScratch = async (name: string): Promise<string> => {
+    const path = join(workDir, name);
+    await runPgBinary('pg_dump', [
+      '--format=custom', '--no-owner', '--no-privileges', AUDIT_STAGE_EXCLUDE_ARG,
+      '--host', scratchDb.host, '--port', scratchDb.port, '--username', scratchDb.user,
+      '--dbname', scratchName, '--file', path,
+    ], scratchDb.password);
+    return path;
+  };
+
+  /** `applyStagedRestore` against the scratch database: its `pg_restore` targets `DATABASE_URL`. */
+  const applyToScratch = async (dumpPath: string, stagedFiles: StagedRestore['stagedFiles'] = []) => {
+    vi.stubEnv('DATABASE_URL', buildPostgresUrl(scratchDb));
+    try {
+      return await applyStagedRestore({
+        prisma,
+        staged: { workDir, dumpPath, stagedFiles },
+        preserveAuditLog: true,
+        restoreFiles: stagedFiles.length > 0,
+        maintenance: RESTORE_MAINTENANCE,
+        logger: silentLogger,
+      });
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  };
+
+  const stashSchemas = async () => (await prisma.$queryRaw<{ schema_name: string }[]>`
+    SELECT schema_name FROM information_schema.schemata WHERE starts_with(schema_name::text, ${AUDIT_STAGE_PREFIX})
+  `).map(row => row.schema_name);
+
+  const storageRows = () => prisma.appConfig.findMany({
+    where: { key: { startsWith: 'storage.' } },
+    select: { key: true, value: true },
+    orderBy: { key: 'asc' },
+  });
+
+  it('runs the tail in one transaction: a failure at its last step leaves stash, inventory and trail as pg_restore left them', async () => {
+    await prisma.backupRecord.create({
+      data: { id: 'tail-in-dump', filename: 'tail-in-dump.enc', scope: 'DB', trigger: 'MANUAL', status: 'COMPLETED' },
+    });
+    const dumpPath = await dumpScratch('tail.dump');
+    await prisma.backupRecord.create({
+      data: { id: 'tail-after-dump', filename: 'tail-after-dump.enc', scope: 'DB', trigger: 'MANUAL', status: 'COMPLETED' },
+    });
+    await prisma.auditLog.create({
+      data: { id: 'tail-after-dump-event', action: 'AFTER_DUMP', targetType: 'Test', result: 'SUCCESS' },
+    });
+
+    // The tail's last step drops the stash: an event trigger refuses exactly that drop.
+    await prisma.$executeRawUnsafe(`
+      CREATE FUNCTION luke_test_refuse_stage_drop() RETURNS event_trigger LANGUAGE plpgsql AS $$
+      BEGIN
+        IF EXISTS (SELECT 1 FROM pg_event_trigger_dropped_objects()
+                   WHERE object_type = 'schema' AND starts_with(object_name, '${AUDIT_STAGE_PREFIX}')) THEN
+          RAISE EXCEPTION 'stage drop refused';
+        END IF;
+      END $$`);
+    await prisma.$executeRawUnsafe(
+      'CREATE EVENT TRIGGER luke_test_refuse_stage_drop ON sql_drop EXECUTE FUNCTION luke_test_refuse_stage_drop()'
+    );
+    try {
+      await expect(applyToScratch(dumpPath)).rejects.toThrow(/stage drop refused/);
+
+      // As pg_restore left them: the backup's inventory and trail, nothing merged or put back.
+      expect(await prisma.backupRecord.count({ where: { id: 'tail-after-dump' } })).toBe(0);
+      expect(await prisma.auditLog.count({ where: { id: 'tail-after-dump-event' } })).toBe(0);
+      // And the stash still holds both, for the tail to be run again.
+      const [stash] = await stashSchemas();
+      const held = await prisma.$queryRawUnsafe<{ n: bigint }[]>(
+        `SELECT (SELECT count(*) FROM "${stash}".backup_records WHERE id = 'tail-after-dump')
+              + (SELECT count(*) FROM "${stash}".audit_logs WHERE id = 'tail-after-dump-event') AS n`
+      );
+      expect(Number(held[0].n)).toBe(2);
+    } finally {
+      await prisma.$executeRawUnsafe('DROP EVENT TRIGGER IF EXISTS luke_test_refuse_stage_drop');
+      await prisma.$executeRawUnsafe('DROP FUNCTION IF EXISTS luke_test_refuse_stage_drop()');
+      for (const schema of await stashSchemas()) await dropAuditStage(prisma, schema);
+    }
+  }, 90_000);
+
+  it('never moves the instance to the backup\'s store, and says when the backup\'s settings differ', async () => {
+    const backupStore = await mkdtemp(join(tmpdir(), 'luke-restore-backup-store-'));
+    const instanceStore = await mkdtemp(join(tmpdir(), 'luke-restore-instance-store-'));
+    try {
+      // The backup was taken on another store, with a setting this instance does not have.
+      await prisma.appConfig.deleteMany({ where: { key: { startsWith: 'storage.' } } });
+      await prisma.appConfig.createMany({ data: [
+        { key: 'storage.type', value: 'local' },
+        { key: 'storage.local.basePath', value: backupStore },
+        { key: 'storage.local.publicBaseUrl', value: 'http://backup.example' },
+      ] });
+      const dumpPath = await dumpScratch('other-store.dump');
+
+      // This instance: its own store, where the safety snapshot was written.
+      await prisma.appConfig.deleteMany({ where: { key: { startsWith: 'storage.' } } });
+      await prisma.appConfig.createMany({ data: [
+        { key: 'storage.type', value: 'local' },
+        { key: 'storage.local.basePath', value: instanceStore },
+      ] });
+      const instanceRows = await storageRows();
+      resetStorageProvider();
+      const safetyBlob = Buffer.from('safety snapshot');
+      await (await getStorageProvider(prisma)).put({
+        bucket: 'backups', key: 'safety.enc', originalName: 'safety.enc', contentType: 'application/octet-stream',
+        size: safetyBlob.length, stream: Readable.from(safetyBlob), bypassSizeLimit: true,
+      });
+      // The provider is built again from the database, as after a restart.
+      resetStorageProvider();
+
+      const replayed = join(workDir, 'replayed-file');
+      await writeFile(replayed, 'replayed');
+      const result = await applyToScratch(dumpPath, [{ bucket: 'uploads', key: 'restored/file.txt', stagedPath: replayed, size: 8 }]);
+
+      expect(await storageRows()).toEqual(instanceRows);
+      expect(result.storageKeysDiffering).toEqual(['storage.local.basePath', 'storage.local.publicBaseUrl']);
+      expect(await readFile(join(instanceStore, 'uploads', 'restored', 'file.txt'), 'utf8')).toBe('replayed');
+
+      resetStorageProvider();
+      const { stream } = await (await getStorageProvider(prisma)).get({ bucket: 'backups', key: 'safety.enc' });
+      expect((await buffer(stream)).toString()).toBe('safety snapshot');
+
+      // The tail also closed the instance in the same transaction.
+      const stored = await prisma.appConfig.findUnique({ where: { key: 'maintenance.mode.state' } });
+      expect(JSON.parse(stored?.value ?? '{}')).toMatchObject({ status: 'ACTIVE', message: RESTORE_MAINTENANCE.message });
+    } finally {
+      resetStorageProvider();
+      await prisma.appConfig.deleteMany({ where: { key: { startsWith: 'storage.' } } });
+      await rm(backupStore, { recursive: true, force: true });
+      await rm(instanceStore, { recursive: true, force: true });
+    }
+  }, 90_000);
+
+  it('refuses to discard a leftover stash whose storage settings the live table no longer holds', async () => {
+    await prisma.appConfig.create({ data: { key: 'storage.local.basePath', value: '/instance/store' } });
+    const stage = await stashPreservedTables(prisma);
+    try {
+      // A failed tail: pg_restore brought the backup's setting, the stash kept the instance's.
+      await prisma.appConfig.update({ where: { key: 'storage.local.basePath' }, data: { value: '/backup/store' } });
+      await expect(stashPreservedTables(prisma)).rejects.toThrow(/storage settings that differ/);
+    } finally {
+      await prisma.$executeRawUnsafe(`DROP SCHEMA IF EXISTS "${stage}" CASCADE`);
+      await prisma.appConfig.deleteMany({ where: { key: { startsWith: 'storage.' } } });
+    }
+  }, 60_000);
+
   it('keeps the backup inventory instead of rolling it back', async () => {
     // The scenario that left a backup stuck at "In corso…" forever and made the safety snapshot
     // vanish: the dump photographs backup_records while the backup itself is RUNNING, and records
@@ -241,12 +401,7 @@ describe.skipIf(!TEST_DATABASE_URL || skew !== null)('restore: preservazione aud
     await prisma.backupRecord.create({
       data: { id: 'in-corso', filename: '', scope: 'DB', trigger: 'MANUAL', status: 'RUNNING', startedAt: dumpedAt },
     });
-    const inventoryDump = join(workDir, 'inventario.dump');
-    await runPgBinary('pg_dump', [
-      '--format=custom', '--no-owner', '--no-privileges', '--exclude-schema=_luke_restore_stage*',
-      '--host', scratchDb.host, '--port', scratchDb.port, '--username', scratchDb.user,
-      '--dbname', scratchName, '--file', inventoryDump,
-    ], scratchDb.password);
+    const inventoryDump = await dumpScratch('inventario.dump');
 
     // The world moves on: that backup finishes, the safety snapshot is born from it, an old one
     // is deleted.
@@ -260,8 +415,7 @@ describe.skipIf(!TEST_DATABASE_URL || skew !== null)('restore: preservazione aud
 
     const stage = await stashPreservedTables(prisma);
     await restoreDatabaseFromFile(inventoryDump, { db: scratchDb });
-    await restoreStashedBackupRecords(prisma, stage);
-    await dropAuditStage(prisma, stage);
+    await completeRestoreTail(prisma, { stashSchema: stage, preserveAuditLog: false, maintenance: RESTORE_MAINTENANCE });
 
     // No phantom: the record does not go back to RUNNING.
     expect((await prisma.backupRecord.findUnique({ where: { id: 'in-corso' } }))?.status).toBe('COMPLETED');
@@ -275,19 +429,13 @@ describe.skipIf(!TEST_DATABASE_URL || skew !== null)('restore: preservazione aud
     // it has to be rewritten afterwards, or the instance reopens to everyone at the exact moment
     // the restore lands and the admin verifies nothing.
     await prisma.appConfig.create({ data: { key: 'test.maintenance.probe', value: 'PRIMA' } });
-    const configDump = join(workDir, 'config.dump');
-    await runPgBinary('pg_dump', [
-      '--format=custom', '--no-owner', '--no-privileges', '--exclude-schema=_luke_restore_stage*',
-      '--host', scratchDb.host, '--port', scratchDb.port, '--username', scratchDb.user,
-      '--dbname', scratchName, '--file', configDump,
-    ], scratchDb.password);
+    const configDump = await dumpScratch('config.dump');
 
     await prisma.appConfig.update({ where: { key: 'test.maintenance.probe' }, data: { value: 'DOPO' } });
 
     const stage = await stashPreservedTables(prisma);
     await restoreDatabaseFromFile(configDump, { db: scratchDb });
-    await restoreStashedBackupRecords(prisma, stage);
-    await dropAuditStage(prisma, stage);
+    await completeRestoreTail(prisma, { stashSchema: stage, preserveAuditLog: false, maintenance: RESTORE_MAINTENANCE });
 
     const probe = await prisma.appConfig.findUnique({ where: { key: 'test.maintenance.probe' } });
     expect(probe?.value).toBe('PRIMA');

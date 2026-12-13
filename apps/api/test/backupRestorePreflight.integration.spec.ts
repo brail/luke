@@ -25,6 +25,7 @@ import { assertDumpReadable, RestorePreconditionError } from '../src/lib/backup/
 import * as maintenanceMode from '../src/lib/maintenanceMode';
 
 import { createCallerAs, createSilentLogger, setupTestDb } from './helpers';
+import { RESTORE_TAIL } from './helpers/restoreTail';
 
 // Spies, not `vi.mock`: `test/setup.procedureUsage.ts` loads `appRouter` before a hoisted mock in
 // this file could apply, so the router would keep the real module. A spy replaces the export on
@@ -169,7 +170,7 @@ describe('backup.restore preflight', () => {
 
       it('a second restore while one runs is refused; the first takes one snapshot and applies once', async () => {
         snapshotEndsAs('COMPLETED');
-        const apply = vi.spyOn(restorePipeline, 'applyStagedRestore').mockResolvedValue(undefined);
+        const apply = vi.spyOn(restorePipeline, 'applyStagedRestore').mockResolvedValue(RESTORE_TAIL);
         const held = gate();
         staging.mockImplementationOnce(() => held.opened.then(() => STAGED));
 

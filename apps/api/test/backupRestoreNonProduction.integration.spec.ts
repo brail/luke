@@ -42,6 +42,7 @@ import * as authConfigService from '../src/services/authConfig.service';
 import { createSilentLogger, createTestContext, createTestUser, setupTestDb } from './helpers';
 import { ensureTestSchema, getTestPrismaClient } from './helpers/database';
 import { partsFrom, pgToolchainSkew, TEST_DATABASE_URL } from './helpers/pgTools';
+import { RESTORE_TAIL } from './helpers/restoreTail';
 
 const STAGED = { workDir: '/nonexistent', dumpPath: '/nonexistent/db.dump', stagedFiles: [] };
 const REPORT = { removedKeys: ['smtp.host'], copiedKeys: ['storage.type'], clearedTables: [] };
@@ -77,7 +78,7 @@ describe('backup.restore on each instance role (#200)', () => {
     vi.spyOn(dumpPipeline, 'runBackupJob').mockImplementation(async ({ backupId: id }) => {
       await prisma.backupRecord.update({ where: { id }, data: { status: 'COMPLETED' } });
     });
-    apply = vi.spyOn(restorePipeline, 'applyStagedRestore').mockResolvedValue(undefined);
+    apply = vi.spyOn(restorePipeline, 'applyStagedRestore').mockResolvedValue(RESTORE_TAIL);
     neutralize = vi.spyOn(nonProductionRestore, 'neutralizeStagedRestore')
       .mockImplementation(async ({ staged }) => ({ staged: { ...staged, dumpPath: '/nonexistent/neutralized.dump' }, neutralized: REPORT }));
   });
@@ -132,6 +133,7 @@ describe('backup.restore on each instance role (#200)', () => {
   describe('a restoring administrator the restored data lacks', () => {
     const restoredWithoutActor = async () => {
       await prisma.user.delete({ where: { id: admin.session.user.id } });
+      return RESTORE_TAIL;
     };
 
     it('is recorded by username on a completed restore', async () => {
@@ -163,12 +165,27 @@ describe('backup.restore on each instance role (#200)', () => {
     });
   });
 
+  it("a backup whose storage settings differ is reported, and the administrators told (#311)", async () => {
+    apply.mockResolvedValue({ ...RESTORE_TAIL, storageKeysDiffering: ['storage.local.basePath'] });
+
+    const result = await restore();
+
+    expect(result.storageWarning).toContain('storage.local.basePath');
+    const notices = await prisma.notification.findMany({ where: { title: 'Storage da verificare dopo il ripristino' } });
+    expect(notices.map(n => n.userId)).toContain(admin.session.user.id);
+  });
+
+  it('a backup with the same storage settings reports nothing', async () => {
+    expect((await restore()).storageWarning).toBeNull();
+  });
+
   describe('the restored sign-in configuration', () => {
     const restoredAuth = (rows: Record<string, string | null>) => apply.mockImplementation(async () => {
       for (const [key, value] of Object.entries(rows)) {
         if (value === null) await prisma.appConfig.deleteMany({ where: { key } });
         else await prisma.appConfig.upsert({ where: { key }, update: { value, isEncrypted: false }, create: { key, value } });
       }
+      return RESTORE_TAIL;
     });
     const restoreNotices = () => prisma.notification.findMany({ where: { title: 'Accesso da verificare dopo il ripristino' } });
     const LDAP_OFF = expect.stringContaining('LDAP è disattivato');
@@ -220,6 +237,7 @@ describe('backup.restore on each instance role (#200)', () => {
     it('a strategy encrypted under another master key is reported, never thrown', async () => {
       apply.mockImplementation(async () => {
         await prisma.appConfig.update({ where: { key: 'auth.strategy' }, data: { value: 'not-a-ciphertext', isEncrypted: true } });
+        return RESTORE_TAIL;
       });
 
       expect(await restore()).toMatchObject({ success: true, authWarnings: [UNREADABLE] });

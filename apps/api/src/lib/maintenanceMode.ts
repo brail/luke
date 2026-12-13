@@ -212,6 +212,15 @@ export async function writeMaintenanceState(prisma: PrismaClient, next: Maintena
 }
 
 /**
+ * Writes the whole state on the caller's transaction, which holds the AppConfig write lock. Publishes
+ * nothing: the caller does after its commit (`transitionMaintenanceState`), or the restore's own
+ * write-back does (`completeRestoreTail`).
+ */
+export async function writeMaintenanceStateTx(tx: Prisma.TransactionClient, next: MaintenanceModeState): Promise<void> {
+  await writeConfigsTx(tx, [{ key: MAINTENANCE_STATE_KEY, value: JSON.stringify(next), encrypt: false }]);
+}
+
+/**
  * A conditional transition (#248, rule 3): under the AppConfig write lock, reads the stored state
  * uncached and lets `decide` answer the next state, or `null` when the transition no longer applies
  * (another request or tick got there first). Writes it in the same transaction, then publishes it
@@ -229,7 +238,7 @@ export async function transitionMaintenanceState(
     const previous = await readStoredState(tx);
     const next = decide(previous);
     if (!next) return null;
-    await writeConfigsTx(tx, [{ key: MAINTENANCE_STATE_KEY, value: JSON.stringify(next), encrypt: false }]);
+    await writeMaintenanceStateTx(tx, next);
     return { previous, next };
   });
   if (transition) publish(transition.next);

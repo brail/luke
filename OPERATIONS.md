@@ -314,9 +314,19 @@ error in the `Configuration item not saved` log line.
 `pg_restore` runs in one transaction (#311): when it fails, the database is left as it was, and
 while it runs every table is locked, so requests wait for its commit (a few seconds on a database of
 about a million rows). Background work still running can deadlock with it: PostgreSQL then aborts one
-side, and if that is the restore, it fails with the database unchanged and can be retried. A failure
-after it (the activity-log merge, the backup list put back, the file replay) leaves the database
-restored with those steps incomplete.
+side, and if that is the restore, it fails with the database unchanged and can be retried. What
+follows it is one transaction too: the activity-log merge, this instance's backup list and storage
+settings put back, maintenance stored as active, the staging schema dropped. If that fails, the
+database holds the backup as `pg_restore` wrote it, backup list and storage settings included, and the
+staging schema `_luke_restore_stage_*` keeps this instance's: the next restore refuses to discard it
+while it differs from the live tables. A failure in the file replay, last, leaves the database
+restored and the files in part.
+
+A restore never moves the instance to another store: the storage settings (`storage.*`) stay this
+instance's on every instance. When the backup's differ, the restore's answer and a notice to the
+administrators name the keys. After a disaster recovery from a database-only backup whose files live
+in another store, enter that store's settings again in `Impostazioni → Storage`; that also changes
+where the backup list and the pre-restore safety snapshot are read from.
 
 A restore and backup work exclude each other (#308). While a restore runs, creating, deleting,
 importing or bridging a backup is refused, as are the maintenance commands, and the hourly backup tick

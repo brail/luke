@@ -30,7 +30,7 @@ import { MAINTENANCE_STATE_KEY } from '../maintenanceMode';
 
 import { dumpDatabaseToFile, type BackupLogger } from './dumpPipeline';
 import { buildPostgresUrl, dropDatabase, parseDatabaseUrl, recreateDatabase, type PgConnectionParts } from './pgConnection';
-import { restoreDatabaseFromFile, type StagedRestore } from './restorePipeline';
+import { restoreDatabaseFromFile, STORAGE_CONFIG_PREFIX, type StagedRestore } from './restorePipeline';
 
 /** Every dot-ended prefix of a registry key (`'integrations.'`, `'integrations.nav.'`, …): a typo fails `tsc`. */
 type KeyPrefix<K extends string> = K extends `${infer Head}.${infer Tail}` ? `${Head}.` | `${Head}.${KeyPrefix<Tail>}` : never;
@@ -42,7 +42,7 @@ export const OUTBOUND_CONFIG_PREFIXES = [
 ] as const satisfies readonly AppConfigKeyPrefix[];
 
 /** Key prefixes that stay this instance's own: its storage. */
-export const INSTANCE_CONFIG_PREFIXES = ['storage.'] as const satisfies readonly AppConfigKeyPrefix[];
+export const INSTANCE_CONFIG_PREFIXES = [STORAGE_CONFIG_PREFIX] as const satisfies readonly AppConfigKeyPrefix[];
 
 /**
  * Single keys that stay this instance's own. Every registry key is either in one of these lists or

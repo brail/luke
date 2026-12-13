@@ -56,7 +56,7 @@ import { signInProblemsAfterRestore, type SignInProblem } from '../services/auth
 import { getStorageProvider } from '../storage';
 import { signExportToken } from '../utils/downloadToken';
 
-import type { StagedRestore } from '../lib/backup/restorePipeline';
+import type { RestoreTailResult, StagedRestore } from '../lib/backup/restorePipeline';
 
 const BACKUP_SELECT = {
   id: true,
@@ -129,18 +129,49 @@ async function reportSignInProblems(ctx: Context): Promise<string[]> {
   const warnings = problems.map(p => SIGN_IN_PROBLEM_TEXT[p]);
   if (warnings.length === 0) return warnings;
   ctx.logger.warn({ problems }, 'Restore: the restored sign-in configuration can keep administrators out');
-  try {
-    const notified = await notifyAdmins(ctx.prisma, {
-      category: 'SYSTEM',
-      title: 'Accesso da verificare dopo il ripristino',
-      message: `${warnings.join(' ')} Correggi le impostazioni di autenticazione prima di terminare la manutenzione.`,
-      data: { type: 'restore_sign_in', problems },
-    });
-    if (!notified) ctx.logger.warn({ problems }, 'Restore: no administrator received the sign-in configuration notice');
-  } catch (err) {
-    ctx.logger.error({ err }, 'Restore: notifying the administrators of the sign-in configuration failed');
-  }
+  await noticeAdmins(ctx, 'sign-in configuration', { problems }, {
+    category: 'SYSTEM',
+    title: 'Accesso da verificare dopo il ripristino',
+    message: `${warnings.join(' ')} Correggi le impostazioni di autenticazione prima di terminare la manutenzione.`,
+    data: { type: 'restore_sign_in', problems },
+  });
   return warnings;
+}
+
+/**
+ * Tells the administrators that the backup's storage settings differed from this instance's, which
+ * the restore kept (#311). Reports, never fails the restore.
+ *
+ * @returns The warning's text for the caller, or `null` when the settings matched.
+ */
+async function reportStorageDifferences(ctx: Context, keys: string[]): Promise<string | null> {
+  if (keys.length === 0) return null;
+  const warning =
+    `Il backup aveva impostazioni di storage diverse da questa istanza (${keys.join(', ')}): sono state mantenute quelle dell'istanza. ` +
+    'Se i file del backup si trovano in un altro storage, reinserisci le impostazioni in Impostazioni → Storage prima di terminare la manutenzione.';
+  ctx.logger.warn({ keys }, "Restore: the backup's storage settings differed from this instance's; the instance's were kept");
+  await noticeAdmins(ctx, 'storage settings', { keys }, {
+    category: 'SYSTEM',
+    title: 'Storage da verificare dopo il ripristino',
+    message: warning,
+    data: { type: 'restore_storage', keys },
+  });
+  return warning;
+}
+
+/** Sends a restore's notice to the administrators: a failure is logged, never fails the restore. */
+async function noticeAdmins(
+  ctx: Context,
+  about: string,
+  logFields: Record<string, unknown>,
+  notice: Parameters<typeof notifyAdmins>[1]
+): Promise<void> {
+  try {
+    const notified = await notifyAdmins(ctx.prisma, notice);
+    if (!notified) ctx.logger.warn(logFields, `Restore: no administrator received the ${about} notice`);
+  } catch (err) {
+    ctx.logger.error({ err }, `Restore: notifying the administrators of the ${about} failed`);
+  }
 }
 
 /** The fixed answer of a toolchain check (pg_dump, pg_restore, the server's version) that failed for a reason other than a refusal. */
@@ -463,10 +494,12 @@ export const backupRouter = router({
    * @auth {maintenance:backup_restore}
    * @input `{ id: string, preserveAuditLog: boolean, restoreFiles: boolean }`
    * @output `{ success: true, safetySnapshotId: string, neutralized?: { removedKeys, copiedKeys, clearedTables },
-   *   authWarnings: string[] }` —
+   *   authWarnings: string[], storageWarning: string | null }` —
    *   `neutralized` on a non-production instance only; `authWarnings`: the texts of the sign-in problems
    *   of the restored configuration (`signInProblemsAfterRestore`), also sent to the administrators (#200),
-   *   preceded by a warning when the maintenance state could not be written back yet (#308)
+   *   preceded by a warning when the maintenance state could not be written back yet (#308);
+   *   `storageWarning`: set when the backup's storage settings differed from this instance's, which the
+   *   restore kept, also sent to the administrators (#311)
    */
   restore: protectedProcedure
     .use(requirePermission('maintenance:backup_restore'))
@@ -625,6 +658,7 @@ export const backupRouter = router({
           // replaces the stored state mid-run, and the instance must stay closed whatever it reads.
           holdRestoreLockdown(maintenanceState);
           let writtenBack = true;
+          let tail: RestoreTailResult;
           try {
             await writeMaintenanceState(ctx.prisma, maintenanceState);
             await forceLogoutNonAdmins(ctx.prisma);
@@ -636,9 +670,10 @@ export const backupRouter = router({
             });
 
             try {
-              await applyStagedRestore({
+              tail = await applyStagedRestore({
                 prisma: ctx.prisma,
                 staged,
+                maintenance: maintenanceState,
                 preserveAuditLog: input.preserveAuditLog,
                 restoreFiles: input.restoreFiles,
                 logger: ctx.logger,
@@ -671,6 +706,7 @@ export const backupRouter = router({
 
           // Before the audit row, which can fail the call: the restore has happened either way.
           const authWarnings = await reportSignInProblems(ctx);
+          const storageWarning = await reportStorageDifferences(ctx, tail.storageKeysDiffering);
           if (!writtenBack) {
             authWarnings.unshift(
               `Ripristino completato, ma l'istanza non è stata richiusa: nuovo tentativo ogni ${WRITE_BACK_RETRY_MS / 1000} secondi, controlla il log del server`
@@ -690,7 +726,7 @@ export const backupRouter = router({
             },
           });
 
-          return { success: true, safetySnapshotId: safety.id, neutralized, authWarnings };
+          return { success: true, safetySnapshotId: safety.id, neutralized, authWarnings, storageWarning };
         } finally {
           await discardStagedRestore(staged);
         }

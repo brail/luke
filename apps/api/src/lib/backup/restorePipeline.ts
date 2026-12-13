@@ -29,12 +29,14 @@ import { join } from 'path';
 import { finished, pipeline } from 'stream/promises';
 import { createGunzip } from 'zlib';
 
-import { APP_STORAGE_BUCKETS, type IStorageProvider, type StorageBucket } from '@luke/core';
+import { APP_STORAGE_BUCKETS, type IStorageProvider, type MaintenanceModeState, type StorageBucket } from '@luke/core';
 import { Prisma } from '@luke/db';
 import type { PrismaClient } from '@luke/db';
 
 import { getStorageProvider } from '../../storage';
+import { acquireAppConfigWriteLock } from '../configManager';
 import { toErrorMessage } from '../error';
+import { writeMaintenanceStateTx } from '../maintenanceMode';
 
 import { createArchiveExtractor, forEachArchiveEntry } from './archiveFormat';
 import { AUDIT_STAGE_PREFIX, auditStageIdent, newAuditStageSchema } from './auditStage';
@@ -45,6 +47,14 @@ import type { BackupLogger } from './dumpPipeline';
 import type { PgConnectionParts } from './pgConnection';
 
 const TEMP_DIR = join(homedir(), '.luke', 'restore-tmp');
+
+/** The settings a restore keeps this instance's on every instance: its storage (#311). */
+export const STORAGE_CONFIG_PREFIX = 'storage.';
+
+/** This instance's storage settings, as the stash copies them. */
+const LIVE_STORAGE_ROWS = Prisma.sql`
+  SELECT key, value, "isEncrypted" FROM public.app_configs WHERE starts_with(key, ${STORAGE_CONFIG_PREFIX})
+`;
 
 /**
  * A restore refused for a reason the admin can act on: a pg_restore/pg_dump major that differs
@@ -202,18 +212,32 @@ export async function stashPreservedTables(prisma: PrismaClient): Promise<string
     // A schema whose `audit_logs` never landed is a stash that died mid-creation. It protects
     // nothing, and probing it below would fail with "relation does not exist" — an opaque error
     // that would block every subsequent restore until an operator dropped the schema by hand.
-    const [{ present }] = await prisma.$queryRaw<{ present: boolean }[]>(Prisma.sql`
-      SELECT to_regclass(${`${schema_name}.audit_logs`}) IS NOT NULL AS present
+    // Stashes from before #311 have no `app_configs`.
+    const [{ present, hasSettings }] = await prisma.$queryRaw<{ present: boolean; hasSettings: boolean }[]>(Prisma.sql`
+      SELECT to_regclass(${`${schema_name}.audit_logs`}) IS NOT NULL AS present,
+             to_regclass(${`${schema_name}.app_configs`}) IS NOT NULL AS "hasSettings"
     `);
     if (!present) {
       await prisma.$executeRaw(Prisma.sql`DROP SCHEMA ${ident} CASCADE`);
       continue;
     }
 
-    const [{ orphaned }] = await prisma.$queryRaw<{ orphaned: bigint }[]>(Prisma.sql`
-      SELECT count(*) AS orphaned
-      FROM ${ident}.audit_logs s
-      WHERE NOT EXISTS (SELECT 1 FROM public.audit_logs p WHERE p.id = s.id)
+    // What the copy holds that the live tables lack. After a tail that failed it is also the only
+    // copy of the instance's backup inventory and storage settings. The settings are compared
+    // exactly, ciphertexts included: the stash copied these very rows.
+    const settingsDiffering = hasSettings
+      ? Prisma.sql`(SELECT count(*) FROM (
+          (SELECT key, value, "isEncrypted" FROM ${ident}.app_configs EXCEPT ${LIVE_STORAGE_ROWS})
+          UNION ALL
+          (${LIVE_STORAGE_ROWS} EXCEPT SELECT key, value, "isEncrypted" FROM ${ident}.app_configs)
+        ) d)`
+      : Prisma.sql`0::bigint`;
+    const [{ orphaned, records, settings }] = await prisma.$queryRaw<{ orphaned: bigint; records: bigint; settings: bigint }[]>(Prisma.sql`
+      SELECT (SELECT count(*) FROM ${ident}.audit_logs s
+              WHERE NOT EXISTS (SELECT 1 FROM public.audit_logs p WHERE p.id = s.id)) AS orphaned,
+             (SELECT count(*) FROM ${ident}.backup_records s
+              WHERE NOT EXISTS (SELECT 1 FROM public.backup_records p WHERE p.id = s.id)) AS records,
+             ${settingsDiffering} AS settings
     `);
 
     if (orphaned > 0n) {
@@ -224,8 +248,16 @@ export async function stashPreservedTables(prisma: PrismaClient): Promise<string
         'by hand before trying again.'
       );
     }
+    if (records > 0n || settings > 0n) {
+      throw new Error(
+        `Schema "${schema_name}" holds ${records} backup records and ${settings} storage settings that ` +
+        'differ from the live ones: an earlier restore stopped before putting this instance\'s back ' +
+        '(that copy is then the only one left), or they changed since. Check them against the live ' +
+        'tables, put back what is missing, then drop the schema by hand before trying again.'
+      );
+    }
 
-    // Nothing in the copy that the live table has lost. Clear it rather than dead-ending an
+    // Nothing in the copy that the live tables have lost. Clear it rather than dead-ending an
     // operator over a redundant copy.
     await prisma.$executeRaw(Prisma.sql`DROP SCHEMA ${ident} CASCADE`);
   }
@@ -256,6 +288,17 @@ export async function stashPreservedTables(prisma: PrismaClient): Promise<string
              "startedAt", "completedAt", "expiresAt", "createdAt", "fileCount", label, "sourceBackupId"
       FROM public.backup_records
     `),
+    // The instance's storage settings: a restore never moves it to another store (#311). Created
+    // empty, then filled: `CREATE TABLE AS` takes no parameter.
+    prisma.$executeRaw(Prisma.sql`
+      CREATE TABLE ${ident}.app_configs AS
+      SELECT id, key, value, "isEncrypted", "createdAt", "updatedAt" FROM public.app_configs WITH NO DATA
+    `),
+    prisma.$executeRaw(Prisma.sql`
+      INSERT INTO ${ident}.app_configs
+      SELECT id, key, value, "isEncrypted", "createdAt", "updatedAt"
+      FROM public.app_configs WHERE starts_with(key, ${STORAGE_CONFIG_PREFIX})
+    `),
   ]);
   return schema;
 }
@@ -267,7 +310,7 @@ export async function stashPreservedTables(prisma: PrismaClient): Promise<string
  * single-character wildcard — the pattern would also match an unrelated schema, and
  * `auditStageIdent` would then reject it and dead-end the restore.
  */
-async function listAuditStageSchemas(prisma: PrismaClient): Promise<string[]> {
+async function listAuditStageSchemas(prisma: Prisma.TransactionClient): Promise<string[]> {
   const rows = await prisma.$queryRaw<{ schema_name: string }[]>(Prisma.sql`
     SELECT schema_name FROM information_schema.schemata
     WHERE starts_with(schema_name::text, ${AUDIT_STAGE_PREFIX})
@@ -289,7 +332,7 @@ async function listAuditStageSchemas(prisma: PrismaClient): Promise<string[]> {
  * `AuditLog.actor`, and the FK would reject the row otherwise. The event survives without its
  * attribution.
  */
-export async function mergeStashedAuditLog(prisma: PrismaClient, schema: string): Promise<number> {
+export async function mergeStashedAuditLog(prisma: Prisma.TransactionClient, schema: string): Promise<number> {
   const ident = auditStageIdent(schema);
   const merged = await prisma.$executeRaw(Prisma.sql`
     INSERT INTO public.audit_logs
@@ -323,40 +366,37 @@ export async function mergeStashedAuditLog(prisma: PrismaClient, schema: string)
  * single INSERT would have to emit parent before child. `createdById` gets the same NULL
  * treatment as the audit trail's `actorId`, for the same reason.
  */
-export async function restoreStashedBackupRecords(prisma: PrismaClient, schema: string): Promise<number> {
+async function restoreStashedBackupRecords(tx: Prisma.TransactionClient, schema: string): Promise<number> {
   const ident = auditStageIdent(schema);
 
-  // One transaction. The DELETE empties the live inventory and only the INSERT refills it: run
-  // apart, an INSERT that failed on its own would leave the instance with no record of any backup
-  // at all — the pre-restore safety snapshot included, which is the only way back from a restore
-  // that went wrong.
-  const [, restored] = await prisma.$transaction([
-    prisma.$executeRaw(Prisma.sql`DELETE FROM public.backup_records`),
-    prisma.$executeRaw(Prisma.sql`
-      INSERT INTO public.backup_records
-        (id, filename, scope, trigger, status, "sizeBytesEncrypted", "checksumSha256", "ivHex",
-         "authTagHex", "wrappedDekHex", algorithm, "appVersion", "schemaMigrationName",
-         "errorMessage", "createdById", "startedAt", "completedAt", "expiresAt", "createdAt",
-         "fileCount", label, "sourceBackupId")
-      SELECT s.id, s.filename, s.scope::"BackupScope", s.trigger::"BackupTrigger",
-             s.status::"BackupStatus", s."sizeBytesEncrypted", s."checksumSha256",
-             s."ivHex", s."authTagHex", s."wrappedDekHex", s.algorithm, s."appVersion",
-             s."schemaMigrationName", s."errorMessage",
-             CASE WHEN u.id IS NULL THEN NULL ELSE s."createdById" END,
-             s."startedAt", s."completedAt", s."expiresAt", s."createdAt",
-             s."fileCount", s.label, NULL
-      FROM ${ident}.backup_records s
-      LEFT JOIN public.users u ON u.id = s."createdById"
-    `),
-    prisma.$executeRaw(Prisma.sql`
-      UPDATE public.backup_records r
-      SET "sourceBackupId" = s."sourceBackupId"
-      FROM ${ident}.backup_records s
-      WHERE s.id = r.id
-        AND s."sourceBackupId" IS NOT NULL
-        AND EXISTS (SELECT 1 FROM public.backup_records p WHERE p.id = s."sourceBackupId")
-    `),
-  ]);
+  // On the tail's transaction: the DELETE empties the live inventory and only the INSERT refills
+  // it, and an INSERT failing on its own must not leave the instance with no record of any backup,
+  // the pre-restore safety snapshot included.
+  await tx.$executeRaw(Prisma.sql`DELETE FROM public.backup_records`);
+  const restored = await tx.$executeRaw(Prisma.sql`
+    INSERT INTO public.backup_records
+      (id, filename, scope, trigger, status, "sizeBytesEncrypted", "checksumSha256", "ivHex",
+       "authTagHex", "wrappedDekHex", algorithm, "appVersion", "schemaMigrationName",
+       "errorMessage", "createdById", "startedAt", "completedAt", "expiresAt", "createdAt",
+       "fileCount", label, "sourceBackupId")
+    SELECT s.id, s.filename, s.scope::"BackupScope", s.trigger::"BackupTrigger",
+           s.status::"BackupStatus", s."sizeBytesEncrypted", s."checksumSha256",
+           s."ivHex", s."authTagHex", s."wrappedDekHex", s.algorithm, s."appVersion",
+           s."schemaMigrationName", s."errorMessage",
+           CASE WHEN u.id IS NULL THEN NULL ELSE s."createdById" END,
+           s."startedAt", s."completedAt", s."expiresAt", s."createdAt",
+           s."fileCount", s.label, NULL
+    FROM ${ident}.backup_records s
+    LEFT JOIN public.users u ON u.id = s."createdById"
+  `);
+  await tx.$executeRaw(Prisma.sql`
+    UPDATE public.backup_records r
+    SET "sourceBackupId" = s."sourceBackupId"
+    FROM ${ident}.backup_records s
+    WHERE s.id = r.id
+      AND s."sourceBackupId" IS NOT NULL
+      AND EXISTS (SELECT 1 FROM public.backup_records p WHERE p.id = s."sourceBackupId")
+  `);
 
   return restored;
 }
@@ -375,10 +415,78 @@ export async function dropAuditStage(prisma: PrismaClient, schema: string): Prom
  * not — which is what the *next* restore's leftover probe refuses to proceed past, dead-ending it
  * until an operator intervenes. By the time this runs everything worth keeping has been put back.
  */
-async function dropAllAuditStages(prisma: PrismaClient): Promise<void> {
+async function dropAllAuditStages(prisma: Prisma.TransactionClient): Promise<void> {
   for (const schema of await listAuditStageSchemas(prisma)) {
     await prisma.$executeRaw(Prisma.sql`DROP SCHEMA ${auditStageIdent(schema)} CASCADE`);
   }
+}
+
+/**
+ * Puts the instance's stashed `storage.*` rows back exactly — a key the stash lacks is deleted, not
+ * left as the backup had it — and returns the keys whose rows differed: present on one side only,
+ * stored encrypted on one side only, or plaintext on both with another value. Encrypted values are
+ * not compared: each write draws a fresh IV, so equal settings rarely share a ciphertext.
+ */
+async function restoreStashedStorageConfig(tx: Prisma.TransactionClient, schema: string): Promise<string[]> {
+  const ident = auditStageIdent(schema);
+  // Raw SQL: a full join of a staging-schema table against the live one has no ORM equivalent.
+  const differing = await tx.$queryRaw<{ key: string }[]>(Prisma.sql`
+    SELECT coalesce(s.key, p.key) AS key
+    FROM ${ident}.app_configs s
+    FULL JOIN (${LIVE_STORAGE_ROWS}) p
+      ON p.key = s.key
+    WHERE s.key IS NULL OR p.key IS NULL OR s."isEncrypted" <> p."isEncrypted"
+       OR (NOT s."isEncrypted" AND s.value <> p.value)
+    ORDER BY 1
+  `);
+  await tx.appConfig.deleteMany({ where: { key: { startsWith: STORAGE_CONFIG_PREFIX } } });
+  await tx.$executeRaw(Prisma.sql`
+    INSERT INTO public.app_configs (id, key, value, "isEncrypted", "createdAt", "updatedAt")
+    SELECT id, key, value, "isEncrypted", "createdAt", "updatedAt" FROM ${ident}.app_configs
+  `);
+  return differing.map(row => row.key);
+}
+
+/**
+ * The tail's transaction bounds. Measured at about 50 ms for 2452 stashed events, all merged
+ * (#311); it grows with the activity log, so the bound is generous and explicit — the interactive
+ * default of 5 s is not.
+ */
+const RESTORE_TAIL_TX_OPTIONS = { timeout: 120_000, maxWait: 10_000 } as const;
+
+export interface RestoreTailResult {
+  /** Events put back into the activity log; `null` when it was not preserved. */
+  mergedRows: number | null;
+  backupRecords: number;
+  /** `storage.*` keys whose rows differed between the backup and this instance (see `restoreStashedStorageConfig`). */
+  storageKeysDiffering: string[];
+}
+
+/**
+ * Everything between `pg_restore` and the file replay, in one transaction (#311): the activity log
+ * merged back (if asked), the backup inventory and the instance's storage settings put back,
+ * maintenance stored as `maintenance`, every staging schema dropped. Either it all commits or the
+ * database stays as `pg_restore` left it, stash included: the stash is then the only copy of what
+ * the tail puts back, and the next restore refuses to discard it (`stashPreservedTables`).
+ */
+export async function completeRestoreTail(
+  prisma: PrismaClient,
+  params: { stashSchema: string; preserveAuditLog: boolean; maintenance: MaintenanceModeState }
+): Promise<RestoreTailResult> {
+  const { stashSchema, preserveAuditLog, maintenance } = params;
+  return prisma.$transaction(async tx => {
+    const mergedRows = preserveAuditLog ? await mergeStashedAuditLog(tx, stashSchema) : null;
+    // Always, independently of `preserveAuditLog`: the inventory has to match the storage bucket,
+    // which this restore did not touch. See `restoreStashedBackupRecords`.
+    const backupRecords = await restoreStashedBackupRecords(tx, stashSchema);
+    // The AppConfig writes last, under their lock, so that other settings writers wait for them
+    // only, not for the merge.
+    await acquireAppConfigWriteLock(tx);
+    const storageKeysDiffering = await restoreStashedStorageConfig(tx, stashSchema);
+    await writeMaintenanceStateTx(tx, maintenance);
+    await dropAllAuditStages(tx);
+    return { mergedRows, backupRecords, storageKeysDiffering };
+  }, RESTORE_TAIL_TX_OPTIONS);
 }
 
 /**
@@ -547,6 +655,8 @@ export async function stageBackupArchive(params: StageBackupArchiveParams): Prom
 export interface ApplyStagedRestoreParams {
   prisma: PrismaClient;
   staged: StagedRestore;
+  /** The maintenance state the tail stores, closing the instance in the same commit. */
+  maintenance: MaintenanceModeState;
   /** If true, the current audit trail is stashed before the restore and merged back after, so no
    *  event is lost in either direction. See `stashPreservedTables`. */
   preserveAuditLog: boolean;
@@ -559,13 +669,17 @@ export interface ApplyStagedRestoreParams {
  * Applies a staged backup: this is the destructive half, and the only one.
  *
  * The database goes first and the storage files second, so a failing `pg_restore` leaves the
- * files untouched rather than half-replaced.
+ * files untouched rather than half-replaced. Files replay through the provider taken before
+ * `pg_restore`: the instance's own store, whatever the backup's settings said.
+ *
+ * @returns The tail's result: what was put back and which storage settings of the backup differed.
  */
-export async function applyStagedRestore(params: ApplyStagedRestoreParams): Promise<void> {
-  const { prisma, staged, preserveAuditLog, restoreFiles, logger } = params;
+export async function applyStagedRestore(params: ApplyStagedRestoreParams): Promise<RestoreTailResult> {
+  const { prisma, staged, preserveAuditLog, restoreFiles, maintenance, logger } = params;
+  const provider = restoreFiles ? await getStorageProvider(prisma) : undefined;
 
-  // Unconditional: the backup inventory is preserved on every restore. `preserveAuditLog` only
-  // decides whether the audit trail is merged back too, or left as the snapshot restored it.
+  // Unconditional: the backup inventory and the storage settings are preserved on every restore.
+  // `preserveAuditLog` only decides whether the audit trail is merged back too.
   const stashSchema = await stashPreservedTables(prisma);
   const [{ rows }] = await prisma.$queryRaw<{ rows: bigint }[]>(
     Prisma.sql`SELECT count(*) AS rows FROM ${auditStageIdent(stashSchema)}.audit_logs`
@@ -575,24 +689,16 @@ export async function applyStagedRestore(params: ApplyStagedRestoreParams): Prom
   logger.info('Restore: starting pg_restore');
   await restoreDatabaseFromFile(staged.dumpPath);
 
-  if (preserveAuditLog) {
-    const mergedRows = await mergeStashedAuditLog(prisma, stashSchema);
-    logger.info({ mergedRows }, 'Restore: activity log reattached');
-  }
+  const tail = await completeRestoreTail(prisma, { stashSchema, preserveAuditLog, maintenance });
+  logger.info(tail, 'Restore: activity log, backup inventory and storage settings put back');
 
-  // Always, independently of `preserveAuditLog`: the backup inventory has to match the storage
-  // bucket, which this restore did not touch. See `restoreStashedBackupRecords`.
-  const backupRecords = await restoreStashedBackupRecords(prisma, stashSchema);
-  logger.info({ backupRecords }, 'Restore: backup inventory restored');
-
-  await dropAllAuditStages(prisma);
-
-  if (restoreFiles) {
+  if (provider) {
     logger.info('Restore: database restored, replaying file storage');
-    await replayStagedFiles(await getStorageProvider(prisma), staged.stagedFiles);
+    await replayStagedFiles(provider, staged.stagedFiles);
   }
 
   logger.info({ restoredFiles: staged.stagedFiles.length }, 'Restore: completed');
+  return tail;
 }
 
 /** Removes a staged restore's working directory. Safe to call more than once. */
