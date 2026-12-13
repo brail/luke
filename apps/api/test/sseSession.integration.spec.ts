@@ -18,6 +18,8 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 import { SESSION_ABSOLUTE_LIFETIME_SECONDS } from '@luke/core';
 import type { PrismaClient } from '@luke/db';
 
+import { endEverySession } from '../src/lib/sessionRevocation';
+import { setSessionsNotBefore } from '../src/lib/sessionsFloor';
 import { sseStore } from '../src/lib/sseStore';
 import { invalidateTokenVersionCache } from '../src/lib/tokenVersionCache';
 import { isSseSessionLive, registerSseRoute } from '../src/routes/sse';
@@ -146,6 +148,19 @@ describe('isSseSessionLive', () => {
   });
 });
 
+describe('isSseSessionLive against the floor a restore sets', () => {
+  it('refuses a session whose login is not after the floor', async () => {
+    const { session } = await createTestUser('editor');
+    const { ticket } = await createCallerWithSession(session).notifications.getSseTicket();
+    const sseSession = sseStore.consumeTicket(ticket);
+    expect(sseSession).not.toBeNull();
+
+    setSessionsNotBefore(nowSeconds());
+
+    expect(await isSseSessionLive(sseSession!, prisma)).toBe(false);
+  });
+});
+
 describe('notifications.getSseTicket', () => {
   it('refuses a session without authTime: the ticket has no login time to carry', async () => {
     const { session } = await createTestUser('editor');
@@ -175,6 +190,22 @@ describe('the SSE stream', () => {
 
     expect(stream.status).toBe(401);
     expect(stream.events).toEqual([]);
+    expect(sseStore.connectedUserIds()).not.toContain(user.id);
+  });
+
+  it('opens nothing for a session a restore ended while its check at open was held', async () => {
+    const { user, session } = await createTestUser('editor');
+    const { ticket } = await createCallerWithSession(session).notifications.getSseTicket();
+    // The version read answers before the restore's tail publishes; the floor comes after it.
+    const { reachedRead, release } = holdNextUserRead(user.id, { after: true });
+    const opening = openStream(ticket);
+    await reachedRead;
+
+    endEverySession(nowSeconds());
+    release();
+    const stream = await opening;
+
+    expect(stream.status).toBe(401);
     expect(sseStore.connectedUserIds()).not.toContain(user.id);
   });
 

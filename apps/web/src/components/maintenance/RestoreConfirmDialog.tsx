@@ -256,7 +256,8 @@ export function RestoreConfirmDialog({
                 database attuale — se il restore fosse un errore, potrai ripristinare quello
                 snapshot. L&apos;operazione è comunque da considerarsi irreversibile: l&apos;app
                 entra in modalità manutenzione (bloccando tutti gli utenti non-admin) per la
-                durata del ripristino.
+                durata del ripristino. Al termine tutte le sessioni vengono chiuse, compresa la tua:
+                accedi di nuovo per vedere l&apos;esito nelle notifiche.
               </p>
             </div>
           </DialogDescription>

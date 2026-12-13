@@ -33,9 +33,10 @@ import { Prisma } from '@luke/db';
 import type { PrismaClient } from '@luke/db';
 
 import { getStorageProvider } from '../../storage';
-import { acquireAppConfigWriteLock } from '../configManager';
+import { acquireAppConfigWriteLock, writeSessionsNotBeforeTx } from '../configManager';
 import { toErrorMessage } from '../error';
 import { writeMaintenanceStateTx } from '../maintenanceMode';
+import { endEverySession } from '../sessionRevocation';
 
 import { createArchiveExtractor, forEachArchiveEntry } from './archiveFormat';
 import { AUDIT_STAGE_PREFIX, auditStageIdent, newAuditStageSchema } from './auditStage';
@@ -462,16 +463,18 @@ export interface RestoreTailResult {
 /**
  * Everything between `pg_restore` and the file replay, in one transaction (#311): the activity log
  * merged back (if asked), the backup inventory and the instance's storage settings put back,
- * maintenance stored as `maintenance`, every staging schema dropped. Either it all commits or the
- * database stays as `pg_restore` left it, stash included: the stash is then the only copy of what
- * the tail puts back, and the next restore refuses to discard it (`stashPreservedTables`).
+ * maintenance stored as `maintenance`, the instant every earlier session ends at, every
+ * staging schema dropped. Either it all commits or the database stays as `pg_restore` left it, stash
+ * included: the stash is then the only copy of what the tail puts back, and the next restore refuses
+ * to discard it (`stashPreservedTables`). Only after the commit are the sessions ended
+ * (`endEverySession`): a rolled-back tail ends nothing.
  */
 export async function completeRestoreTail(
   prisma: PrismaClient,
   params: { stashSchema: string; preserveAuditLog: boolean; maintenance: MaintenanceModeState }
 ): Promise<RestoreTailResult> {
   const { stashSchema, preserveAuditLog, maintenance } = params;
-  return prisma.$transaction(async tx => {
+  const { notBefore, ...result } = await prisma.$transaction(async tx => {
     const mergedRows = preserveAuditLog ? await mergeStashedAuditLog(tx, stashSchema) : null;
     // Always, independently of `preserveAuditLog`: the inventory has to match the storage bucket,
     // which this restore did not touch. See `restoreStashedBackupRecords`.
@@ -481,9 +484,14 @@ export async function completeRestoreTail(
     await acquireAppConfigWriteLock(tx);
     const storageKeysDiffering = await restoreStashedStorageConfig(tx, stashSchema);
     await writeMaintenanceStateTx(tx, maintenance);
+    // `pg_restore` brought the backup's instant back: every session that began before now ends.
+    const notBefore = Math.floor(Date.now() / 1000);
+    await writeSessionsNotBeforeTx(tx, notBefore);
     await dropAllAuditStages(tx);
-    return { mergedRows, backupRecords, storageKeysDiffering };
+    return { mergedRows, backupRecords, storageKeysDiffering, notBefore };
   }, RESTORE_TAIL_TX_OPTIONS);
+  endEverySession(notBefore);
+  return result;
 }
 
 /**

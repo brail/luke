@@ -459,6 +459,8 @@ const RESTORED_AS_IS = [
   'backup.retentionMinCount', 'backup.target.bucket', 'backup.notifyOnFailure',
   'auditLog.retentionDays', 'auditLog.criticalRetentionDays', 'notification.retentionDays',
   'notification.dedupRetentionDays', 'maintenance.mode.state',
+  // Restored as is in staging; the restore's tail then writes its own instant on every instance.
+  'auth.sessionsNotBefore',
 ];
 
 describe('the neutralized key lists', () => {

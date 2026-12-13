@@ -251,9 +251,10 @@ export async function saveConfig(
  * Keys with a dedicated writer that runs a guard of its own, mapped to it: the kill switch (its
  * last-admin guard and audit row, in one transaction), the role section defaults (ADR-043 and the
  * recovery guard of `sectionAccess.setRoleDefaults`), the sign-in strategy and LDAP switch (the
- * `ldap-only` break-glass guard, #246), and the Google owner tag (minted once, never replaced,
- * ADR-054). `saveConfig` and `saveConfigs` never write them; `deleteConfig` still removes them
- * where the generic router lets it.
+ * `ldap-only` break-glass guard, #246), the Google owner tag (minted once, never replaced,
+ * ADR-054), and the instant a restore ended every session at (written by its tail only).
+ * `saveConfig` and `saveConfigs` never write them; `deleteConfig` still removes them where the
+ * generic router lets it.
  */
 const DEDICATED_WRITERS = {
   'app.sections.disabled': 'saveSectionsDisabled',
@@ -261,6 +262,7 @@ const DEDICATED_WRITERS = {
   'auth.strategy': 'saveAuthConfig',
   'auth.ldap.enabled': 'saveAuthConfig',
   'integrations.google.ownerTag': 'ensureGoogleOwnerTag',
+  'auth.sessionsNotBefore': 'writeSessionsNotBeforeTx',
 } as const satisfies Partial<Record<AppConfigKey, string>>;
 
 /** A key whose writes go through its dedicated writer only (`DEDICATED_WRITERS`). */
@@ -330,6 +332,15 @@ export const APP_CONFIG_WRITE_LOCK_KEY = 'app-config-write';
  */
 export async function acquireAppConfigWriteLock(tx: Prisma.TransactionClient): Promise<void> {
   await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${APP_CONFIG_WRITE_LOCK_KEY}))`;
+}
+
+/**
+ * Stores the instant a restore ended every session at (Unix seconds), in the restore's tail
+ * transaction; the caller holds `acquireAppConfigWriteLock`. Publishing it is `endEverySession`'s,
+ * after the commit.
+ */
+export async function writeSessionsNotBeforeTx(tx: Prisma.TransactionClient, seconds: number): Promise<void> {
+  await writeConfigsTx(tx, [{ key: 'auth.sessionsNotBefore', value: String(seconds), encrypt: false }]);
 }
 
 /**

@@ -14,6 +14,7 @@ import { PrismaClient } from '@luke/db';
 
 import { buildHelmetConfig } from '../src/lib/helmet';
 import { hashPassword } from '../src/lib/password';
+import { sessionsNotBefore } from '../src/lib/sessionsFloor';
 import { type Context } from '../src/lib/trpc';
 import { appRouter } from '../src/routers/index';
 import { registerHealthRoutes } from '../src/routes/health';
@@ -204,6 +205,19 @@ export function revokeViewer(permission: Permission) {
 export function createCallerWithSession(session: UserSession) {
   const ctx = createTestContext(session);
   return appRouter.createCaller(ctx);
+}
+
+/** `session` as if its login had been at `authTime` (Unix seconds). */
+export function withAuthTime(session: UserSession, authTime: number | undefined): UserSession {
+  return { user: { ...session.user, authTime } };
+}
+
+/**
+ * `session` signed in again after a restore ended every session: its login one second past the
+ * floor, within the clock tolerance, so a test need not wait for the next second.
+ */
+export function signedInAfterRestore(session: UserSession): UserSession {
+  return withAuthTime(session, (sessionsNotBefore() ?? Math.floor(Date.now() / 1000)) + 1);
 }
 
 /**

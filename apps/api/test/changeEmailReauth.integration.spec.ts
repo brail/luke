@@ -78,7 +78,7 @@ describe('me.changeEmail asks for the password', () => {
       dana = await prisma.user.create({
         data: { email: 'dana@example.com', username: 'dana', role: 'editor', isActive: true, timezone: 'Europe/Rome' },
       });
-      session = { user: { id: dana.id, email: dana.email, username: dana.username, role: 'editor', tokenVersion: 0 } };
+      session = { user: { id: dana.id, email: dana.email, username: dana.username, role: 'editor', tokenVersion: 0, authTime: Math.floor(Date.now() / 1000) } };
     });
 
     it('a password that proves another account reads as a wrong one', async () => {

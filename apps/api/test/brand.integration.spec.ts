@@ -712,7 +712,7 @@ describe('Brand Router', () => {
       ROLES.forEach((role, i) => {
         contexts[role] = {
           ...testContext,
-          session: { user: created[i], accessToken: `${role}-token` },
+          session: { user: { ...created[i], authTime: Math.floor(Date.now() / 1000) }, accessToken: `${role}-token` },
         };
       });
     });

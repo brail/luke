@@ -11,6 +11,7 @@ import { getTraceId } from './error';
 import { JWT_CLOCK_TOLERANCE_SECONDS, signJWT, verifyJWT, type JWTPayload } from './jwt';
 import { refusedByRestoreLockdown } from './maintenanceMode';
 import { logAccessDenied } from './permissions';
+import { sessionsNotBefore } from './sessionsFloor';
 import { verifyTokenVersion } from './tokenVersionCache';
 
 import type { FastifyRequest, FastifyReply } from 'fastify';
@@ -102,17 +103,20 @@ export function extractTokenFromRequest(
 
 /**
  * `true` while a session that logged in at `authTime` may be used: a finite time, ahead of the clock
- * by no more than the JWT tolerance, and less than `SESSION_ABSOLUTE_LIFETIME_SECONDS` ago. Checked
- * where a bearer becomes a session, and on every heartbeat of an SSE stream (`isSseSessionLive`).
+ * by no more than the JWT tolerance, less than `SESSION_ABSOLUTE_LIFETIME_SECONDS` ago, and after the
+ * last restore (`sessionsNotBefore`; a login in its very second is refused). Checked where a bearer
+ * becomes a session, by `authMiddleware`, and on every check of an SSE stream (`isSseSessionLive`).
  */
 export function isWithinSessionLifetime(authTime: number | undefined): authTime is number {
   const now = Math.floor(Date.now() / 1000);
+  const floor = sessionsNotBefore();
   return (
     // A claim is whatever JSON decoded: `null` for a NaN, `Infinity` for an overflowing number.
     typeof authTime === 'number' &&
     Number.isFinite(authTime) &&
     authTime <= now + JWT_CLOCK_TOLERANCE_SECONDS &&
-    now < authTime + SESSION_ABSOLUTE_LIFETIME_SECONDS
+    now < authTime + SESSION_ABSOLUTE_LIFETIME_SECONDS &&
+    (floor === null || authTime > floor)
   );
 }
 

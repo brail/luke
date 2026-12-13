@@ -10,7 +10,7 @@ import { TRPCError } from '@trpc/server';
 import { isSoleRequestProcedure } from '@luke/core';
 import type { PrismaClient } from '@luke/db';
 
-import { authenticateRequest, extractTokenFromRequest } from './auth';
+import { authenticateRequest, extractTokenFromRequest, isWithinSessionLifetime } from './auth';
 import { SessionEndedError } from './error';
 import { trackWrite } from './inFlightWrites';
 import { assertNotBlockedByMaintenance } from './maintenanceMode';
@@ -117,16 +117,15 @@ export const authMiddleware = t.middleware(async ({ ctx, next }) => {
   }
 
   // Redundant for real HTTP requests — `authenticateRequest` already rejects
-  // revoked tokens — but not for hand-built contexts (tests, internal jobs),
-  // which don't go through it. The check stays because the invariant must hold
-  // for every context, not just ones born from a request.
-  const isTokenVersionValid = await verifyTokenVersion(
-    ctx.session.user.id,
-    ctx.session.user.tokenVersion,
-    ctx.prisma
-  );
+  // revoked tokens and sessions past their lifetime or a restore — but not for
+  // hand-built contexts (tests, internal jobs), which don't go through it. The
+  // checks stay because the invariant must hold for every context, not just ones
+  // born from a request.
+  const isSessionValid =
+    isWithinSessionLifetime(ctx.session.user.authTime) &&
+    (await verifyTokenVersion(ctx.session.user.id, ctx.session.user.tokenVersion, ctx.prisma));
 
-  if (!isTokenVersionValid) {
+  if (!isSessionValid) {
     throw new SessionEndedError('Sessione scaduta, effettua nuovamente il login');
   }
 

@@ -42,7 +42,7 @@ describe('integrations.nav.sync.preview — seasons', () => {
   // Only what the admin path reads: `*:*` needs no database, and an admin bypasses maintenance.
   const ctx = {
     prisma: {},
-    session: { user: { id: 'u1', role: 'admin', email: 'admin@example.com', username: 'admin', tokenVersion: 0 } },
+    session: { user: { id: 'u1', role: 'admin', email: 'admin@example.com', username: 'admin', tokenVersion: 0, authTime: Math.floor(Date.now() / 1000) } },
     req: { log: createSilentLogger() },
     res: {},
     traceId: 't',

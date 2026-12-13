@@ -273,6 +273,7 @@ type IntegerConfigKey = {
 /** A valid stored value for every integer key (its default where it has one): `tsc` fails on a key left out. */
 const VALID_INTEGER: Record<IntegerConfigKey, string> = {
   'smtp.port': '587',
+  'auth.sessionsNotBefore': '1797180000',
   'security.password.minLength': '12',
   'security.tokenVersionCacheTTL': '60000',
   'security.session.maxAge': '28800',

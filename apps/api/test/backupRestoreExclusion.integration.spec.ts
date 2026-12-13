@@ -50,7 +50,7 @@ import { registerBackupImportRoute } from '../src/routes/backupImport';
 import brandLogoRoutes from '../src/routes/brandLogo.routes';
 import { isSseSessionLive, registerSseRoute } from '../src/routes/sse';
 
-import { TEST_USER_PASSWORD, createCallerWithIP, createCallerWithSession, createSilentLogger, createTestContext, createTestUser, setupTestDb } from './helpers';
+import { TEST_USER_PASSWORD, createCallerWithIP, createCallerWithSession, createSilentLogger, createTestContext, createTestUser, setupTestDb, signedInAfterRestore } from './helpers';
 import { multipartRequest, pngPart } from './helpers/multipart';
 import { RESTORE_TAIL } from './helpers/restoreTail';
 
@@ -524,10 +524,13 @@ describe('a restore closes the instance before its safety snapshot (#311)', () =
 
   describe('answers where the database was left', () => {
     const safetyRow = () => prisma.backupRecord.findFirstOrThrow({ where: { trigger: 'PRE_RESTORE_SAFETY' } });
+    const floorRow = () => configManager.getConfig(prisma, 'auth.sessionsNotBefore');
 
     it('unchanged, when it failed before pg_restore', async () => {
       vi.spyOn(restorePipeline, 'applyStagedRestore').mockRejectedValue(new Error('stash failed'));
       await expect(restore()).rejects.toMatchObject({ outcome: 'closed-unchanged' });
+      // Nothing restored: the sessions stay.
+      expect(await floorRow()).toBeNull();
     });
 
     it('unchanged, when pg_restore rolled back: the marker settles on closed (#311)', async () => {
@@ -559,15 +562,30 @@ describe('a restore closes the instance before its safety snapshot (#311)', () =
       });
       try {
         await expect(restore()).rejects.toMatchObject({ outcome: 'closed-restored-incomplete' });
+        // pg_restore brought the backup's session versions back: every earlier session ends, and the
+        // administrators are told.
+        expect(await floorRow()).not.toBeNull();
+        expect(await prisma.notification.count({ where: { title: 'Ripristino incompleto' } })).toBeGreaterThan(0);
         // As after a crash (#311): storage held and maintenance kept until a restart completes the tail.
         expect(storageHoldReason()).toBe('tail-pending');
         expect(await readRestoreMarker()).toMatchObject({ kind: 'valid', marker: { phase: 'applying' } });
-        await expect(appRouter.createCaller(createTestContext(admin.session)).maintenance.mode.end())
+        await expect(appRouter.createCaller(createTestContext(signedInAfterRestore(admin.session))).maintenance.mode.end())
           .rejects.toMatchObject({ code: 'PRECONDITION_FAILED' });
       } finally {
         releaseStorageHoldForTests();
         if (stash) await prisma.$executeRawUnsafe(`DROP SCHEMA IF EXISTS "${stash}" CASCADE`);
       }
+    });
+
+    it('restored, when the tail committed but its answer was lost: sessions end and the administrators are told', async () => {
+      vi.spyOn(restorePipeline, 'applyStagedRestore').mockImplementation(async params => {
+        await params.onPhase?.('applying');
+        // The tail dropped the stash and put the safety row back, then the connection failed.
+        throw new Error('connection lost at commit');
+      });
+      await expect(restore()).rejects.toMatchObject({ outcome: 'closed-restored-incomplete' });
+      expect(await floorRow()).not.toBeNull();
+      expect(await prisma.notification.count({ where: { title: 'Ripristino incompleto' } })).toBeGreaterThan(0);
     });
 
     it('restored with steps missing, when the file replay failed', async () => {
@@ -576,7 +594,22 @@ describe('a restore closes the instance before its safety snapshot (#311)', () =
         throw new Error('replay failed');
       });
       await expect(restore()).rejects.toMatchObject({ outcome: 'closed-restored-incomplete' });
+      // The tail had ended every session, the restoring administrator's too: the outcome reaches
+      // them as a notice, not only in the answer their tab no longer reads.
+      const notices = await prisma.notification.findMany({ where: { title: 'Ripristino incompleto' } });
+      expect(notices.length).toBeGreaterThan(0);
+      expect(notices[0]?.message).toContain('alcuni passi successivi non sono terminati');
+      expect(await floorRow()).not.toBeNull();
     });
+  });
+
+  it('tells the administrators a completed restore, once each', async () => {
+    vi.spyOn(restorePipeline, 'applyStagedRestore').mockResolvedValue(RESTORE_TAIL);
+    await expect(restore()).resolves.toMatchObject({ success: true });
+    const notices = await prisma.notification.findMany({ where: { title: 'Ripristino completato' } });
+    expect(notices.map(n => n.userId)).toContain(admin.user.id);
+    expect(new Set(notices.map(n => n.userId)).size).toBe(notices.length);
+    expect(notices[0]?.message).toContain('Tutte le sessioni sono state chiuse');
   });
 });
 

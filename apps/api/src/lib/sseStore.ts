@@ -45,6 +45,11 @@ function endUser(userId: string): void {
   }
 }
 
+/** Ends every open stream, after a restore ended every session (`endEverySession`). */
+function endAll(): void {
+  for (const userId of [...connections.keys()]) endUser(userId);
+}
+
 /**
  * Discriminated union of all SSE event shapes pushed to connected clients.
  */
@@ -133,7 +138,7 @@ setInterval(() => {
 /**
  * Singleton SSE store exposing the full connection pool and ticket API.
  *
- * - `subscribe` / `unsubscribe` — manage per-user streams; `endUser` ends them all.
+ * - `subscribe` / `unsubscribe` — manage per-user streams; `endUser` ends them all, `endAll` every user's.
  * - `pushToUser` — write an SSE event to all connections for a single user.
  * - `pushToAll` — broadcast an SSE event to every connected client.
  * - `connectedUserIds` — returns the list of user IDs with active connections.
@@ -143,6 +148,7 @@ export const sseStore = {
   subscribe,
   unsubscribe,
   endUser,
+  endAll,
   pushToUser,
   pushToAll,
   connectedUserIds,

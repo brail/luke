@@ -96,6 +96,8 @@ export const AppConfigRegistry = {
   'auth.strategy':                       z.enum(LDAP_STRATEGIES),
   'auth.requireEmailVerification':       booleanConfigSchema,
   'auth.nextAuthSecret':                 z.string().min(32),
+  // Unix seconds: a session is valid only if its login is after it. Written by a restore's tail only.
+  'auth.sessionsNotBefore':              integerConfigSchema(z.number().int().positive()),
 
   // ── RBAC ─────────────────────────────────────────────────────────────────
   // What a valid row is. The reader (`getRbacConfig`) is more lenient on purpose: it keeps every
@@ -511,7 +513,8 @@ export const CONFIG_ROUTER_KEY_REGEX = new RegExp(
  * (`CRITICAL_CONFIG_KEYS`), every LDAP login while LDAP is enabled (the three fields `ldapAuth.ts`
  * requires), or, silently, every link in outgoing email (`app.baseUrl` falls back to
  * `http://localhost:3000`), or Google ownership (`integrations.google.ownerTag`: a new tag would
- * make Luke's own calendars and events strangers to it, ADR-054). `auth.ldap.enabled` changes
+ * make Luke's own calendars and events strangers to it, ADR-054), or the sessions a restore ended
+ * (`auth.sessionsNotBefore`: deleting it would make them valid again). `auth.ldap.enabled` changes
  * only through the LDAP settings save, which refuses turning LDAP off under `ldap-only` (#246). `auth.nextAuthSecret` is a legacy key the seed
  * still writes. Deleting any other key under `CONFIG_ROUTER_PREFIXES` resets it to its default or
  * leaves it unconfigured, which an update can do as well.
@@ -525,6 +528,7 @@ export const UNDELETABLE_CONFIG_KEYS = [
   'auth.ldap.searchFilter',
   'app.baseUrl',
   'integrations.google.ownerTag',
+  'auth.sessionsNotBefore',
 ] as const satisfies readonly AppConfigKey[];
 
 const UNDELETABLE_CONFIG_KEY_SET = new Set<string>(UNDELETABLE_CONFIG_KEYS);

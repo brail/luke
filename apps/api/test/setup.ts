@@ -58,12 +58,15 @@ if (process.env.TEST_DATABASE_URL) {
  * window expiring: there it's an assertion, not cleanup.
  */
 beforeEach(async () => {
-  const [{ rateLimitStore }, { idempotencyStore }] = await Promise.all([
+  const [{ rateLimitStore }, { idempotencyStore }, { setSessionsNotBefore }] = await Promise.all([
     import('../src/lib/ratelimit'),
     import('../src/lib/idempotency'),
+    import('../src/lib/sessionsFloor'),
   ]);
   rateLimitStore.clear();
   idempotencyStore.clear();
+  // The floor a restore sets: a test's restore must not end the next test's sessions.
+  setSessionsNotBefore(null);
 });
 
 /**

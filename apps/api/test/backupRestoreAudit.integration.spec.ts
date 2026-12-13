@@ -26,11 +26,12 @@ import { join } from 'path';
 import { Readable } from 'stream';
 import { buffer } from 'stream/consumers';
 
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 
 import type { MaintenanceModeState } from '@luke/core';
 import { createPrismaClient, type PrismaClient } from '@luke/db';
 
+import { createToken, createUserSession } from '../src/lib/auth';
 import { AUDIT_STAGE_EXCLUDE_ARG, AUDIT_STAGE_PREFIX, newAuditStageSchema } from '../src/lib/backup/auditStage';
 import { buildPostgresUrl, runPgBinary } from '../src/lib/backup/pgConnection';
 import {
@@ -41,7 +42,9 @@ import {
   restoreDatabaseFromFile,
   stashPreservedTables,
 } from '../src/lib/backup/restorePipeline';
+import { getConfig } from '../src/lib/configManager';
 import { DEFAULT_STATE } from '../src/lib/maintenanceMode';
+import { sseStore } from '../src/lib/sseStore';
 import { getStorageProvider, resetStorageProvider } from '../src/storage';
 
 import { ensureTestSchema, getTestPrismaClient } from './helpers/database';
@@ -102,6 +105,10 @@ describe.skipIf(!TEST_DATABASE_URL || skew !== null)('restore: preservazione aud
       connectionString: buildPostgresUrl(scratchDb),
     });
   }, 120_000);
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
 
   afterAll(async () => {
     await prisma?.$disconnect();
@@ -289,6 +296,7 @@ describe.skipIf(!TEST_DATABASE_URL || skew !== null)('restore: preservazione aud
     await prisma.backupRecord.create({
       data: { id: 'tail-in-dump', filename: 'tail-in-dump.enc', scope: 'DB', trigger: 'MANUAL', status: 'COMPLETED' },
     });
+    const dumpedFloor = await storedFloor();
     const dumpPath = await dumpScratch('tail.dump');
     await prisma.backupRecord.create({
       data: { id: 'tail-after-dump', filename: 'tail-after-dump.enc', scope: 'DB', trigger: 'MANUAL', status: 'COMPLETED' },
@@ -309,8 +317,15 @@ describe.skipIf(!TEST_DATABASE_URL || skew !== null)('restore: preservazione aud
     await prisma.$executeRawUnsafe(
       'CREATE EVENT TRIGGER luke_test_refuse_stage_drop ON sql_drop EXECUTE FUNCTION luke_test_refuse_stage_drop()'
     );
+    const before = createToken(await sessionUser('tail-failure'), Math.floor(Date.now() / 1000) - 5);
+    const push = vi.spyOn(sseStore, 'pushToAll');
     try {
       await expect(applyToScratch(dumpPath)).rejects.toThrow(/stage drop refused/);
+
+      // Nothing ended: the floor is the backup's, as pg_restore left it, and nobody was told.
+      expect(await storedFloor()).toBe(dumpedFloor);
+      expect(createUserSession(before)).not.toBeNull();
+      expect(push).not.toHaveBeenCalledWith({ type: 'session-revoked' });
 
       // As pg_restore left them: the backup's inventory and trail, nothing merged or put back.
       expect(await prisma.backupRecord.count({ where: { id: 'tail-after-dump' } })).toBe(0);
@@ -327,6 +342,38 @@ describe.skipIf(!TEST_DATABASE_URL || skew !== null)('restore: preservazione aud
       await prisma.$executeRawUnsafe('DROP FUNCTION IF EXISTS luke_test_refuse_stage_drop()');
       for (const schema of await stashSchemas()) await dropAuditStage(prisma, schema);
     }
+  }, 90_000);
+
+  /** A user row for a session, unique per case: the scratch database keeps earlier cases' rows. */
+  const sessionUser = (name: string) => prisma.user.create({
+    data: { timezone: 'Europe/Rome', email: `${name}-${randomBytes(3).toString('hex')}@x.it`, username: `${name}-${randomBytes(3).toString('hex')}`, role: 'admin' },
+  });
+  const storedFloor = () => getConfig(prisma, 'auth.sessionsNotBefore');
+
+  it.each([
+    ['holds no floor', null],
+    ['holds an older floor', 3600],
+  ])('ends every session that began before the restore when the backup %s', async (_label, olderBy) => {
+    await prisma.appConfig.deleteMany({ where: { key: 'auth.sessionsNotBefore' } });
+    if (olderBy !== null) {
+      await prisma.appConfig.create({
+        data: { key: 'auth.sessionsNotBefore', value: String(Math.floor(Date.now() / 1000) - olderBy) },
+      });
+    }
+    const dumpPath = await dumpScratch('sessions.dump');
+    // Logged in before the restore, after the backup: an administrator, as the one restoring.
+    const restorer = await sessionUser('restorer');
+    const before = createToken(restorer, Math.floor(Date.now() / 1000) - 5);
+    expect(createUserSession(before)).not.toBeNull();
+    const push = vi.spyOn(sseStore, 'pushToAll');
+    const startedAt = Math.floor(Date.now() / 1000);
+
+    await applyToScratch(dumpPath);
+
+    // The tail's own instant replaces the backup's, and every earlier session ends at its commit.
+    expect(Number(await storedFloor())).toBeGreaterThanOrEqual(startedAt);
+    expect(createUserSession(before)).toBeNull();
+    expect(push).toHaveBeenCalledWith({ type: 'session-revoked' });
   }, 90_000);
 
   it('never moves the instance to the backup\'s store, and says when the backup\'s settings differ', async () => {

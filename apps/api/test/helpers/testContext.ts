@@ -69,6 +69,7 @@ export async function createContextForRole(
       username: user.username,
       role: user.role,
       tokenVersion: user.tokenVersion,
+      authTime: Math.floor(Date.now() / 1000),
     },
   };
 

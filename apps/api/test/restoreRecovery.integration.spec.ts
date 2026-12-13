@@ -37,12 +37,13 @@ import {
 import { dropAuditStage, stashPreservedTables } from '../src/lib/backup/restorePipeline';
 import { recoverInterruptedRestore } from '../src/lib/backup/restoreRecovery';
 import { lukeDataDir, TEMP_ROOTS, tempRoot } from '../src/lib/backup/workDirs';
+import { getConfig } from '../src/lib/configManager';
 import { DEFAULT_STATE, getMaintenanceState, restoreLockdownHeld, writeBackRestoreLockdown, writeMaintenanceState } from '../src/lib/maintenanceMode';
 import * as notifications from '../src/lib/notifications';
 import { storagePlugin } from '../src/plugins/storageUpload';
 import { getStorageProvider } from '../src/storage';
 
-import { createCallerAs, setupTestDb } from './helpers';
+import { createCallerAs, createCallerWithSession, createTestUser, setupTestDb, signedInAfterRestore } from './helpers';
 import { databaseExists } from './helpers/pgTools';
 
 const log = pino({ level: 'silent' });
@@ -111,6 +112,7 @@ const restart = () => recoverInterruptedRestore(prisma, log);
 const outcomeRows = (marker: RestoreMarker) =>
   prisma.auditLog.findMany({ where: { action: 'BACKUP_RESTORE', traceId: marker.restoreId } });
 const notices = () => prisma.notification.findMany({ where: { title: 'Ripristino interrotto' } });
+const floorRow = () => getConfig(prisma, 'auth.sessionsNotBefore');
 const stored = () => getMaintenanceState(prisma, { fresh: true });
 const schemaExists = async (name: string) =>
   (await prisma.$queryRawUnsafe<unknown[]>(`SELECT 1 FROM information_schema.schemata WHERE schema_name = '${name}'`)).length > 0;
@@ -165,6 +167,8 @@ describe('restart after an interrupted restore', () => {
     expect(await prisma.backupRecord.count({ where: { id: marker.safetySnapshotId! } })).toBe(1);
     expect(await readRestoreMarker()).toMatchObject({ kind: 'valid', marker: { phase: 'finished' } });
     expect(storageHoldReason()).toBeNull();
+    // The tail completed at start ends every earlier session too.
+    expect(await floorRow()).not.toBeNull();
   });
 
   it('tail pending, written by another image: not completed, storage held, maintenance kept', async () => {
@@ -174,6 +178,8 @@ describe('restart after an interrupted restore', () => {
     expect(await schemaExists(marker.stashSchema)).toBe(true);
     expect(storageHoldReason()).toBe('tail-pending');
     await expect(getStorageProvider(prisma)).rejects.toMatchObject({ code: 'SERVICE_UNAVAILABLE' });
+    // The backup's session versions may be live: every earlier session ends anyway.
+    expect(await floorRow()).not.toBeNull();
   });
 
   it('a failing tail holds storage (raw asset route included) and maintenance; a restart completes it', async () => {
@@ -205,7 +211,7 @@ describe('restart after an interrupted restore', () => {
     } finally {
       await app.close();
     }
-    const admin = await createCallerAs('admin');
+    const admin = createCallerWithSession(signedInAfterRestore((await createTestUser('admin')).session));
     await expect(admin.maintenance.mode.end()).rejects.toMatchObject({ code: 'PRECONDITION_FAILED' });
     await expect(admin.maintenance.backup.restore({
       id: randomUUID(), preserveAuditLog: false, restoreFiles: false, confirmPhrase: BACKUP_RESTORE_CONFIRM_PHRASE,
@@ -255,6 +261,7 @@ describe('restart after an interrupted restore', () => {
     expect((await stored()).status).toBe('ACTIVE');
     expect(storageHoldReason()).toBe('unreadable');
     expect(await prisma.auditLog.count({ where: { action: 'BACKUP_RESTORE' } })).toBe(0);
+    expect(await floorRow()).not.toBeNull();
   });
 
   it('an interruption between the audit row and the notice rolls both back, the marker unsettled; the next start writes both once', async () => {

@@ -57,6 +57,7 @@ import { registerPortafoglioSyncScheduler } from './lib/portafoglioSyncScheduler
 import { rateLimitStore } from './lib/ratelimit';
 import { withReadOnlyQueries } from './lib/readOnlyQuery';
 import { registerRetentionScheduler } from './lib/retentionScheduler';
+import { loadSessionsNotBefore } from './lib/sessionRevocation';
 import { createContext } from './lib/trpc';
 import { createTrustProxy } from './lib/trustProxy';
 import { pinoTraceMiddleware } from './observability/pinoTrace';
@@ -421,6 +422,8 @@ const start = async () => {
     await recoverInterruptedRestore(prisma, fastify.log);
     // Then what interrupted backup work left on disk and in temporary databases (#311).
     await sweepBackupLeftovers(fastify.log);
+    // The instant the last restore ended every session at, after a pending tail completed above.
+    await loadSessionsNotBefore(prisma, fastify.log);
 
     // Validate critical keys in AppConfig
     await validateCriticalConfig(prisma);

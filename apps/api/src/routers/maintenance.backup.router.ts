@@ -17,6 +17,8 @@ import {
   BackupListInputSchema,
   BackupRestoreInputSchema,
   BackupScheduleConfigSchema,
+  DEFAULT_LOCALE,
+  formatInstant,
   RunMigrationBridgeInputSchema,
   type BackupExportHeader,
   type MaintenanceModeState,
@@ -24,6 +26,7 @@ import {
   trpcProceduresOf,
 } from '@luke/core';
 
+import { APPROVED_ADMIN_WHERE } from '../lib/approvedUsers';
 import { logAudit, type AuditParams } from '../lib/auditLog';
 import { newAuditStageSchema } from '../lib/backup/auditStage';
 import { unwrapDek, wrapDekWithPassphrase } from '../lib/backup/crypto';
@@ -62,9 +65,11 @@ import {
   writeBackRestoreLockdown,
   writeMaintenanceState,
 } from '../lib/maintenanceMode';
-import { notifyAdmins } from '../lib/notifications';
+import { bulkNotify, notifyAdmins } from '../lib/notifications';
 import { requirePermission } from '../lib/permissions';
+import { endEverySessionNow } from '../lib/sessionRevocation';
 import { router, protectedProcedure, t, type Context } from '../lib/trpc';
+import { groupByTimeZone } from '../lib/userTimeZone';
 import { signInProblemsAfterRestore, type SignInProblem } from '../services/authConfig.service';
 import { getStorageProvider } from '../storage';
 import { signExportToken } from '../utils/downloadToken';
@@ -170,6 +175,40 @@ async function reportStorageDifferences(ctx: Context, keys: string[]): Promise<s
     data: { type: 'restore_storage', keys },
   });
   return warning;
+}
+
+/**
+ * Tells the administrators how a restore that ended every session went: their tabs were
+ * signed out, so the answer alone may reach nobody. `completed` false: the restore failed after
+ * `pg_restore` committed. Each administrator reads the backup's instant in their own zone. Reports,
+ * never fails the restore.
+ */
+async function noticeRestoreOutcome(
+  ctx: Context,
+  completed: boolean,
+  backup: { completedAt: Date | null; createdAt: Date },
+  neutralized: NeutralizationReport | undefined
+): Promise<void> {
+  const [title, type, tail] = completed
+    ? ['Ripristino completato', 'restore_completed', ". Tutte le sessioni sono state chiuse; l'istanza resta in manutenzione " +
+      'finché non la termini.' + (neutralized ? ' Impostazioni esterne di produzione rimosse.' : '')]
+    : ['Ripristino incompleto', 'restore_incomplete', ', ma alcuni passi successivi non sono terminati (elenco backup, ' +
+      "impostazioni di storage o file). Tutte le sessioni sono state chiuse; l'istanza resta in manutenzione: controlla " +
+      'il log del server prima di terminarla.'];
+  try {
+    const admins = await ctx.prisma.user.findMany({ where: APPROVED_ADMIN_WHERE, select: { id: true, timezone: true } });
+    let notified = false;
+    for (const [timeZone, group] of await groupByTimeZone(ctx.prisma, admins, ctx.logger)) {
+      const when = formatInstant(backup.completedAt ?? backup.createdAt, timeZone, {
+        day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit', timeZoneName: 'short',
+      }, DEFAULT_LOCALE);
+      const message = `Il database è stato ripristinato dal backup del ${when}${tail}`;
+      notified = (await bulkNotify(ctx.prisma, group.map(a => a.id), { category: 'SYSTEM', title, message, data: { type } })) || notified;
+    }
+    if (!notified) ctx.logger.warn('Restore: no administrator received the outcome notice');
+  } catch (err) {
+    ctx.logger.error({ err }, 'Restore: the outcome notice could not be written');
+  }
 }
 
 /** Sends a restore's notice to the administrators: a failure is logged, never fails the restore. */
@@ -784,6 +823,13 @@ export const backupRouter = router({
             if (phase === 'open') throw err;
             const state = await stateOfFailure();
             const outcome: RestoreOutcome = state === 'unchanged' ? 'closed-unchanged' : 'closed-restored-incomplete';
+            // `pg_restore` may have brought the backup's session versions back: every earlier session
+            // ends now, whether or not the tail ran here, and the outcome reaches the
+            // administrators as a notice, since their tabs are signed out too.
+            if (state !== 'unchanged') {
+              await endEverySessionNow(ctx.prisma, ctx.logger);
+              await noticeRestoreOutcome(ctx, false, target, neutralized);
+            }
             actorGone = await restoringActorGone();
             // The restore's own error is what the admin needs: a failing audit row must not replace it.
             await auditRestoreFailure(toErrorCode(err)).catch((auditErr: unknown) => {
@@ -820,6 +866,7 @@ export const backupRouter = router({
           // Before the audit row, which can fail the call: the restore has happened either way.
           const authWarnings = await reportSignInProblems(ctx);
           const storageWarning = await reportStorageDifferences(ctx, tail.storageKeysDiffering);
+          await noticeRestoreOutcome(ctx, true, target, neutralized);
           if (!writtenBack) {
             authWarnings.unshift(
               `Ripristino completato, ma l'istanza non è stata richiusa: nuovo tentativo ogni ${WRITE_BACK_RETRY_MS / 1000} secondi, controlla il log del server`

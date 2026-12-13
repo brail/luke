@@ -21,6 +21,7 @@ import { APPROVED_ADMIN_WHERE } from '../approvedUsers';
 import { logAudit } from '../auditLog';
 import { DEFAULT_STATE, holdRestoreLockdown, writeBackRestoreLockdown } from '../maintenanceMode';
 import { pingRecipients, recipientsOf, writeNotifications, type NotificationRow } from '../notifications';
+import { endEverySessionNow } from '../sessionRevocation';
 
 import {
   holdStorageForRecovery,
@@ -71,6 +72,7 @@ export async function recoverInterruptedRestore(prisma: PrismaClient, log: Recov
       { err: read.cause, path: restoreMarkerPath(), code: 'RESTORE_MARKER_UNREADABLE' },
       'Restore recovery: the restore marker cannot be read; the instance stays closed and storage is held',
     );
+    await endEverySessionNow(prisma, log);
     await writeBackRestoreLockdown(prisma, log);
     return;
   }
@@ -79,6 +81,11 @@ export async function recoverInterruptedRestore(prisma: PrismaClient, log: Recov
   holdRestoreLockdown(marker.maintenance);
   const recovery = await recover(prisma, marker, log);
   holdStorageForState(recovery.state);
+  // A completed tail ended them itself; one left pending, or a state nobody can read, may hold the
+  // backup's session versions.
+  if (recovery.state === 'restored-tail-pending' || recovery.state === 'unknown') {
+    await endEverySessionNow(prisma, log);
+  }
   log.warn({ restoreId: marker.restoreId, phase: marker.phase, ...recovery }, 'Restore recovery: interrupted restore found');
 
   await writeBackRestoreLockdown(prisma, log);

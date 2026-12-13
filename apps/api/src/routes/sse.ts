@@ -32,7 +32,10 @@ export async function isSseSessionLive(session: SseSession, prisma: PrismaClient
   return (
     isWithinSessionLifetime(session.authTime) &&
     !refusedByRestoreLockdown(session.role) &&
-    (await verifyTokenVersion(session.userId, session.tokenVersion, prisma))
+    (await verifyTokenVersion(session.userId, session.tokenVersion, prisma)) &&
+    // Again after the await: a restore that ended every session during it found no stream of this
+    // one to end yet.
+    isWithinSessionLifetime(session.authTime)
   );
 }
 
