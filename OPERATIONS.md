@@ -19,6 +19,7 @@ which supersedes ADR-048 (itself superseding ADR-039).
 - [Error responses](#error-responses)
 - [Signing in when LDAP is unreachable](#signing-in-when-ldap-is-unreachable)
 - [Ending maintenance without the web](#ending-maintenance-without-the-web)
+- [Interrupted restore](#interrupted-restore)
 - [Email deliverability](#email-deliverability)
 - [Reverse proxy](#reverse-proxy)
 - [Release build variables](#release-build-variables)
@@ -318,8 +319,9 @@ side, and if that is the restore, it fails with the database unchanged and can b
 follows it is one transaction too: the activity-log merge, this instance's backup list and storage
 settings put back, maintenance stored as active, the staging schema dropped. If that fails, the
 database holds the backup as `pg_restore` wrote it, backup list and storage settings included, and the
-staging schema `_luke_restore_stage_*` keeps this instance's: the next restore refuses to discard it
-while it differs from the live tables. A failure in the file replay, last, leaves the database
+staging schema `_luke_restore_stage_*` keeps this instance's. Storage, a new restore and the end of
+maintenance are then held until a restart under the same image completes those steps (see
+[Interrupted restore](#interrupted-restore)). A failure in the file replay, last, leaves the database
 restored and the files in part.
 
 A restore never moves the instance to another store: the storage settings (`storage.*`) stay this
@@ -350,8 +352,7 @@ it writes its state back, the restore keeps the instance in maintenance in the A
 the database holds, and only maintenance roles stay signed in. If the write-back fails, the restore says so
 in its answer, the API logs `could not write the maintenance state back` and retries every 30 seconds,
 and the instance stays closed — restores, backup work and maintenance commands refused — until it
-succeeds. A restart before then reopens the instance on whatever the database holds: fix the database
-first, and activate maintenance again at once if the API restarted.
+succeeds. A restart before then comes back closed: see [Interrupted restore](#interrupted-restore).
 
 Failure text the server stores and shows only to administrators is intended:
 the error of a backup record in the backup list, the NAV and Google sync status,
@@ -489,6 +490,47 @@ down, the proxy misrouted — end it through the API from inside its container:
    one — rate limited and audited as `AUTH_LOGIN` — and ending the window writes
    its own audit row. The account needs `maintenance:mode_manage`, which only
    `admin` holds. The image has no `curl`; `node` is the client.
+
+---
+
+## Interrupted restore
+
+A restore keeps a marker, `/root/.luke/restore-in-progress.json` on the API's volume beside the
+master key, from the moment it stores its close until an administrator ends maintenance, which
+removes it first (#311, ADR-059). An API that starts and finds it comes back closed — maintenance
+active, other roles signed out — and, unless the restore had already reported its outcome (it finished,
+or failed and answered before the restart), tells the administrators what it left, once, with a
+notice (`Ripristino interrotto`) and a `BACKUP_RESTORE` audit row (`errorCode: RESTORE_INTERRUPTED`,
+`restoreOutcome`):
+
+- `unchanged`: it stopped before changing the database; the data are the instance's own.
+- `restored`: the database is the backup's. Files are never replayed at start: if the restore was
+  replaying them, repeat it when they are needed.
+- `restored-tail-pending`: `pg_restore` committed but its final steps did not (this instance's backup
+  list and storage settings are still in the staging schema). The API completes them at start, under
+  the same image, and then reads as `restored`.
+- `unknown`: the state cannot be determined.
+
+Check the data, then end maintenance from the banner (or as in
+[Ending maintenance without the web](#ending-maintenance-without-the-web)). Ending it is refused, and
+the message names the path, if the marker cannot be removed.
+
+While the final steps are pending, the state is `unknown` or the marker cannot be read (the log line
+carries `RESTORE_MARKER_UNREADABLE`), the database may hold the backup's storage settings: no file is
+served (`/uploads` answers 503) or stored, and a new restore and ending maintenance are refused. The
+same holds when the final steps fail in the running API. For pending steps, restart the API under the
+same image: it completes them. An image whose latest migration differs refuses to start while the
+marker says the restore was applying, until a start of the previous image has recorded the outcome or
+maintenance is ended (`An interrupted restore … Start the previous image to
+complete the interrupted restore, then upgrade.`): start the previous image, let it complete them,
+then upgrade. For `unknown` or an unreadable marker:
+
+1. In `Impostazioni → Storage`, check that the settings are this instance's store, and correct them if
+   they are the backup's.
+2. Remove the marker: `docker exec luke-api-1 rm /root/.luke/restore-in-progress.json` (the name
+   `docker ps` shows for the `api` service).
+3. Restart the API (`docker restart luke-api-1`): it starts without the hold, still in maintenance;
+   end it once the data are checked.
 
 ---
 

@@ -33,6 +33,15 @@ import { claimBackupWork, claimRestore } from '../lib/backup/exclusion';
 import { classifySchemaCompatibility, runMigrationBridgeJob } from '../lib/backup/migrationBridge';
 import { neutralizeStagedRestore, type NeutralizationReport } from '../lib/backup/nonProductionRestore';
 import {
+  assertStorageNotHeld,
+  holdStorageForState,
+  imageLatestMigration,
+  restoreMarkerPath,
+  writeRestoreMarker,
+  type RestoreMarker,
+  type RestoreMarkerPhase,
+} from '../lib/backup/restoreMarker';
+import {
   applyStagedRestore,
   assertPgToolchainCompatible,
   discardStagedRestore,
@@ -61,7 +70,7 @@ import { signInProblemsAfterRestore, type SignInProblem } from '../services/auth
 import { getStorageProvider } from '../storage';
 import { signExportToken } from '../utils/downloadToken';
 
-import type { RestorePhase, RestoreTailResult, StagedRestore } from '../lib/backup/restorePipeline';
+import type { RestorePhase, RestoreState, RestoreTailResult, StagedRestore } from '../lib/backup/restorePipeline';
 
 const BACKUP_SELECT = {
   id: true,
@@ -535,6 +544,9 @@ export const backupRouter = router({
       // safety snapshot runs inside it.
       const release = await claimRestore();
       try {
+        // An earlier restore's pending steps come first (#311): a restart completes them, or the admin.
+        assertStorageNotHeld();
+
         const target = await ctx.prisma.backupRecord.findUnique({ where: { id: input.id } });
         if (!target || target.status !== 'COMPLETED') {
           throw new TRPCError({ code: 'BAD_REQUEST', message: 'Backup non trovato o non completato' });
@@ -665,21 +677,57 @@ export const backupRouter = router({
           // read from the database, not from where it threw.
           let phase: 'open' | 'closed' | RestorePhase = 'open';
           const stashSchema = newAuditStageSchema();
-          const outcomeOfFailure = async (): Promise<RestoreOutcome> => {
-            if (phase === 'closed') return 'closed-unchanged';
-            if (phase === 'replaying') return 'closed-restored-incomplete';
+          // On the API's volume from the persisted close until an admin ends maintenance: a restart
+          // comes back closed and tells what this restore left (#311).
+          let marker: RestoreMarker = {
+            version: 1,
+            restoreId: ctx.traceId,
+            phase: 'closed',
+            stashSchema,
+            safetySnapshotId: null,
+            backupId: target.id,
+            imageMigrationName: await imageLatestMigration(),
+            preserveAuditLog: input.preserveAuditLog,
+            restoreFiles: input.restoreFiles,
+            maintenance: maintenanceState,
+            username: ctx.session.user.username,
+          };
+          const markPhase = async (next: RestoreMarkerPhase) => {
+            marker = { ...marker, phase: next, safetySnapshotId };
+            await writeRestoreMarker(marker);
+          };
+          const stateOfFailure = async (): Promise<RestoreState> => {
+            if (phase === 'closed') return 'unchanged';
+            if (phase === 'replaying') return 'restored';
             const state = await readRestoreState(ctx.prisma, { stashSchema, safetySnapshotId })
               .catch((err: unknown) => {
                 ctx.logger.error({ err }, 'Restore: could not read where the failed restore left the database');
                 return 'unknown' as const;
               });
-            return state === 'unchanged' ? 'closed-unchanged' : 'closed-restored-incomplete';
+            // The database may hold the backup's storage settings, as after a crash: storage held and
+            // maintenance kept until a restart completes the tail or an admin follows the procedure.
+            holdStorageForState(state);
+            return state;
           };
           try {
             // The writes other requests already have in flight land before the close (#311).
             if (!(await writesSettled(WRITES_WAIT_MS))) {
               await auditRestoreFailure('CONFLICT');
               throw new TRPCError({ code: 'CONFLICT', message: WRITES_STILL_RUNNING });
+            }
+
+            // The marker before the first persisted change: without it, a crash would reopen on whatever
+            // the restore left.
+            try {
+              await writeRestoreMarker(marker);
+            } catch (err) {
+              ctx.logger.error({ err, path: restoreMarkerPath() }, 'Restore: the restore marker could not be written; nothing was touched');
+              await auditRestoreFailure('INTERNAL_SERVER_ERROR');
+              throw new TRPCError({
+                code: 'INTERNAL_SERVER_ERROR',
+                message: `Restore annullato prima di toccare il database: ${DETAIL_IN_LOG}`,
+                cause: err,
+              });
             }
 
             // The close, persisted: maintenance ACTIVE, non-admins signed out. It stays ACTIVE after the
@@ -720,20 +768,35 @@ export const backupRouter = router({
               prisma: ctx.prisma,
               staged,
               stashSchema,
-              onPhase: next => { phase = next; },
+              onPhase: async next => {
+                phase = next;
+                await markPhase(next);
+              },
               maintenance: maintenanceState,
               preserveAuditLog: input.preserveAuditLog,
               restoreFiles: input.restoreFiles,
               logger: ctx.logger,
             });
+            // Not a reason to fail a completed restore: a restart then reads the state from the database.
+            await markPhase('finished').catch((err: unknown) => {
+              ctx.logger.error({ err }, 'Restore: the restore marker was not moved to finished');
+            });
           } catch (err) {
             if (phase === 'open') throw err;
-            const outcome = await outcomeOfFailure();
+            const state = await stateOfFailure();
+            const outcome: RestoreOutcome = state === 'unchanged' ? 'closed-unchanged' : 'closed-restored-incomplete';
             actorGone = await restoringActorGone();
             // The restore's own error is what the admin needs: a failing audit row must not replace it.
             await auditRestoreFailure(toErrorCode(err)).catch((auditErr: unknown) => {
               ctx.logger.error({ err: auditErr }, 'Restore: could not audit the failed restore');
             });
+            // Its outcome recorded, the marker says what a restart and the entrypoint need (#311): an
+            // `applying` left on an unchanged database would refuse the next image for nothing.
+            if (state === 'unchanged' && marker.phase === 'applying') {
+              await markPhase('closed').catch((markErr: unknown) => {
+                ctx.logger.error({ err: markErr }, 'Restore: the restore marker was not moved back to closed');
+              });
+            }
             ctx.logger.error({ outcome, phase, stashSchema }, 'Restore: failed after closing the instance');
             throw new RestoreFailedError(outcome, {
               message: err instanceof TRPCError ? err.message : `Restore fallito: ${DETAIL_IN_LOG}`,

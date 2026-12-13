@@ -683,8 +683,9 @@ export interface ApplyStagedRestoreParams {
   /** This run's stash schema, chosen by the caller (`newAuditStageSchema`) so that it can read where a
    *  failure left the database (`readRestoreState`). */
   stashSchema: string;
-  /** Told each time the restore moves on: once the stash exists, and before the file replay. */
-  onPhase?: (phase: RestorePhase) => void;
+  /** Told each time the restore moves on: once the stash exists, and before the file replay. Awaited:
+   *  the restore marker is durable before `pg_restore` starts (#311). */
+  onPhase?: (phase: RestorePhase) => Promise<void>;
   /** The maintenance state the tail stores, closing the instance in the same commit. */
   maintenance: MaintenanceModeState;
   /** If true, the current audit trail is stashed before the restore and merged back after, so no
@@ -711,7 +712,7 @@ export async function applyStagedRestore(params: ApplyStagedRestoreParams): Prom
   // Unconditional: the backup inventory and the storage settings are preserved on every restore.
   // `preserveAuditLog` only decides whether the audit trail is merged back too.
   const stashSchema = await stashPreservedTables(prisma, params.stashSchema);
-  params.onPhase?.('applying');
+  await params.onPhase?.('applying');
   const [{ rows }] = await prisma.$queryRaw<{ rows: bigint }[]>(
     Prisma.sql`SELECT count(*) AS rows FROM ${auditStageIdent(stashSchema)}.audit_logs`
   );
@@ -724,7 +725,7 @@ export async function applyStagedRestore(params: ApplyStagedRestoreParams): Prom
   logger.info(tail, 'Restore: activity log, backup inventory and storage settings put back');
 
   if (provider) {
-    params.onPhase?.('replaying');
+    await params.onPhase?.('replaying');
     logger.info('Restore: database restored, replaying file storage');
     await replayStagedFiles(provider, staged.stagedFiles);
   }

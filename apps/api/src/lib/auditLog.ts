@@ -196,6 +196,8 @@ const SAFE_KEY_LIST = [
   'trigger',
   'preserveAuditLog',
   'restoreFiles',
+  // Where an interrupted restore left the database, a closed literal (`RestoreState`, #311).
+  'restoreOutcome',
   'dailyTime',
   'retentionDays',
   'retentionMinCount',

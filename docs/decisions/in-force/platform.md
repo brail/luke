@@ -2,7 +2,7 @@
 
 > Current guidance, kept up to date; not a decision record. The ADRs linked here decide: where this page and an Accepted ADR disagree, the ADR holds.
 
-_Last reviewed: 2026-12-08_
+_Last reviewed: 2026-12-13_
 
 ## Rules in force
 
@@ -29,10 +29,14 @@ _Last reviewed: 2026-12-08_
 - ADR-011 is reviewed before any infrastructure decision that touches `replicas`, load balancers or sticky sessions. [ADR-011](../011-single-instance-scaling-constraint.md)
 - A tRPC query never writes: `readOnlyQueries` (on `publicProcedure`) runs it in a read-only scope and `withReadOnlyQueries` on the API's Prisma client refuses every write in it, through any service, except a raw read (`$queryRaw`, `$queryRawUnsafe`) checked by its SQL; `logAudit` writes a read's audit row outside the scope (`outsideReadOnlyScope`); creation is a mutation. The integration suite runs on the guarded client. [ADR-056](../056-api-queries-never-write-enforced-at-runtime.md)
 
+- A backup restore closes the instance before its safety snapshot and keeps it closed after, whatever failed, until an administrator ends maintenance; `pg_restore` and the steps after it are each one transaction; the waits for running work and in-flight writes are a minute each. [ADR-059](../059-a-restore-closes-the-instance-and-a-crash-during-it-comes-back-closed.md)
+- The restore marker (`~/.luke/restore-in-progress.json`, on the API's volume) lives from the stored close until maintenance ends, which removes it first and is refused if it cannot. A restart with it comes back closed, writes the outcome's audit row and notice once, never replays files, and completes a pending tail only as the image that wrote it; the entrypoint (`dist/restoreMarkerGate.js`) refuses an image with another latest migration while the tail may be pending. [ADR-059](../059-a-restore-closes-the-instance-and-a-crash-during-it-comes-back-closed.md)
+
 ## Records
 
 | ADR | Role |
 | --- | --- |
+| [059](../059-a-restore-closes-the-instance-and-a-crash-during-it-comes-back-closed.md) | in force |
 | [037](../037-core-package-export-boundary-two-subpaths.md) | in force |
 | [056](../056-api-queries-never-write-enforced-at-runtime.md) | in force |
 | [024](../024-shared-schemas-and-message-audience.md) ([errata](../024-shared-schemas-and-message-audience.md#errata)) | in force |

@@ -25,6 +25,7 @@ import { getLatestMigrationName } from '../src/lib/backup/dumpPipeline';
 import { BACKUP_WORK_RUNNING, RESTORE_CLOSING, RESTORE_RUNNING } from '../src/lib/backup/exclusion';
 import * as importPipeline from '../src/lib/backup/importPipeline';
 import * as migrationBridge from '../src/lib/backup/migrationBridge';
+import { readRestoreMarker, releaseStorageHoldForTests, storageHoldReason } from '../src/lib/backup/restoreMarker';
 import * as restorePipeline from '../src/lib/backup/restorePipeline';
 import { runBackupSchedulerTick } from '../src/lib/backupScheduler';
 import * as configManager from '../src/lib/configManager';
@@ -463,6 +464,25 @@ describe('a restore closes the instance before its safety snapshot (#311)', () =
     expect(apply).not.toHaveBeenCalled();
     expect((await storedState()).status).toBe('ACTIVE');
     expect(await failureRows()).toBe(1);
+    // A restart reads it as unchanged (#311).
+    expect(await readRestoreMarker()).toMatchObject({ kind: 'valid', marker: { phase: 'closed', safetySnapshotId: null } });
+  });
+
+  it('records each phase in the restore marker before moving on, and finished once done', async () => {
+    let atApplying: unknown;
+    vi.spyOn(restorePipeline, 'applyStagedRestore').mockImplementation(async params => {
+      await params.onPhase?.('applying');
+      atApplying = await readRestoreMarker(); // what a crash during pg_restore would find
+      return RESTORE_TAIL;
+    });
+
+    await restore();
+
+    expect(atApplying).toMatchObject({
+      kind: 'valid',
+      marker: { phase: 'applying', safetySnapshotId: expect.any(String), stashSchema: expect.any(String), username: admin.user.username },
+    });
+    expect(await readRestoreMarker()).toMatchObject({ kind: 'valid', marker: { phase: 'finished' } });
   });
 
   it('refuses a password reset confirmation under its lockdown', async () => {
@@ -485,26 +505,49 @@ describe('a restore closes the instance before its safety snapshot (#311)', () =
       await expect(restore()).rejects.toMatchObject({ outcome: 'closed-unchanged' });
     });
 
+    it('unchanged, when pg_restore rolled back: the marker settles on closed (#311)', async () => {
+      let stash = '';
+      vi.spyOn(restorePipeline, 'applyStagedRestore').mockImplementation(async params => {
+        stash = params.stashSchema;
+        await prisma.$executeRawUnsafe(`CREATE SCHEMA "${stash}"`);
+        await params.onPhase?.('applying');
+        throw new Error('pg_restore failed'); // rolled back: stash and safety row both still there
+      });
+      try {
+        await expect(restore()).rejects.toMatchObject({ outcome: 'closed-unchanged' });
+        expect(await readRestoreMarker()).toMatchObject({ kind: 'valid', marker: { phase: 'closed' } });
+        expect(storageHoldReason()).toBeNull();
+      } finally {
+        if (stash) await prisma.$executeRawUnsafe(`DROP SCHEMA IF EXISTS "${stash}" CASCADE`);
+      }
+    });
+
     it('restored with steps missing, when pg_restore committed and the tail failed', async () => {
       let stash = '';
       vi.spyOn(restorePipeline, 'applyStagedRestore').mockImplementation(async params => {
         stash = params.stashSchema;
         await prisma.$executeRawUnsafe(`CREATE SCHEMA "${stash}"`);
-        params.onPhase?.('applying');
+        await params.onPhase?.('applying');
         // pg_restore brought the backup's inventory: the safety snapshot's row is gone.
         await prisma.backupRecord.delete({ where: { id: (await safetyRow()).id } });
         throw new Error('tail failed');
       });
       try {
         await expect(restore()).rejects.toMatchObject({ outcome: 'closed-restored-incomplete' });
+        // As after a crash (#311): storage held and maintenance kept until a restart completes the tail.
+        expect(storageHoldReason()).toBe('tail-pending');
+        expect(await readRestoreMarker()).toMatchObject({ kind: 'valid', marker: { phase: 'applying' } });
+        await expect(appRouter.createCaller(createTestContext(admin.session)).maintenance.mode.end())
+          .rejects.toMatchObject({ code: 'PRECONDITION_FAILED' });
       } finally {
+        releaseStorageHoldForTests();
         if (stash) await prisma.$executeRawUnsafe(`DROP SCHEMA IF EXISTS "${stash}" CASCADE`);
       }
     });
 
     it('restored with steps missing, when the file replay failed', async () => {
       vi.spyOn(restorePipeline, 'applyStagedRestore').mockImplementation(async params => {
-        params.onPhase?.('replaying');
+        await params.onPhase?.('replaying');
         throw new Error('replay failed');
       });
       await expect(restore()).rejects.toMatchObject({ outcome: 'closed-restored-incomplete' });

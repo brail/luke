@@ -74,6 +74,7 @@ Decisions in force, by area ([ADR-047](047-documentation-architecture-decisions-
 | [056](056-api-queries-never-write-enforced-at-runtime.md) | API Queries Never Write, Enforced at Runtime | Accepted |
 | [057](057-stored-files-deleted-after-commit-and-swept-on-request.md) | Stored Files Deleted After Commit, and Swept on Request | Accepted |
 | [058](058-non-production-instances-refuse-outbound-calls-unless-allowed.md) | Non-production Instances Refuse Outbound Calls Unless the Stack Allows Them | Accepted |
+| [059](059-a-restore-closes-the-instance-and-a-crash-during-it-comes-back-closed.md) | A Restore Closes the Instance, and a Crash During It Comes Back Closed | Accepted |
 
-_Last updated: 2026-12-11_
+_Last updated: 2026-12-13_
 <!-- luke-docs:end:adr-index -->

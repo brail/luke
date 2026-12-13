@@ -17,7 +17,7 @@
  */
 
 import { createWriteStream } from 'fs';
-import { mkdir, readdir, rm } from 'fs/promises';
+import { mkdir, rm } from 'fs/promises';
 import { homedir } from 'os';
 import { join } from 'path';
 import { finished, pipeline } from 'stream/promises';
@@ -25,7 +25,7 @@ import { finished, pipeline } from 'stream/promises';
 import { Client } from 'pg';
 
 import type { SchemaCompatibility, SchemaCompatibilityResult } from '@luke/core';
-import { PRISMA_MIGRATIONS_DIR, PRISMA_PACKAGE_ROOT } from '@luke/db';
+import { PRISMA_PACKAGE_ROOT } from '@luke/db';
 import type { PrismaClient } from '@luke/db';
 
 import { toErrorMessage } from '../error';
@@ -33,6 +33,7 @@ import { toErrorMessage } from '../error';
 import { forEachArchiveEntry } from './archiveFormat';
 import { createPendingBackupRecord, getLatestMigrationName, runBackupJob, type BackupLogger } from './dumpPipeline';
 import { buildPostgresUrl, dropDatabase, parseDatabaseUrl, recreateDatabase, runCommand } from './pgConnection';
+import { bundledMigrationNames } from './restoreMarker';
 import { openBackupArchiveStream, restoreDatabaseFromFile } from './restorePipeline';
 
 import type { PgConnectionParts } from './pgConnection';
@@ -52,8 +53,7 @@ let cachedBundledMigrationNames: string[] | undefined;
 /** Reads `@luke/db`'s migration folder as bundled with this instance (folder names are timestamp-prefixed, so lexical sort = chronological order). */
 async function listBundledMigrationNames(): Promise<string[]> {
   if (cachedBundledMigrationNames) return cachedBundledMigrationNames;
-  const entries = await readdir(PRISMA_MIGRATIONS_DIR, { withFileTypes: true });
-  cachedBundledMigrationNames = entries.filter(e => e.isDirectory()).map(e => e.name).sort();
+  cachedBundledMigrationNames = await bundledMigrationNames();
   return cachedBundledMigrationNames;
 }
 

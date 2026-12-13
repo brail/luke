@@ -22,6 +22,7 @@ import { APPROVED_USER_WHERE } from '../lib/approvedUsers';
 import { logAudit } from '../lib/auditLog';
 import { runInBackground } from '../lib/backgroundWork';
 import { assertNoRestore } from '../lib/backup/exclusion';
+import { assertStorageNotHeld, removeRestoreMarker, restoreMarkerPath } from '../lib/backup/restoreMarker';
 import { getConfigOrDefault } from '../lib/configManager';
 import { withIdempotency } from '../lib/idempotencyTrpc';
 import { sendBulkEmail, sendMaintenanceEndedEmail, sendMaintenanceScheduledEmail } from '../lib/mailer';
@@ -253,9 +254,22 @@ export const maintenanceModeRouter = router({
    * @auth {maintenance:mode_manage}
    * @input None
    * @output The updated `MaintenanceModeState` (status `INACTIVE`), or `BAD_REQUEST` if
-   * maintenance mode isn't active.
+   * maintenance mode isn't active; `PRECONDITION_FAILED` while storage is held after an interrupted
+   * restore, or when the restore marker cannot be removed (#311).
    */
   end: protectedProcedure.use(requirePermission('maintenance:mode_manage')).use(outsideRestore).mutation(async ({ ctx }) => {
+    // After an interrupted restore (#311): while storage is held the restore marker stays, and so does
+    // maintenance. Otherwise the marker goes first: one left behind would close the instance again at
+    // the next restart.
+    assertStorageNotHeld();
+    await removeRestoreMarker().catch((err: unknown) => {
+      ctx.logger.error({ err, path: restoreMarkerPath() }, 'Maintenance: the restore marker could not be removed');
+      throw new TRPCError({
+        code: 'PRECONDITION_FAILED',
+        message: `Impossibile rimuovere il marker del ripristino (${restoreMarkerPath()}): la manutenzione resta attiva. Controlla i permessi del file e riprova.`,
+      });
+    });
+
     // Checked and written under one lock (#248): of two concurrent requests one ends it, the other
     // is refused, so the "concluded" email goes out once.
     const ended = await transitionMaintenanceState(ctx.prisma, current => (current.status === 'ACTIVE' ? DEFAULT_STATE : null));

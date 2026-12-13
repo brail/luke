@@ -29,6 +29,7 @@ import { shutdownTelemetry } from './instrument';
 import { runInitialAccessSnapshot } from './lib/accessSnapshot';
 import { registerDerivativeScheduler } from './lib/assets/derivativeWorker';
 import { tryClaimWork } from './lib/backup/exclusion';
+import { recoverInterruptedRestore } from './lib/backup/restoreRecovery';
 import { registerBackupScheduler } from './lib/backupScheduler';
 import { registerCalendarDigestScheduler } from './lib/calendarDigestScheduler';
 import { registerCalendarNotificationBuffer } from './lib/calendarNotificationBuffer';
@@ -413,6 +414,10 @@ const start = async () => {
     // Database, master key, JWT secret derivation — the tested function, not an inline copy of it.
     // A failure throws to the catch below, which exits.
     await checkBootstrapDependencies(prisma, fastify.log);
+
+    // An interrupted restore comes back closed and tells what it left (#311): before anything reads
+    // the configuration it may have rewritten.
+    await recoverInterruptedRestore(prisma, fastify.log);
 
     // Validate critical keys in AppConfig
     await validateCriticalConfig(prisma);

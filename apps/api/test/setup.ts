@@ -10,10 +10,15 @@
  * must fail explicitly, not fall back to an arbitrary database.
  */
 
+import { mkdtempSync, rmSync } from 'fs';
+import { tmpdir } from 'os';
+import { join } from 'path';
+
 import { afterAll, afterEach, beforeEach } from 'vitest';
 
 import { resetOutboundPolicyForTests } from '@luke/core/server';
 
+import { setRestoreMarkerDirForTests } from '../src/lib/backup/restoreMarker';
 import { initInstance } from '../src/lib/instanceRole';
 
 process.env.NODE_ENV = 'test';
@@ -22,6 +27,12 @@ process.env.NODE_ENV = 'test';
 // Reset first: `@luke/core/server` can be shared across test files in one worker.
 resetOutboundPolicyForTests();
 initInstance({ role: undefined, outboundAllow: undefined });
+
+// The restore marker of this file's restores, never the real `~/.luke` (#311): a marker left there
+// would close the developer's own API at its next start, and files running in parallel would share it.
+const restoreMarkerDir = mkdtempSync(join(tmpdir(), 'luke-restore-marker-'));
+setRestoreMarkerDirForTests(restoreMarkerDir);
+afterAll(() => rmSync(restoreMarkerDir, { recursive: true, force: true }));
 
 if (process.env.TEST_DATABASE_URL) {
   process.env.DATABASE_URL = process.env.TEST_DATABASE_URL;

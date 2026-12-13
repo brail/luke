@@ -29,12 +29,14 @@ import {
 import type { PrismaClient } from '@luke/db';
 
 import { logAudit, type AuditContext } from '../lib/auditLog';
+import { storageHoldReason } from '../lib/backup/restoreMarker';
 import {
   UnreadableStoredConfigError,
   getConfig,
   getConfigOrDefault,
   getStoredConfigOrDefault,
 } from '../lib/configManager';
+import { ServiceUnavailableError } from '../lib/error';
 import { streamToBuffer } from '../lib/imageUpload';
 
 
@@ -170,10 +172,14 @@ async function readStorageType(prisma: PrismaClient): Promise<StorageType> {
  *
  * @returns The active IStorageProvider (local FS or S3-compatible).
  * @throws {Error} When `storage.type` holds a value outside the registry.
+ * @throws {ServiceUnavailableError} While storage is held after an interrupted restore.
  */
 export async function getStorageProvider(
   prisma: PrismaClient
 ): Promise<IStorageProvider> {
+  // After an interrupted restore the database may hold the backup's storage settings (#311): no
+  // provider, cached or new, until a restart deals with it.
+  if (storageHoldReason()) throw new ServiceUnavailableError('maintenance', { message: 'Storage held after an interrupted restore' });
   if (providerInstance) {
     return providerInstance;
   }

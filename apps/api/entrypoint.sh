@@ -12,6 +12,11 @@ until node -e "
   sleep 2
 done
 
+echo "▶ Checking for an interrupted restore..."
+# A restore interrupted after it may have committed completes only under the schema it was written
+# for (#311): an image with another latest migration refuses to start, before migrating.
+node dist/restoreMarkerGate.js
+
 echo "▶ Applying database migrations..."
 # The schema, the migrations and prisma.config.ts live in @luke/db, and the CLI
 # resolves all three from that package's directory — not from this WORKDIR.

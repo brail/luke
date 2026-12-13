@@ -2,7 +2,7 @@
 
 > Current guidance, kept up to date; not a decision record. The ADRs linked here decide: where this page and an Accepted ADR disagree, the ADR holds.
 
-_Last reviewed: 2026-12-10_
+_Last reviewed: 2026-12-13_
 
 ## Rules in force
 
@@ -35,10 +35,12 @@ _Last reviewed: 2026-12-10_
 - The kill switch `storage.derivatives.enabled` is read fresh, never cached, by sync ingest, the worker and the reconcile tick. [ADR-013](../013-asset-derivative-pipeline.md)
 - `readAssetBuffer()` resolves a variant from the row's stored content type and dimensions, never the key's extension, and returns `null` rather than a WebP master when the `export` variant is not ready. [ADR-013](../013-asset-derivative-pipeline.md)
 
+- A backup restore never moves the instance to another store: the `storage.*` settings stay the instance's on every role, and the restore says when the backup's differ. While the database may hold the backup's settings (a restore's tail pending, its state unknown, its marker unreadable, after a crash or a failure in the running process), `getStorageProvider` refuses with `SERVICE_UNAVAILABLE` and `/uploads/:bucket/*` answers 503. [ADR-059](../059-a-restore-closes-the-instance-and-a-crash-during-it-comes-back-closed.md)
 ## Records
 
 | ADR | Role |
 | --- | --- |
+| [059](../059-a-restore-closes-the-instance-and-a-crash-during-it-comes-back-closed.md) | in force |
 | [031](../031-key-based-storage-two-phase-upload-and-presigned-buckets.md) ([errata](../031-key-based-storage-two-phase-upload-and-presigned-buckets.md#errata)) | in force |
 | [012](../012-generic-s3-storage-provider.md) ([errata](../012-generic-s3-storage-provider.md#errata)) | in force |
 | [013](../013-asset-derivative-pipeline.md) ([errata](../013-asset-derivative-pipeline.md#errata)) | in force |

@@ -24,6 +24,7 @@ import type { StorageBucket } from '@luke/core';
 import { APP_STORAGE_BUCKETS } from '@luke/core';
 import { type PrismaClient } from '@luke/db';
 
+import { ServiceUnavailableError } from '../lib/error';
 import { getStorageProvider } from '../storage';
 
 import type { FastifyInstance } from 'fastify';
@@ -91,6 +92,11 @@ export async function storagePlugin(
       reply.header('Cache-Control', 'private, max-age=31536000, immutable');
       reply.send(buffer);
     } catch (err) {
+      // Storage held after an interrupted restore (#311): unavailable, not missing.
+      if (err instanceof ServiceUnavailableError) {
+        reply.code(503).send({ error: 'Service Unavailable' });
+        return;
+      }
       fastify.log.warn({ err, bucket, key }, 'Storage GET failed');
       reply.code(404).send({ error: 'Not Found' });
     }
