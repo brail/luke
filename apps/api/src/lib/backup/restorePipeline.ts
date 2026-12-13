@@ -90,6 +90,13 @@ export interface RestoreDatabaseFromFileOptions {
  * skew does not exist in the deployed setup — apps/api/Dockerfile pins postgresql16-client and
  * every docker-compose file runs postgres:16-alpine — and tolerating it is not worth reopening
  * the silent-partial-restore hole.
+ *
+ * And atomic (#311): `--single-transaction` (which implies `--exit-on-error`; that flag stays
+ * explicit, the guard without the transaction) makes a failure anywhere — a DROP refused by a
+ * dependency the archive does not know about, a crash, a killed process — leave the database as
+ * it was, where per-statement commits left it half-dropped. The price is that every lock is held
+ * to the commit: all tables stay locked for the whole run, and the run holds about 30 lock-table
+ * slots per table — `backupRestoreAudit.integration.spec.ts` keeps that under half the table.
  */
 export async function restoreDatabaseFromFile(
   dumpPath: string,
@@ -99,6 +106,7 @@ export async function restoreDatabaseFromFile(
   await runPgBinary('pg_restore', [
     ...(clean ? ['--clean', '--if-exists'] : []),
     '--exit-on-error',
+    '--single-transaction',
     '--no-owner',
     '--no-privileges',
     '--host', db.host,

@@ -18,8 +18,9 @@
  * restore. Data must go back; the audit trail must not lose the events written in between.
  */
 
+import { execFileSync } from 'child_process';
 import { randomBytes } from 'crypto';
-import { mkdtemp, rm } from 'fs/promises';
+import { mkdtemp, readFile, rm } from 'fs/promises';
 import { tmpdir } from 'os';
 import { join } from 'path';
 
@@ -42,6 +43,12 @@ import { partsFrom, pgToolchainSkew, TEST_DATABASE_URL } from './helpers/pgTools
 import type { PgConnectionParts } from '../src/lib/backup/pgConnection';
 
 const skew = pgToolchainSkew('backupRestoreAudit');
+
+/**
+ * Production's lock table: max_locks_per_transaction × (max_connections + max_prepared_transactions)
+ * at the postgres:16-alpine defaults (64 × (100 + 0)), which docker-compose.prod.yml does not change.
+ */
+const PRODUCTION_LOCK_SLOTS = 64 * 100;
 
 describe.skipIf(!TEST_DATABASE_URL || skew !== null)('restore: preservazione audit log', () => {
   const scratchName = `luke_test_restore_${randomBytes(6).toString('hex')}`;
@@ -166,6 +173,64 @@ describe.skipIf(!TEST_DATABASE_URL || skew !== null)('restore: preservazione aud
       restoreDatabaseFromFile(badPath, { db: scratchDb })
     ).rejects.toThrow(/versione|version/i);
     expect(await prisma.user.count()).toBe(usersBefore);
+  }, 60_000);
+
+  it('leaves the database as it was when a drop fails half-way', async () => {
+    // #311 (1): pg_restore commits statement by statement unless asked for one transaction. A
+    // dependency the archive does not know about (a view in another schema on public.users,
+    // created after the backup) makes `--clean` fail on DROP TABLE users after the foreign keys
+    // and the tables dropped before it are gone. The database has to come out unchanged.
+    const shape = () => prisma.$queryRaw<{ tables: bigint; fks: bigint }[]>`
+      SELECT (SELECT count(*) FROM pg_tables WHERE schemaname = 'public') AS tables,
+             (SELECT count(*) FROM pg_constraint c JOIN pg_namespace n ON n.oid = c.connamespace
+               WHERE n.nspname = 'public' AND c.contype = 'f') AS fks
+    `;
+    await prisma.$executeRaw`CREATE SCHEMA luke_test_dependent`;
+    try {
+      await prisma.$executeRaw`CREATE VIEW luke_test_dependent.user_ids AS SELECT id FROM public.users`;
+      const before = await shape();
+      const usersBefore = await prisma.user.findMany({ orderBy: { id: 'asc' } });
+
+      await expect(restoreDatabaseFromFile(backupPath, { db: scratchDb })).rejects.toThrow(/depend/);
+
+      expect(await shape()).toEqual(before);
+      expect(await prisma.user.findMany({ orderBy: { id: 'asc' } })).toEqual(usersBefore);
+    } finally {
+      await prisma.$executeRaw`DROP SCHEMA luke_test_dependent CASCADE`;
+    }
+  }, 60_000);
+
+  it('restores in one transaction whose locks fit in half the lock table', async () => {
+    // The price of the atomic restore: every lock is held to the commit, about 30 per table. The
+    // count follows the schema, not the data; past half the production lock table a concurrent
+    // workload can exhaust it ("out of shared memory") and the restore fails. Before this fires,
+    // raise max_locks_per_transaction in the compose files (and here). The flags repeat
+    // restoreDatabaseFromFile's: pg_restore writes the same statements as a script, which psql
+    // runs with its COMMIT swapped for a count of the session's locks and a rollback.
+    const scriptPath = join(workDir, 'restore.sql');
+    await runPgBinary('pg_restore', [
+      '--clean', '--if-exists', '--exit-on-error', '--single-transaction', '--no-owner', '--no-privileges',
+      '--file', scriptPath, backupPath,
+    ], scratchDb.password);
+    const script = await readFile(scriptPath, 'utf8');
+    const commitAt = script.lastIndexOf('COMMIT;');
+    expect(commitAt).toBeGreaterThan(0);
+
+    const out = execFileSync('psql', [
+      '--no-psqlrc', '--quiet', '--tuples-only', '--no-align', '--set', 'ON_ERROR_STOP=1',
+      '--host', scratchDb.host, '--port', scratchDb.port, '--username', scratchDb.user,
+      '--dbname', scratchName,
+    ], {
+      input: `${script.slice(0, commitAt)}SELECT count(*) FROM pg_locks WHERE pid = pg_backend_pid();\nROLLBACK;\n`,
+      encoding: 'utf8',
+      env: { ...process.env, PGPASSWORD: scratchDb.password },
+      timeout: 50_000, // a psql stuck on a lock fails the test instead of hanging the worker
+    });
+    // The last line: the script's own SELECTs (search_path) print empty rows before it.
+    const held = Number(out.trim().split('\n').pop());
+
+    expect(held).toBeGreaterThan(0);
+    expect(held, `${held} locks held at the commit`).toBeLessThan(PRODUCTION_LOCK_SLOTS / 2);
   }, 60_000);
 
   it('keeps the backup inventory instead of rolling it back', async () => {

@@ -311,6 +311,13 @@ import (`config.setMultiple`, `config.importJson`) keeps the text of a refusal
 the app wrote for one key, and names any other failure with a fixed text, the
 error in the `Configuration item not saved` log line.
 
+`pg_restore` runs in one transaction (#311): when it fails, the database is left as it was, and
+while it runs every table is locked, so requests wait for its commit (a few seconds on a database of
+about a million rows). Background work still running can deadlock with it: PostgreSQL then aborts one
+side, and if that is the restore, it fails with the database unchanged and can be retried. A failure
+after it (the activity-log merge, the backup list put back, the file replay) leaves the database
+restored with those steps incomplete.
+
 A restore and backup work exclude each other (#308). While a restore runs, creating, deleting,
 importing or bridging a backup is refused, as are the maintenance commands, and the hourly backup tick
 is skipped (the next tick takes the latest slot if it is still missing); a restore is refused while any

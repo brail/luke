@@ -164,16 +164,15 @@ export default function MaintenanceBackupPage() {
       void utils.maintenance.backup.list.invalidate();
     },
     onError: err => {
-      // Production masks a failed restore's text, and two different outcomes both arrive as
-      // 500: refused before anything was touched, or failed half-way. Only the second leaves the
-      // maintenance mode the restore itself activated, with its own message, so refresh it and
-      // point at that message.
+      // Production masks a failed restore's text: a refusal before anything was touched and a
+      // failure after the restore's own maintenance write both arrive as 500. Only the second
+      // leaves that maintenance mode, with its own message, so refresh it and point at it.
       void utils.maintenance.backup.list.invalidate();
       void utils.maintenance.mode.getStatus.invalidate();
       toast.error(
         getTrpcErrorMessage(err, {
           INTERNAL_SERVER_ERROR:
-            'Ripristino non riuscito. Se la manutenzione è attiva con il messaggio «Ripristino database in corso», il database può essere ripristinato solo in parte: controlla i log del server prima di disattivarla.',
+            'Ripristino non riuscito. Se la manutenzione è attiva con il messaggio «Ripristino database in corso», il database può essere rimasto com\'era o essere già stato ripristinato, con i passi successivi (elenco backup, file) incompleti: controlla i log del server prima di disattivarla.',
         }),
       );
     },
