@@ -20,8 +20,9 @@ import {
 import { logAudit } from '../lib/auditLog';
 import { createToken } from '../lib/auth';
 import { moveUserEmail, sendVerificationEmail } from '../lib/emailHelpers';
-import { isUniqueViolation, SessionEndedError } from '../lib/error';
+import { isUniqueViolation, ServiceUnavailableError, SessionEndedError } from '../lib/error';
 import { withIdempotency } from '../lib/idempotencyTrpc';
+import { restoreLockdownHeld } from '../lib/maintenanceMode';
 import { requirePermission } from '../lib/permissions';
 import { withRateLimit } from '../lib/ratelimit';
 import { revokingTransaction } from '../lib/sessionRevocation';
@@ -30,6 +31,7 @@ import {
   protectedProcedure,
   publicProcedure,
   selfProcedure,
+  t,
 } from '../lib/trpc';
 import {
   authenticateUser,
@@ -38,6 +40,16 @@ import {
   confirmEmailVerification,
   verifyCredentials,
 } from '../services/auth.service';
+
+/**
+ * A write before any session (password reset, email verification), refused while a restore's lockdown
+ * holds (#311): it would write rows the restore replaces. Sign-in stays open to the roles maintenance
+ * lets through.
+ */
+const preSessionProcedure = publicProcedure.use(t.middleware(({ next }) => {
+  if (restoreLockdownHeld()) throw new ServiceUnavailableError('maintenance');
+  return next();
+}));
 
 /**
  * Login schema
@@ -154,7 +166,7 @@ export const authRouter = router({
    * @output {The same success for every address (enumeration protection).}
    * @throws {TRPCError} TOO_MANY_REQUESTS from the per-IP bucket, or the per-address one for any address.
    */
-  requestPasswordReset: publicProcedure
+  requestPasswordReset: preSessionProcedure
     .use(withRateLimit('passwordReset'))
     .input(RequestPasswordResetSchema)
     .mutation(async ({ input, ctx }) => {
@@ -168,7 +180,7 @@ export const authRouter = router({
    * @input {ConfirmPasswordResetSchema} — token and newPassword.
    * @output {Success confirmation.}
    */
-  confirmPasswordReset: publicProcedure
+  confirmPasswordReset: preSessionProcedure
     .use(withRateLimit('passwordReset'))
     .input(ConfirmPasswordResetSchema)
     .mutation(async ({ input, ctx }) => {
@@ -209,7 +221,7 @@ export const authRouter = router({
    * @throws {TRPCError} UNAUTHORIZED for wrong credentials; PRECONDITION_FAILED for an address
    *   already verified; whatever `verifyCredentials` and `sendVerificationEmail` throw.
    */
-  resendVerification: publicProcedure
+  resendVerification: preSessionProcedure
     .use(withRateLimit('passwordReset'))
     .input(LoginSchema)
     .mutation(async ({ input, ctx }) => {
@@ -228,7 +240,7 @@ export const authRouter = router({
    * @input {ConfirmEmailVerificationSchema} — verification token.
    * @output {Success confirmation.}
    */
-  confirmEmailVerification: publicProcedure
+  confirmEmailVerification: preSessionProcedure
     .use(withRateLimit('passwordReset'))
     .input(ConfirmEmailVerificationSchema)
     .mutation(async ({ input, ctx }) => {
@@ -253,7 +265,7 @@ export const authRouter = router({
    *   stopped being, before the write) an active pending LDAP one with a synthetic address;
    *   CONFLICT for a taken address; whatever else `verifyCredentials` throws.
    */
-  submitPendingEmail: publicProcedure
+  submitPendingEmail: preSessionProcedure
     .use(withRateLimit('pendingEmail'))
     .input(SubmitPendingEmailSchema)
     .mutation(async ({ input, ctx }) => {

@@ -182,6 +182,25 @@ export const BACKGROUND_PROCEDURES = ['users.heartbeat', 'notifications.getSseTi
 
 const LANE_PROCEDURES = { essential: ESSENTIAL_PROCEDURES, background: BACKGROUND_PROCEDURES } as const;
 
+/**
+ * Procedures a request carries alone (#311): the restore waits for the writes other requests have
+ * in flight, so it must not share its own request with one. The web sends them unbatched and the API
+ * refuses a batch that carries one.
+ */
+export const SOLE_REQUEST_PROCEDURES = ['maintenance.backup.restore'] as const;
+
+/** Whether a procedure (dotted path) is one a request carries alone. */
+export function isSoleRequestProcedure(procedure: string): boolean {
+  const soleRequest: readonly string[] = SOLE_REQUEST_PROCEDURES;
+  return soleRequest.includes(procedure);
+}
+
+/** The procedures a request URL names, in order, its query string ignored; none outside `/trpc/`. */
+export function trpcProceduresOf(url: string): string[] {
+  const pathname = url.split('?', 1)[0] ?? '';
+  return pathname.startsWith('/trpc/') ? pathname.slice('/trpc/'.length).split(',') : [];
+}
+
 /** The request-limit lane of a signed-in user's request: a listed lane, or `normal` for the rest. */
 export type TrpcLane = keyof typeof LANE_PROCEDURES | 'normal';
 
@@ -192,7 +211,7 @@ export type TrpcLane = keyof typeof LANE_PROCEDURES | 'normal';
  */
 export function trpcLaneOf(pathname: string): TrpcLane {
   if (!pathname.startsWith('/trpc/')) return 'normal';
-  const procedures = pathname.slice('/trpc/'.length).split(',');
+  const procedures = trpcProceduresOf(pathname);
   for (const lane of ['essential', 'background'] as const) {
     const names: readonly string[] = LANE_PROCEDURES[lane];
     if (procedures.every(name => names.includes(name))) return lane;
@@ -202,10 +221,10 @@ export function trpcLaneOf(pathname: string): TrpcLane {
 
 /**
  * Whether a client sends a procedure (dotted path) alone: one in a listed lane, so a batch never
- * mixes it with calls the API counts in the normal lane.
+ * mixes it with calls the API counts in the normal lane, or one a request carries alone.
  */
 export function sendsUnbatched(procedure: string): boolean {
-  return trpcLaneOf(`/trpc/${procedure}`) !== 'normal';
+  return trpcLaneOf(`/trpc/${procedure}`) !== 'normal' || isSoleRequestProcedure(procedure);
 }
 
 /**

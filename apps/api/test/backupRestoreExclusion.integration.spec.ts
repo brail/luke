@@ -30,6 +30,7 @@ import { runBackupSchedulerTick } from '../src/lib/backupScheduler';
 import * as configManager from '../src/lib/configManager';
 import { setGlobalErrorHandler } from '../src/lib/error';
 import { globalRateLimitOptions } from '../src/lib/globalRateLimit';
+import * as inFlightWrites from '../src/lib/inFlightWrites';
 import * as maintenanceMode from '../src/lib/maintenanceMode';
 import {
   DEFAULT_STATE,
@@ -40,7 +41,7 @@ import {
   writeBackRestoreLockdown,
   writeMaintenanceState,
 } from '../src/lib/maintenanceMode';
-import { createContext } from '../src/lib/trpc';
+import { createContext, publicProcedure, router } from '../src/lib/trpc';
 import { appRouter, type AppRouter } from '../src/routers/index';
 import { registerBackupImportRoute } from '../src/routes/backupImport';
 import brandLogoRoutes from '../src/routes/brandLogo.routes';
@@ -329,15 +330,6 @@ describe('while a restore runs (#308)', () => {
     expect(await getMaintenanceState(prisma)).toMatchObject({ status: 'ACTIVE', message: 'Ripristino database in corso' });
   });
 
-  it('a restore that stops before its apply reopens the instance as it was', async () => {
-    vi.spyOn(maintenanceMode, 'forceLogoutNonAdmins').mockRejectedValueOnce(new Error('revoke failed'));
-    const apply = vi.spyOn(restorePipeline, 'applyStagedRestore');
-
-    await expect(restore()).rejects.toThrow('revoke failed');
-    expect(apply).not.toHaveBeenCalled();
-    expect(refusedByRestoreLockdown('editor')).toBe(false);
-  });
-
   it('a restore that fails half-way stays closed, with its state written back and the caches dropped', async () => {
     const { user: editor } = await createTestUser('editor');
     await getRbacConfig(prisma); // warm
@@ -365,6 +357,158 @@ describe('while a restore runs (#308)', () => {
     await running.result;
 
     expect((await getRbacConfig(prisma)).disabledSections).toEqual(['product.pricing']);
+  });
+});
+
+describe('a restore closes the instance before its safety snapshot (#311)', () => {
+  /** The stored maintenance state, past the lockdown and the cache. */
+  const storedState = async () => JSON.parse(
+    (await prisma.appConfig.findUnique({ where: { key: 'maintenance.mode.state' } }))?.value ?? '{}'
+  ) as { status?: string };
+  const failureRows = () => prisma.auditLog.count({ where: { action: 'BACKUP_RESTORE', result: 'FAILURE' } });
+
+  /** A mutation held open until `open()`, as another request's write in flight. */
+  function heldMutation() {
+    const held = gate();
+    const started = gate();
+    const caller = router({
+      write: publicProcedure.mutation(async () => {
+        started.open();
+        await held.opened;
+        return 'written';
+      }),
+    }).createCaller(createTestContext(admin.session));
+    return { result: caller.write(), started: started.opened, open: held.open };
+  }
+
+  it('takes the snapshot only once maintenance is stored as active and other roles are signed out', async () => {
+    const { user: editor } = await createTestUser('editor');
+    let atSnapshot: { status?: string; editorStatus: number } | undefined;
+    vi.spyOn(dumpPipeline, 'runBackupJob').mockImplementation(async ({ backupId: id }) => {
+      const editorStatus = (await app.inject({ method: 'GET', url: '/trpc/me.get', headers: { authorization: bearerOf(editor) } })).statusCode;
+      atSnapshot = { ...(await storedState()), editorStatus };
+      await prisma.backupRecord.update({ where: { id }, data: { status: 'COMPLETED' } });
+    });
+    vi.spyOn(restorePipeline, 'applyStagedRestore').mockResolvedValue(RESTORE_TAIL);
+
+    await restore();
+
+    expect(atSnapshot).toMatchObject({ status: 'ACTIVE', editorStatus: 401 });
+  });
+
+  it('waits for a write in flight in another request before it closes, whoever\'s connection it was', async () => {
+    const write = heldMutation();
+    await write.started;
+    const snapshot = vi.spyOn(dumpPipeline, 'runBackupJob');
+    vi.spyOn(restorePipeline, 'applyStagedRestore').mockResolvedValue(RESTORE_TAIL);
+
+    const restoring = restore();
+    await new Promise(resolve => setTimeout(resolve, 200));
+    expect(snapshot).not.toHaveBeenCalled();
+
+    write.open();
+    await expect(write.result).resolves.toBe('written');
+    await expect(restoring).resolves.toMatchObject({ success: true });
+    expect(snapshot).toHaveBeenCalled();
+  });
+
+  it('refuses a batch that carries it', async () => {
+    const apply = vi.spyOn(restorePipeline, 'applyStagedRestore').mockResolvedValue(RESTORE_TAIL);
+    const response = await app.inject({
+      method: 'POST',
+      url: '/trpc/users.heartbeat,maintenance.backup.restore?batch=1',
+      headers: { authorization: bearerOf(admin.user), 'content-type': 'application/json' },
+      payload: JSON.stringify({
+        1: { id: backupId, preserveAuditLog: true, restoreFiles: false, confirmPhrase: BACKUP_RESTORE_CONFIRM_PHRASE },
+      }),
+    });
+
+    expect(response.json()[1].error.data.code).toBe('BAD_REQUEST');
+    expect(apply).not.toHaveBeenCalled();
+  });
+
+  it('a drain that runs out leaves the instance open and unchanged, with its FAILURE row', async () => {
+    vi.spyOn(inFlightWrites, 'writesSettled').mockResolvedValue(false);
+    const snapshot = vi.spyOn(dumpPipeline, 'runBackupJob');
+    const apply = vi.spyOn(restorePipeline, 'applyStagedRestore');
+
+    await expect(restore()).rejects.toMatchObject({ code: 'CONFLICT' });
+
+    expect(snapshot).not.toHaveBeenCalled();
+    expect(apply).not.toHaveBeenCalled();
+    expect(refusedByRestoreLockdown('editor')).toBe(false);
+    expect((await storedState()).status).not.toBe('ACTIVE');
+    expect(await failureRows()).toBe(1);
+  });
+
+  it('a failed sign-out at the close stays closed, with its FAILURE row and outcome', async () => {
+    vi.spyOn(maintenanceMode, 'forceLogoutNonAdmins').mockRejectedValueOnce(new Error('revoke failed'));
+    const apply = vi.spyOn(restorePipeline, 'applyStagedRestore');
+
+    await expect(restore()).rejects.toMatchObject({ outcome: 'closed-unchanged' });
+
+    expect(apply).not.toHaveBeenCalled();
+    expect((await storedState()).status).toBe('ACTIVE');
+    expect(await failureRows()).toBe(1);
+  });
+
+  it('a failed safety snapshot leaves the instance closed, with its FAILURE row', async () => {
+    vi.spyOn(dumpPipeline, 'runBackupJob').mockImplementation(async ({ backupId: id }) => {
+      await prisma.backupRecord.update({ where: { id }, data: { status: 'FAILED' } });
+    });
+    const apply = vi.spyOn(restorePipeline, 'applyStagedRestore');
+
+    await expect(restore()).rejects.toMatchObject({ outcome: 'closed-unchanged' });
+
+    expect(apply).not.toHaveBeenCalled();
+    expect((await storedState()).status).toBe('ACTIVE');
+    expect(await failureRows()).toBe(1);
+  });
+
+  it('refuses a password reset confirmation under its lockdown', async () => {
+    const running = await restoreHeldInApply();
+    try {
+      await expect((await createCallerWithIP('10.32.0.1', null)).auth.confirmPasswordReset({
+        token: 'a'.repeat(64), newPassword: 'Another-password-1!',
+      })).rejects.toMatchObject({ code: 'SERVICE_UNAVAILABLE' });
+    } finally {
+      running.open();
+      await running.result;
+    }
+  });
+
+  describe('answers where the database was left', () => {
+    const safetyRow = () => prisma.backupRecord.findFirstOrThrow({ where: { trigger: 'PRE_RESTORE_SAFETY' } });
+
+    it('unchanged, when it failed before pg_restore', async () => {
+      vi.spyOn(restorePipeline, 'applyStagedRestore').mockRejectedValue(new Error('stash failed'));
+      await expect(restore()).rejects.toMatchObject({ outcome: 'closed-unchanged' });
+    });
+
+    it('restored with steps missing, when pg_restore committed and the tail failed', async () => {
+      let stash = '';
+      vi.spyOn(restorePipeline, 'applyStagedRestore').mockImplementation(async params => {
+        stash = params.stashSchema;
+        await prisma.$executeRawUnsafe(`CREATE SCHEMA "${stash}"`);
+        params.onPhase?.('applying');
+        // pg_restore brought the backup's inventory: the safety snapshot's row is gone.
+        await prisma.backupRecord.delete({ where: { id: (await safetyRow()).id } });
+        throw new Error('tail failed');
+      });
+      try {
+        await expect(restore()).rejects.toMatchObject({ outcome: 'closed-restored-incomplete' });
+      } finally {
+        if (stash) await prisma.$executeRawUnsafe(`DROP SCHEMA IF EXISTS "${stash}" CASCADE`);
+      }
+    });
+
+    it('restored with steps missing, when the file replay failed', async () => {
+      vi.spyOn(restorePipeline, 'applyStagedRestore').mockImplementation(async params => {
+        params.onPhase?.('replaying');
+        throw new Error('replay failed');
+      });
+      await expect(restore()).rejects.toMatchObject({ outcome: 'closed-restored-incomplete' });
+    });
   });
 });
 

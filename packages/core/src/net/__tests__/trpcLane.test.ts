@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { sendsUnbatched, trpcLaneOf } from '../url.js';
+import { sendsUnbatched, trpcLaneOf, trpcProceduresOf } from '../url.js';
 
 describe('trpcLaneOf', () => {
   it.each([
@@ -31,5 +31,18 @@ describe('trpcLaneOf', () => {
 describe('sendsUnbatched', () => {
   it('sends a listed procedure alone and batches the rest', () => {
     expect([sendsUnbatched('me.get'), sendsUnbatched('users.heartbeat'), sendsUnbatched('notifications.list')]).toEqual([true, true, false]);
+  });
+
+  it('sends a restore alone, out of every lane (#311)', () => {
+    expect(sendsUnbatched('maintenance.backup.restore')).toBe(true);
+    expect(trpcLaneOf('/trpc/maintenance.backup.restore')).toBe('normal');
+  });
+});
+
+describe('trpcProceduresOf', () => {
+  it('lists the procedures of a tRPC path, none outside it', () => {
+    expect(trpcProceduresOf('/trpc/users.heartbeat,maintenance.backup.restore')).toEqual(['users.heartbeat', 'maintenance.backup.restore']);
+    expect(trpcProceduresOf('/api/sse')).toEqual([]);
+    expect(trpcProceduresOf('/trpc/users.heartbeat,maintenance.backup.restore?batch=1')).toHaveLength(2);
   });
 });

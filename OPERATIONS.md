@@ -336,9 +336,18 @@ backup work runs, an import for as long as its upload lasts. Other work does not
 tick, a manual sync answers that a restore runs, an upload's derivatives wait for the reconcile tick, a
 password reset asked then is not sent, a replaced logo's file is left for the stored-file sweep — and
 the restore waits up to a minute for the work already running. If that work still runs after a
-minute, the restore is refused, naming it, and everything starts again. From its maintenance write until it writes
-that state back, the restore keeps the instance in maintenance in the API's memory, whatever the
-database holds, and only maintenance roles stay signed in. If the write-back fails, the restore says so
+minute, the restore is refused, naming it, and everything starts again.
+
+Then the restore closes the instance in the API's memory and waits up to a minute for the writes
+other requests already have in flight (a request still running after its client went away counts);
+if they still run, it is refused and the instance opens again, unchanged. It then stores the close
+— maintenance active, other roles signed out — and only then takes the safety snapshot. From that
+stored close on, the instance stays closed whatever fails, the safety snapshot included, and a failed
+restore's answer says whether the database is as it was or restored with later steps missing. While
+the restore holds the instance closed, password resets and email verifications are refused, sign-in
+stays open to maintenance roles, and the restore must be sent alone, never in a batch of calls. Until
+it writes its state back, the restore keeps the instance in maintenance in the API's memory, whatever
+the database holds, and only maintenance roles stay signed in. If the write-back fails, the restore says so
 in its answer, the API logs `could not write the maintenance state back` and retries every 30 seconds,
 and the instance stays closed — restores, backup work and maintenance commands refused — until it
 succeeds. A restart before then reopens the instance on whatever the database holds: fix the database

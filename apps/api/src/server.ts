@@ -43,6 +43,7 @@ import { registerGoogleSyncScheduler } from './lib/googleSyncScheduler';
 import { setupGracefulShutdown } from './lib/gracefulShutdown';
 import { buildHelmetConfig } from './lib/helmet';
 import { idempotencyStore } from './lib/idempotency';
+import { countRawWrites } from './lib/inFlightWrites';
 import { initInstance } from './lib/instanceRole';
 import { registerKimoSyncScheduler } from './lib/kimoSyncScheduler';
 import { rootLogger } from './lib/logger';
@@ -424,6 +425,7 @@ const start = async () => {
 
     // Register plugins and routes in the correct order
     const corsAllowedOrigins = await registerSecurityPlugins(); // CORS must be registered before tRPC
+    countRawWrites(fastify); // Before any route: raw non-GET routes count as writes in flight (#311)
     await registerTRPCPlugin();
     await registerMultipart(); // Global multipart (required by all upload routes)
     await registerStoragePlugin(); // Storage asset proxy (/uploads/:bucket/*)

@@ -201,7 +201,7 @@ export async function assertPgToolchainCompatible(prisma: PrismaClient): Promise
  * did wipe the trail and this copy is the only one left; that refuses, because clearing it to
  * make room would destroy exactly what it exists to protect.
  */
-export async function stashPreservedTables(prisma: PrismaClient): Promise<string> {
+export async function stashPreservedTables(prisma: PrismaClient, schema = newAuditStageSchema()): Promise<string> {
   // Any schema from an earlier run: either left by a restore that died between stash and merge,
   // or resurrected by a restore whose archive happened to contain one.
   const leftovers = await listAuditStageSchemas(prisma);
@@ -262,7 +262,6 @@ export async function stashPreservedTables(prisma: PrismaClient): Promise<string
     await prisma.$executeRaw(Prisma.sql`DROP SCHEMA ${ident} CASCADE`);
   }
 
-  const schema = newAuditStageSchema();
   const ident = auditStageIdent(schema);
 
   // Raw SQL: a staging schema plus CREATE TABLE AS SELECT has no Prisma ORM equivalent.
@@ -652,9 +651,40 @@ export async function stageBackupArchive(params: StageBackupArchiveParams): Prom
   }
 }
 
+/** How far a restore got (#311): the stash exists and `pg_restore` may commit, or the files are replaying. */
+export type RestorePhase = 'applying' | 'replaying';
+
+/**
+ * Where a restore left the database, read from two facts: this run's stash schema, which only the
+ * tail drops, and the safety snapshot's row, which `pg_restore` removes (the backup predates it)
+ * and the tail puts back. Both present: nothing applied. Stash without the row: restored, tail
+ * pending. Row without the stash: restored. Neither: no commit order leads there — `unknown`.
+ * Meaningful only once the stash was taken (`onPhase('applying')`): before it, "row without the
+ * stash" is also the state of a restore that never started.
+ */
+export type RestoreState = 'unchanged' | 'restored-tail-pending' | 'restored' | 'unknown';
+
+export async function readRestoreState(
+  prisma: PrismaClient,
+  params: { stashSchema: string; safetySnapshotId: string }
+): Promise<RestoreState> {
+  // Raw SQL: whether a schema exists is a catalog read the ORM cannot express.
+  const [{ stash, safety }] = await prisma.$queryRaw<{ stash: boolean; safety: boolean }[]>(Prisma.sql`
+    SELECT EXISTS (SELECT 1 FROM information_schema.schemata WHERE schema_name = ${params.stashSchema}) AS stash,
+           EXISTS (SELECT 1 FROM public.backup_records WHERE id = ${params.safetySnapshotId}) AS safety
+  `);
+  if (stash) return safety ? 'unchanged' : 'restored-tail-pending';
+  return safety ? 'restored' : 'unknown';
+}
+
 export interface ApplyStagedRestoreParams {
   prisma: PrismaClient;
   staged: StagedRestore;
+  /** This run's stash schema, chosen by the caller (`newAuditStageSchema`) so that it can read where a
+   *  failure left the database (`readRestoreState`). */
+  stashSchema: string;
+  /** Told each time the restore moves on: once the stash exists, and before the file replay. */
+  onPhase?: (phase: RestorePhase) => void;
   /** The maintenance state the tail stores, closing the instance in the same commit. */
   maintenance: MaintenanceModeState;
   /** If true, the current audit trail is stashed before the restore and merged back after, so no
@@ -680,7 +710,8 @@ export async function applyStagedRestore(params: ApplyStagedRestoreParams): Prom
 
   // Unconditional: the backup inventory and the storage settings are preserved on every restore.
   // `preserveAuditLog` only decides whether the audit trail is merged back too.
-  const stashSchema = await stashPreservedTables(prisma);
+  const stashSchema = await stashPreservedTables(prisma, params.stashSchema);
+  params.onPhase?.('applying');
   const [{ rows }] = await prisma.$queryRaw<{ rows: bigint }[]>(
     Prisma.sql`SELECT count(*) AS rows FROM ${auditStageIdent(stashSchema)}.audit_logs`
   );
@@ -693,6 +724,7 @@ export async function applyStagedRestore(params: ApplyStagedRestoreParams): Prom
   logger.info(tail, 'Restore: activity log, backup inventory and storage settings put back');
 
   if (provider) {
+    params.onPhase?.('replaying');
     logger.info('Restore: database restored, replaying file storage');
     await replayStagedFiles(provider, staged.stagedFiles);
   }

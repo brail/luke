@@ -7,7 +7,7 @@ import { TRPCError } from '@trpc/server';
 import { getHTTPStatusCodeFromError } from '@trpc/server/http';
 import { ZodError } from 'zod';
 
-import { isProduction, toErrorMessage, type ServiceUnavailableReason } from '@luke/core';
+import { isProduction, toErrorMessage, type RestoreOutcome, type ServiceUnavailableReason } from '@luke/core';
 import { Prisma } from '@luke/db';
 
 import { isRateLimitExceededCause, type RateLimitExceededCause } from './rateLimitError';
@@ -332,6 +332,16 @@ export class ServiceUnavailableError extends TRPCError {
 }
 
 /**
+ * A restore that failed after closing the instance (#311): a server fault (500, masked in production),
+ * with where it left the instance in `data.restoreOutcome` — closed either way.
+ */
+export class RestoreFailedError extends TRPCError {
+  constructor(readonly outcome: RestoreOutcome, { message, cause }: { message: string; cause?: unknown }) {
+    super({ code: 'INTERNAL_SERVER_ERROR', message, cause });
+  }
+}
+
+/**
  * An `UNAUTHORIZED` that means the caller's session is over: a bearer that no longer authenticates
  * (revoked, expired, its user gone or inactive). The formatter sends `data.sessionEnded: true`, the
  * web's only sign-out signal (ADR-052); every other `UNAUTHORIZED` — a wrong current password, a
@@ -367,7 +377,8 @@ export class IdempotencyRefusedError extends TRPCError {
  *   and this keeps every issue with the field it belongs to;
  * - `unavailableReason`, for a `ServiceUnavailableError`: why the service is unavailable;
  * - `sessionEnded`, for a `SessionEndedError`: the session is over, sign out;
- * - `idempotency`, for an `IdempotencyRefusedError`: which refusal of the idempotency layer.
+ * - `idempotency`, for an `IdempotencyRefusedError`: which refusal of the idempotency layer;
+ * - `restoreOutcome`, for a `RestoreFailedError`: where the failed restore left the instance.
  */
 export interface LukeErrorShape extends TRPCDefaultErrorShape {
   data: TRPCDefaultErrorShape['data'] & {
@@ -376,6 +387,7 @@ export interface LukeErrorShape extends TRPCDefaultErrorShape {
     unavailableReason?: ServiceUnavailableReason;
     sessionEnded?: true;
     idempotency?: IdempotencyRefusedError['refusal'];
+    restoreOutcome?: RestoreOutcome;
   };
 }
 
@@ -422,6 +434,7 @@ export const trpcErrorFormatter: TRPCErrorFormatter<Context, LukeErrorShape> = (
       ...(error instanceof ServiceUnavailableError && { unavailableReason: error.reason }),
       ...(error instanceof SessionEndedError && { sessionEnded: true as const }),
       ...(error instanceof IdempotencyRefusedError && { idempotency: error.refusal }),
+      ...(error instanceof RestoreFailedError && { restoreOutcome: error.outcome }),
     },
   };
 };

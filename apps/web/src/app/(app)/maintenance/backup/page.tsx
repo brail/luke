@@ -4,7 +4,7 @@ import { PackageOpen, RotateCcw, Trash2, Upload } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { toast } from 'sonner';
 
-import { buildBackupExportDownloadUrl, type BackupRecord } from '@luke/core';
+import { buildBackupExportDownloadUrl, type BackupRecord, type RestoreOutcome } from '@luke/core';
 
 import { ConfirmDialog } from '../../../../components/ConfirmDialog';
 import { CreateActionButton } from '../../../../components/CreateActionButton';
@@ -102,6 +102,14 @@ function showBackupRecap(backup: BackupRecord) {
   });
 }
 
+/** What a failed restore says, by where it left the instance (#311). */
+const RESTORE_OUTCOME_TEXT: Record<RestoreOutcome, string> = {
+  'closed-unchanged':
+    "Ripristino non riuscito: il database è rimasto com'era. L'istanza resta in manutenzione: controlla il log del server (se è fallito lo snapshot di sicurezza, il dettaglio è nella sua riga in elenco), poi terminala.",
+  'closed-restored-incomplete':
+    "Ripristino non completato: il database è stato ripristinato, ma alcuni passi successivi non sono terminati (elenco backup, impostazioni di storage o file). L'istanza resta in manutenzione: controlla il log del server prima di terminarla.",
+};
+
 export default function MaintenanceBackupPage() {
   const { can } = usePermission();
   const fmt = useFormatDate();
@@ -165,17 +173,13 @@ export default function MaintenanceBackupPage() {
       void utils.maintenance.backup.list.invalidate();
     },
     onError: err => {
-      // Production masks a failed restore's text: a refusal before anything was touched and a
-      // failure after the restore's own maintenance write both arrive as 500. Only the second
-      // leaves that maintenance mode, with its own message, so refresh it and point at it.
+      // Production masks a failed restore's text. One that failed after closing the instance says
+      // where it left it (`data.restoreOutcome`, #311) and keeps it closed, so refresh the
+      // maintenance state too; any other failure left the instance open and untouched.
       void utils.maintenance.backup.list.invalidate();
       void utils.maintenance.mode.getStatus.invalidate();
-      toast.error(
-        getTrpcErrorMessage(err, {
-          INTERNAL_SERVER_ERROR:
-            'Ripristino non riuscito. Se la manutenzione è attiva con il messaggio «Ripristino database in corso», il database può essere rimasto com\'era o essere già stato ripristinato, con i passi successivi (elenco backup, file) incompleti: controlla i log del server prima di disattivarla.',
-        }),
-      );
+      const outcome = err.data?.restoreOutcome;
+      toast.error(outcome ? RESTORE_OUTCOME_TEXT[outcome] : getTrpcErrorMessage(err));
     },
   });
 

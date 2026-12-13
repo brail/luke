@@ -11,6 +11,13 @@ import { intInRange } from './number.js';
 /** Confirmation phrase the restore dialog makes the admin type. */
 export const BACKUP_RESTORE_CONFIRM_PHRASE = 'RIPRISTINA';
 
+/**
+ * Where a failed restore left the instance, once it had closed it (#311): closed either way, with the
+ * database as it was, or restored with later steps (backup list, storage settings, files) missing.
+ * Sent as `data.restoreOutcome` of the error; absent when the restore failed before closing.
+ */
+export type RestoreOutcome = 'closed-unchanged' | 'closed-restored-incomplete';
+
 export const BackupScopeSchema = z.enum(['DB', 'DB_AND_FILES']);
 
 /** Optional free-text label, shared by any backup-creating input (manual create, import). */

@@ -88,6 +88,11 @@ export function releaseRestoreLockdown(): void {
   if (!restoreLockdown?.writeBackPending) restoreLockdown = null;
 }
 
+/** Whether a restore's lockdown is held: from its close until its state is written back. */
+export function restoreLockdownHeld(): boolean {
+  return restoreLockdown !== null;
+}
+
 /** Whether a restore has not yet written its state back: the lockdown holds until it does. */
 export function restoreWriteBackPending(): boolean {
   return restoreLockdown?.writeBackPending ?? false;

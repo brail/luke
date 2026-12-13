@@ -20,10 +20,13 @@ import {
   RunMigrationBridgeInputSchema,
   type BackupExportHeader,
   type MaintenanceModeState,
+  type RestoreOutcome,
+  trpcProceduresOf,
 } from '@luke/core';
 import { invalidateRbacCache } from '@luke/core/server';
 
 import { logAudit, type AuditParams } from '../lib/auditLog';
+import { newAuditStageSchema } from '../lib/backup/auditStage';
 import { unwrapDek, wrapDekWithPassphrase } from '../lib/backup/crypto';
 import { createPendingBackupRecord, deleteBackupBlob, runBackupJob } from '../lib/backup/dumpPipeline';
 import { claimBackupWork, claimRestore } from '../lib/backup/exclusion';
@@ -34,11 +37,13 @@ import {
   assertPgToolchainCompatible,
   discardStagedRestore,
   RestorePreconditionError,
+  readRestoreState,
   stageBackupArchive,
 } from '../lib/backup/restorePipeline';
 import { getBackupScheduleSettings, saveConfigs } from '../lib/configManager';
-import { toErrorCode } from '../lib/error';
+import { RestoreFailedError, toErrorCode } from '../lib/error';
 import { withIdempotency } from '../lib/idempotencyTrpc';
+import { writesSettled } from '../lib/inFlightWrites';
 import { instanceRole } from '../lib/instanceRole';
 import {
   forceLogoutNonAdmins,
@@ -51,12 +56,12 @@ import {
 import { notifyAdmins } from '../lib/notifications';
 import { requirePermission } from '../lib/permissions';
 import { clearTokenVersionCache } from '../lib/tokenVersionCache';
-import { router, protectedProcedure, type Context } from '../lib/trpc';
+import { router, protectedProcedure, t, type Context } from '../lib/trpc';
 import { signInProblemsAfterRestore, type SignInProblem } from '../services/authConfig.service';
 import { getStorageProvider } from '../storage';
 import { signExportToken } from '../utils/downloadToken';
 
-import type { RestoreTailResult, StagedRestore } from '../lib/backup/restorePipeline';
+import type { RestorePhase, RestoreTailResult, StagedRestore } from '../lib/backup/restorePipeline';
 
 const BACKUP_SELECT = {
   id: true,
@@ -173,6 +178,24 @@ async function noticeAdmins(
     ctx.logger.error({ err }, `Restore: notifying the administrators of the ${about} failed`);
   }
 }
+
+/**
+ * The restore is sent alone (#311): a batch could carry a write the restore would then wait for, in
+ * its own request. The web sends it unbatched (`SOLE_REQUEST_PROCEDURES`).
+ */
+const aloneInRequest = t.middleware(({ ctx, path, next }) => {
+  // A test caller has no URL.
+  if (trpcProceduresOf(ctx.req.url ?? '').length > 1) {
+    throw new TRPCError({ code: 'BAD_REQUEST', message: `${path} must be sent alone, not in a batch` });
+  }
+  return next();
+});
+
+/** How long a restore waits for the writes other requests have in flight before it closes (#311). */
+const WRITES_WAIT_MS = 60_000;
+
+/** A restore refused because writes other requests started still run after `WRITES_WAIT_MS`. */
+const WRITES_STILL_RUNNING = `Altre modifiche sono ancora in corso dopo ${WRITES_WAIT_MS / 1000} secondi: ripristino annullato, l'istanza resta aperta. Riprova tra qualche minuto.`;
 
 /** The fixed answer of a toolchain check (pg_dump, pg_restore, the server's version) that failed for a reason other than a refusal. */
 const TOOLCHAIN_CHECK_FAILED = `Controllo di compatibilità di pg_dump e pg_restore non riuscito: ${DETAIL_IN_LOG}`;
@@ -503,6 +526,7 @@ export const backupRouter = router({
    */
   restore: protectedProcedure
     .use(requirePermission('maintenance:backup_restore'))
+    .use(aloneInRequest)
     .input(BackupRestoreInputSchema)
     .mutation(async ({ ctx, input }) => {
       // Alone (#248, #308, #311), from its first read to its last cleanup: no other restore, no backup
@@ -630,37 +654,38 @@ export const backupRouter = router({
             }
           }
 
-          // Mandatory safety snapshot: if it fails, the restore doesn't start — nothing has been touched.
-          const safety = await createPendingBackupRecord(ctx.prisma, {
-            scope: 'DB',
-            trigger: 'PRE_RESTORE_SAFETY',
-            createdById: ctx.session.user.id,
-          });
-          await runBackupJob({ prisma: ctx.prisma, backupId: safety.id, scope: 'DB', logger: ctx.logger });
-          const safetyResult = await ctx.prisma.backupRecord.findUnique({
-            where: { id: safety.id },
-            select: { status: true },
-          });
-          if (safetyResult?.status !== 'COMPLETED') {
-            await auditRestoreFailure('INTERNAL_SERVER_ERROR');
-            throw new TRPCError({
-              code: 'INTERNAL_SERVER_ERROR',
-              // The snapshot's own error is on its row in the backup list, for the admin (#223, #255).
-              message: 'Snapshot di sicurezza pre-restore fallito, restore annullato: il dettaglio è nella sua riga in elenco',
-            });
-          }
-
-          // Blocks all non-admin traffic (reads included) and invalidates their sessions before
-          // touching the DB — a restore is already a deliberate action, so activation is immediate,
-          // not scheduled. Stays ACTIVE even after the restore completes: an admin must end it
-          // explicitly after verifying that everything works.
-          //
-          // Held in memory too, from here until the state is written back (#308): `pg_restore`
-          // replaces the stored state mid-run, and the instance must stay closed whatever it reads.
+          // Closed in memory first (#308): from here only maintenance roles are signed in, whatever the
+          // stored state says while `pg_restore` replaces it.
           holdRestoreLockdown(maintenanceState);
           let writtenBack = true;
           let tail: RestoreTailResult;
+          // Assigned once the close is stored, before `phase` moves past 'closed'.
+          let safetySnapshotId: string;
+          // How far it got (#311): 'open' until the close is stored; the outcome of a later failure is
+          // read from the database, not from where it threw.
+          let phase: 'open' | 'closed' | RestorePhase = 'open';
+          const stashSchema = newAuditStageSchema();
+          const outcomeOfFailure = async (): Promise<RestoreOutcome> => {
+            if (phase === 'closed') return 'closed-unchanged';
+            if (phase === 'replaying') return 'closed-restored-incomplete';
+            const state = await readRestoreState(ctx.prisma, { stashSchema, safetySnapshotId })
+              .catch((err: unknown) => {
+                ctx.logger.error({ err }, 'Restore: could not read where the failed restore left the database');
+                return 'unknown' as const;
+              });
+            return state === 'unchanged' ? 'closed-unchanged' : 'closed-restored-incomplete';
+          };
           try {
+            // The writes other requests already have in flight land before the close (#311).
+            if (!(await writesSettled(WRITES_WAIT_MS))) {
+              await auditRestoreFailure('CONFLICT');
+              throw new TRPCError({ code: 'CONFLICT', message: WRITES_STILL_RUNNING });
+            }
+
+            // The close, persisted: maintenance ACTIVE, non-admins signed out. It stays ACTIVE after the
+            // restore completes too, until an admin ends it. From here every exit goes through the
+            // write-back below and leaves the instance closed (#311).
+            phase = 'closed';
             await writeMaintenanceState(ctx.prisma, maintenanceState);
             await forceLogoutNonAdmins(ctx.prisma);
             await logAudit(ctx, {
@@ -670,38 +695,65 @@ export const backupRouter = router({
               metadata: { trigger: 'RESTORE', forceLogout: true },
             });
 
-            try {
-              tail = await applyStagedRestore({
-                prisma: ctx.prisma,
-                staged,
-                maintenance: maintenanceState,
-                preserveAuditLog: input.preserveAuditLog,
-                restoreFiles: input.restoreFiles,
-                logger: ctx.logger,
+            // Mandatory safety snapshot, taken closed: no other role's write reaches it or follows it
+            // (maintenance roles' own writes are an accepted residual, #311).
+            const safety = await createPendingBackupRecord(ctx.prisma, {
+              scope: 'DB',
+              trigger: 'PRE_RESTORE_SAFETY',
+              createdById: ctx.session.user.id,
+            });
+            safetySnapshotId = safety.id;
+            await runBackupJob({ prisma: ctx.prisma, backupId: safety.id, scope: 'DB', logger: ctx.logger });
+            const safetyResult = await ctx.prisma.backupRecord.findUnique({
+              where: { id: safety.id },
+              select: { status: true },
+            });
+            if (safetyResult?.status !== 'COMPLETED') {
+              throw new TRPCError({
+                code: 'INTERNAL_SERVER_ERROR',
+                // The snapshot's own error is on its row in the backup list, for the admin (#223, #255).
+                message: 'Snapshot di sicurezza pre-restore fallito, restore annullato: il dettaglio è nella sua riga in elenco',
               });
-            } catch (err) {
-              actorGone = await restoringActorGone();
-              // The restore's own error is what the admin needs: a failing audit row must not replace it.
-              await auditRestoreFailure(toErrorCode(err)).catch((auditErr: unknown) => {
-                ctx.logger.error({ err: auditErr }, 'Restore: could not audit the failed restore');
-              });
-              throw new TRPCError({ code: 'INTERNAL_SERVER_ERROR', message: `Restore fallito: ${DETAIL_IN_LOG}`, cause: err });
-            } finally {
-              // The users table and the RBAC settings were rewritten, whether the restore completed or
-              // stopped half-way: the token-version and RBAC caches no longer hold. First and
-              // unconditionally, so a failed write-back below cannot skip it.
+            }
+
+            tail = await applyStagedRestore({
+              prisma: ctx.prisma,
+              staged,
+              stashSchema,
+              onPhase: next => { phase = next; },
+              maintenance: maintenanceState,
+              preserveAuditLog: input.preserveAuditLog,
+              restoreFiles: input.restoreFiles,
+              logger: ctx.logger,
+            });
+          } catch (err) {
+            if (phase === 'open') throw err;
+            const outcome = await outcomeOfFailure();
+            actorGone = await restoringActorGone();
+            // The restore's own error is what the admin needs: a failing audit row must not replace it.
+            await auditRestoreFailure(toErrorCode(err)).catch((auditErr: unknown) => {
+              ctx.logger.error({ err: auditErr }, 'Restore: could not audit the failed restore');
+            });
+            ctx.logger.error({ outcome, phase, stashSchema }, 'Restore: failed after closing the instance');
+            throw new RestoreFailedError(outcome, {
+              message: err instanceof TRPCError ? err.message : `Restore fallito: ${DETAIL_IN_LOG}`,
+              cause: err,
+            });
+          } finally {
+            if (phase !== 'open') {
+              // The users table and the RBAC settings may have been rewritten: the token-version and
+              // RBAC caches no longer hold. First and unconditionally, so a failed write-back below
+              // cannot skip it.
               clearTokenVersionCache();
               invalidateRbacCache();
 
               // `pg_restore` overwrote both halves of the lockdown with the snapshot's copy: the
-              // maintenance state in `app_configs` (INACTIVE there) and `users.tokenVersion` (rolled
-              // back to before the force-logout, so every revoked non-admin JWT is valid again).
-              // Re-assert both — and on the failure path above all, which is exactly when the instance
-              // must not reopen onto a half-restored database. Never throws: on failure the lockdown
-              // holds and the write-back is retried until it succeeds.
+              // maintenance state in `app_configs` and `users.tokenVersion` (rolled back to before the
+              // force-logout, so every revoked non-admin JWT is valid again). Re-assert both — on the
+              // failure path above all, which is exactly when the instance must not reopen. Never
+              // throws: on failure the lockdown holds and the write-back is retried until it succeeds.
               writtenBack = await writeBackRestoreLockdown(ctx.prisma, ctx.logger);
             }
-          } finally {
             releaseRestoreLockdown();
           }
 
@@ -722,12 +774,12 @@ export const backupRouter = router({
             metadata: {
               preserveAuditLog: input.preserveAuditLog,
               restoreFiles: input.restoreFiles,
-              safetySnapshotId: safety.id,
+              safetySnapshotId,
               username: actorGone ? ctx.session.user.username : undefined,
             },
           });
 
-          return { success: true, safetySnapshotId: safety.id, neutralized, authWarnings, storageWarning };
+          return { success: true, safetySnapshotId, neutralized, authWarnings, storageWarning };
         } finally {
           await discardStagedRestore(staged);
         }

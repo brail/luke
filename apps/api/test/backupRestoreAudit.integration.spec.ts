@@ -31,7 +31,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { MaintenanceModeState } from '@luke/core';
 import { createPrismaClient, type PrismaClient } from '@luke/db';
 
-import { AUDIT_STAGE_EXCLUDE_ARG, AUDIT_STAGE_PREFIX } from '../src/lib/backup/auditStage';
+import { AUDIT_STAGE_EXCLUDE_ARG, AUDIT_STAGE_PREFIX, newAuditStageSchema } from '../src/lib/backup/auditStage';
 import { buildPostgresUrl, runPgBinary } from '../src/lib/backup/pgConnection';
 import {
   applyStagedRestore,
@@ -264,6 +264,7 @@ describe.skipIf(!TEST_DATABASE_URL || skew !== null)('restore: preservazione aud
       return await applyStagedRestore({
         prisma,
         staged: { workDir, dumpPath, stagedFiles },
+        stashSchema: newAuditStageSchema(),
         preserveAuditLog: true,
         restoreFiles: stagedFiles.length > 0,
         maintenance: RESTORE_MAINTENANCE,

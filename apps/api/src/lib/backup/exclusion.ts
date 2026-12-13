@@ -12,9 +12,10 @@
  * while it runs is refused at once.
  *
  * Work that writes the database claims (`WorkKind`): ticks and manual runs through
- * `withSchedulerLock`, detached writers through `runInBackground`. Exempt: work a request awaits (it
- * ends with the request) and reads that only build a notice (`notifyCalendarChange`), which can at
- * worst describe a database being replaced.
+ * `withSchedulerLock`, detached writers through `runInBackground`. Writes a request awaits are not
+ * claimed: the restore waits for those later, once it holds the instance closed (`inFlightWrites.ts`).
+ * Exempt: reads that only build a notice (`notifyCalendarChange`), which can at worst describe a
+ * database being replaced.
  *
  * In memory, not in the database: the restored database replaces any lock kept in it, and
  * production runs one API replica (ADR-011). A restart ends the guarded work together with its guard.
@@ -25,6 +26,7 @@
 import { TRPCError } from '@trpc/server';
 
 import { restoreWriteBackPending } from '../maintenanceMode';
+import { settledWithin } from '../settledWithin';
 
 import type { SchedulerName } from '../schedulerLock';
 
@@ -151,17 +153,14 @@ export async function claimRestore(): Promise<Release> {
   });
 
   if (running.size === 0) return release;
-  let timer: NodeJS.Timeout | undefined;
-  const ended = new Promise<false>(resolve => { allWorkEnded = () => resolve(false); });
-  const timedOut = new Promise<true>(resolve => { timer = setTimeout(resolve, RESTORE_ADMISSION_WAIT_MS, true); });
   try {
-    if (await Promise.race([ended, timedOut])) {
+    const ended = new Promise<void>(resolve => { allWorkEnded = resolve; });
+    if (!(await settledWithin(ended, RESTORE_ADMISSION_WAIT_MS))) {
       const kinds = [...running.keys()];
       release();
       throw new TRPCError({ code: 'CONFLICT', message: workStillRunning(kinds) });
     }
   } finally {
-    clearTimeout(timer);
     allWorkEnded = null;
   }
   return release;

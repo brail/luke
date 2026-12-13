@@ -108,7 +108,10 @@ export {
   ESSENTIAL_PROCEDURES,
   TRPC_MAX_BATCH_SIZE,
   sendsUnbatched,
+  isSoleRequestProcedure,
+  SOLE_REQUEST_PROCEDURES,
   trpcLaneOf,
+  trpcProceduresOf,
   type TrpcLane,
   buildSeasonCalendarExportUrl,
 } from './net/url.js';
