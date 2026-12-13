@@ -32,6 +32,7 @@ import {
   isKimoSyncRunning,
 } from '../lib/kimoSyncScheduler';
 import { onNavPool } from '../lib/navConfig';
+import { nextRunAt, readReplicaAttempt } from '../lib/navSyncCadence';
 import { requirePermission } from '../lib/permissions';
 import {
   triggerPortafoglioSyncNow,
@@ -177,14 +178,11 @@ const REPLICA_STATE_TABLE = { portafoglio: PORTAFOGLIO_STATE_TABLE, kimo: KIMO_S
 /**
  * A replica's sync state: its tables, the two fields of its automatic sync schedule a `sales:read` page
  * shows — never the NAV sync filter itself, which takes `config:read` — and when the next automatic run is
- * due (#320): one interval after the last attempt, read from the header state row as the later of its
- * `lastSyncedAt` and `failedAt`, so a run that failed before writing moves it too. An estimate: the
- * scheduler counts from a run's start, which no row records, so the date can be late by up to a run's
- * duration; and a scheduler that just restarted runs at once. `null` with the automatic sync off or before
- * any run.
+ * due (#320), as the scheduler reckons it: one interval after the last attempt (`readReplicaAttempt`), a failed
+ * one included. `null` with the automatic sync off or before any run.
  */
 async function replicaSyncState(prisma: PrismaClient, entity: keyof typeof REPLICA_TABLE_PREFIX, isRunning: boolean) {
-  const [rows, schedule, header] = await Promise.all([
+  const [rows, schedule, lastAttempt] = await Promise.all([
     prisma.navPfSyncState.findMany({
       // Only tables that synced: a failed first run creates its header row with no sync (`recordReplicaFailure`).
       where: { tableName: { startsWith: REPLICA_TABLE_PREFIX[entity] }, lastSyncedAt: { not: null } },
@@ -194,17 +192,13 @@ async function replicaSyncState(prisma: PrismaClient, entity: keyof typeof REPLI
       where: { entity },
       select: { autoSyncEnabled: true, intervalMinutes: true },
     }),
-    prisma.navPfSyncState.findUnique({
-      where: { tableName: REPLICA_STATE_TABLE[entity] },
-      select: { lastSyncedAt: true, failedAt: true },
-    }),
+    readReplicaAttempt(prisma, REPLICA_STATE_TABLE[entity]),
   ]);
-  const lastAttempt = Math.max(header?.lastSyncedAt?.getTime() ?? 0, header?.failedAt?.getTime() ?? 0);
 
   return {
     isRunning,
     schedule,
-    nextSyncAt: schedule?.autoSyncEnabled && lastAttempt ? new Date(lastAttempt + schedule.intervalMinutes * 60_000) : null,
+    nextSyncAt: schedule?.autoSyncEnabled ? nextRunAt(lastAttempt, schedule.intervalMinutes) : null,
     tables: rows.map(r => ({
       tableName: r.tableName,
       lastSyncedAt: r.lastSyncedAt,

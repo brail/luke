@@ -7,7 +7,9 @@
  * Design:
  * - Global tick every minute.
  * - On each tick, for every entity (vendor, brand, season): if autoSyncEnabled=true
- *   and at least intervalMinutes have passed since the last run, start the sync.
+ *   and at least intervalMinutes have passed since its last attempt (`lastSyncAt`, written by
+ *   every scheduled run, a failed one included), start the sync. Stored, not in memory, so a
+ *   restart, a restore or another instance keeps the cadence (#311).
  * - The filter is re-read from the DB on every tick: changes to the interval or
  *   the enable flag take effect on the next tick (within 1 minute), with no restart.
  *
@@ -25,6 +27,7 @@ import { toErrorMessage } from './error';
 import { navLogger } from './logger';
 import { guardMaintenance } from './maintenanceMode';
 import { runOnNavPool } from './navPoolGate';
+import { isRunDue } from './navSyncCadence';
 import { notifyAdmins, notifyDeduped, SYSTEM_FAILURE_DEDUP_MS } from './notifications';
 import { withSchedulerLock } from './schedulerLock';
 
@@ -34,9 +37,6 @@ const TICK_INTERVAL_MS = 60 * 1000; // 1 minute
 
 const ENTITIES = NAV_MASTER_DATA_ENTITIES;
 export type Entity = NavMasterDataEntity;
-
-// Timestamp (ms) of the last completed run per entity
-const lastRunAt: Partial<Record<Entity, number>> = {};
 
 // Per-entity flag: avoids concurrent syncs
 const isRunning: Partial<Record<Entity, boolean>> = {};
@@ -118,26 +118,19 @@ export function registerNavSyncScheduler(
       return;
     }
 
-    const now = Date.now();
-
     for (const entity of ENTITIES) {
       if (isRunning[entity]) continue;
 
       const filter = await prisma.navSyncFilter.findUnique({ where: { entity } });
       if (!filter?.autoSyncEnabled) continue;
 
-      const intervalMs = (filter.intervalMinutes ?? NAV_SYNC_DEFAULT_INTERVAL_MINUTES[entity]) * 60 * 1000;
-      const last = lastRunAt[entity] ?? 0;
-
-      if (now - last >= intervalMs) {
+      if (isRunDue(filter.lastSyncAt, filter.intervalMinutes ?? NAV_SYNC_DEFAULT_INTERVAL_MINUTES[entity])) {
         // Through the pool gate, then locked around syncEntity (not the outer tick): syncEntity is
         // fire-and-forget from here, so the tick itself returns almost instantly — the gate and the
-        // lock must span the actual sync work. A closed gate skips the run without starting the
-        // interval, so it runs at the next tick.
-        runOnNavPool(() => {
-          lastRunAt[entity] = now;
-          return withSchedulerLock(prisma, `nav-sync:${entity}`, () => syncEntity(entity))();
-        }).catch(err => fastify.log.error({ err, entity }, 'NAV sync scheduler: sync could not start'));
+        // lock must span the actual sync work. A run the gate, the lock or a restore keeps out
+        // records nothing, so it runs at the next tick.
+        runOnNavPool(withSchedulerLock(prisma, `nav-sync:${entity}`, () => syncEntity(entity)))
+          .catch(err => fastify.log.error({ err, entity }, 'NAV sync scheduler: sync could not start'));
       }
     }
   };

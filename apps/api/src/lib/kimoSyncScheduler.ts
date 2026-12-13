@@ -3,7 +3,8 @@
  *
  * Design mirrors `portafoglioSyncScheduler`:
  * - Global tick every 1 minute.
- * - Reads `autoSyncEnabled` and `intervalMinutes` from NavSyncFilter (entity = 'kimo') on every tick.
+ * - Reads `autoSyncEnabled` and `intervalMinutes` from NavSyncFilter (entity = 'kimo') on every tick,
+ *   and the last attempt from the header state row.
  * - `triggerKimoSyncNow()` is exposed for manual triggers from the tRPC handler.
  * - Sync errors are logged but do not crash the server.
  */
@@ -18,6 +19,7 @@ import { toErrorMessage } from './error';
 import { navLogger } from './logger';
 import { guardMaintenance } from './maintenanceMode';
 import { runOnNavPool } from './navPoolGate';
+import { isRunDue, readReplicaAttempt } from './navSyncCadence';
 import { notifyAdmins, notifyDeduped, SYSTEM_FAILURE_DEDUP_MS } from './notifications';
 import { recordReplicaFailure } from './replicaAvailability';
 import { runManually, withSchedulerLock } from './schedulerLock';
@@ -33,7 +35,6 @@ export type { KimoSyncResult };
 const TICK_INTERVAL_MS = 60 * 1000;
 
 let _isRunning = false;
-let _lastRunAt: Date | null = null;
 let _prisma: PrismaClient | null = null;
 
 // ─── Internal runner ──────────────────────────────────────────────────────────
@@ -52,7 +53,6 @@ async function _runSync(): Promise<KimoSyncResult | null> {
   if (_isRunning || !_prisma) return null;
 
   _isRunning = true;
-  _lastRunAt = new Date();
   const log = navLogger;
   const prisma = _prisma;
   sseStore.pushToAll({ type: 'sync-state', entity: 'kimo', isRunning: true });
@@ -123,9 +123,8 @@ export function registerKimoSyncScheduler(
 
     if (!config?.autoSyncEnabled) return;
 
-    const intervalMs = (config.intervalMinutes ?? NAV_SYNC_DEFAULT_INTERVAL_MINUTES.kimo) * 60 * 1000;
-    const elapsed = _lastRunAt ? Date.now() - _lastRunAt.getTime() : Infinity;
-    if (elapsed < intervalMs) return;
+    // From the stored last attempt, so a restart, a restore or another instance keeps the cadence (#311).
+    if (!isRunDue(await readReplicaAttempt(prisma, KIMO_STATE_TABLE), config.intervalMinutes ?? NAV_SYNC_DEFAULT_INTERVAL_MINUTES.kimo)) return;
 
     // Gate, then lock, around _runSync (not the outer tick): _runSync is fire-and-forget from here,
     // so the tick returns almost instantly — the gate and the lock must span the actual sync work.

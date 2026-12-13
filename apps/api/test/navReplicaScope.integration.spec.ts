@@ -281,7 +281,7 @@ describe('season scope', () => {
     const nav: NavModel = { docs: [doc(`SO${uid}`, SEASON_A)], items: [] };
     expect(await runError(nav)).toBeUndefined();
     expect(await availability(seasonAId)).toBe('ready');
-    const { completedAt } = await headerState();
+    const { completedAt, lastSyncedAt } = await headerState();
 
     await setActive(seasonAId, false);
     const empty = navPool(nav);
@@ -289,6 +289,8 @@ describe('season scope', () => {
     expect(empty.sent).toEqual([]);
     // Nothing synced is no completion: the last one keeps its date.
     expect(await headerState()).toMatchObject({ scope: [], completedScope: [], completedAt, failedAt: null });
+    // The run is an attempt all the same: the scheduler's interval counts from it (#311).
+    expect((await headerState()).lastSyncedAt!.getTime()).toBeGreaterThan(lastSyncedAt!.getTime());
     expect(await availability(seasonAId)).toBe('inactive');
 
     await setActive(seasonAId, true);
@@ -417,6 +419,16 @@ describe('run outcome (#319, owner #128 b)', () => {
     // A completed run clears the failure: the next sync counts from its write.
     expect(await runError({ docs: [doc(`SA${uid}`, SEASON_A)], items: [] })).toBeUndefined();
     expect(await nextSyncAt()).toEqual(plusInterval((await headerState()).lastSyncedAt));
+
+    // An attempt in the future (a restored backup, a clock set back) counts as due now, as the scheduler reads it (#311).
+    await prisma.navPfSyncState.update({
+      where: { tableName: PORTAFOGLIO_STATE_TABLE },
+      data: { failedAt: new Date(Date.now() + 24 * 60 * 60_000) },
+    });
+    const before = Date.now();
+    const dueAt = await nextSyncAt();
+    expect(dueAt!.getTime()).toBeGreaterThanOrEqual(before);
+    expect(dueAt!.getTime()).toBeLessThanOrEqual(Date.now());
 
     await prisma.navSyncFilter.update({ where: { id: schedule.id }, data: { autoSyncEnabled: false } });
     expect(await nextSyncAt()).toBeNull();

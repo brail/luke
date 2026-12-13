@@ -44,6 +44,10 @@ const mockPrisma = {
   navSyncFilter: {
     findUnique: vi.fn(),
   },
+  // The header state row the tick reads the last attempt from: none, so every tick is due.
+  navPfSyncState: {
+    findUnique: vi.fn().mockResolvedValue(null),
+  },
   // The tick goes through `guardMaintenance` → `isMaintenanceActive` → `getConfig`,
   // which reads AppConfig: without this mock the tick blows up inside a timer and
   // the error surfaces as an unhandled rejection instead of as a failing test.

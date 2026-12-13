@@ -171,8 +171,14 @@ The file `apps/api/src/lib/navSyncScheduler.ts` registers two Fastify hooks:
   first tick immediately. On each tick, for each entity (`vendor`, `brand`,
   `season`), it reads the entity's `NavSyncFilter` row and starts a sync only
   if `autoSyncEnabled` is true (default `false`) and at least `intervalMinutes`
-  (default 30) have passed since that entity's last run. An entity without a
-  filter row is never scheduled
+  (default 30) have passed since that entity's last attempt, its stored
+  `lastSyncAt`. A scheduled run writes it whatever the outcome; a manual run
+  does not. Kept in the database rather than in memory, the cadence survives a
+  restart, is shared across instances and follows a restore: an attempt older
+  than the interval, or none, is due at the next tick, and one in the future
+  counts as due. A run kept out by the pool gate, the lock or a restore records
+  nothing, so it runs at the next tick. An entity without a filter row is never
+  scheduled
 - **`onClose`**: clears the timer and closes the connection pool
   (`closePool()`)
 
@@ -373,7 +379,10 @@ analytics replicas, described below.
 - **Schedule.** Each has a `NavSyncFilter` row (`entity` `portafoglio` or
   `kimo`), created when its tab's schedule is saved (`Salva Configurazione`,
   `integrations.nav.sync.saveSyncSchedule`). Its scheduler reads `autoSyncEnabled`
-  and `intervalMinutes` on every tick and runs under a scheduler lock
+  and `intervalMinutes` on every tick, counts the interval from the last attempt
+  stored on the sales-header state row (the later of `lastSyncedAt` and
+  `failedAt`, so a manual run moves it too), as the master-data scheduler does,
+  and runs under a scheduler lock
   (`portafoglio-sync`, `kimo-sync`); `mode` and `navNos` do not apply. The tab's
   manual sync calls `sales.statistics.portafoglio.triggerSync` or
   `sales.statistics.kimo.triggerSync`, which take the same lock and answer
@@ -386,7 +395,8 @@ analytics replicas, described below.
   a season becomes active, the table is read again from rowversion 0, so the
   orders it already held are not left below the position. With no active
   season the run queries NAV for nothing and records an empty scope, keeping
-  the positions; a season activated again is then read from 0 too.
+  the positions, and its attempt (`lastSyncedAt` on the header row, so the
+  interval still applies); a season activated again is then read from 0 too.
 - **Rows that enter through another table.** Every page of sales headers also
   reads that page's lines and extensions again by document number, whatever
   their rowversion: a header moved into an active season brings lines whose own

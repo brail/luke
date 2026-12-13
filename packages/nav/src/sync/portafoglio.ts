@@ -772,6 +772,13 @@ export async function syncPortafoglioNow(
     // With no season the watermarks stay; the empty scope makes a season added back a scope change, read from 0.
     if (!seasonCodes.length) {
       await prisma.navPfSyncState.updateMany({ where: { tableName: { in: SEASON_SCOPED_TABLES } }, data: { scope: [] } });
+      // The run still records itself on the header row, which the scheduler counts its interval from (#311).
+      const lastSyncedAt = new Date();
+      await prisma.navPfSyncState.upsert({
+        where: { tableName: PORTAFOGLIO_STATE_TABLE },
+        create: { tableName: PORTAFOGLIO_STATE_TABLE, lastSyncedAt },
+        update: { lastSyncedAt },
+      });
     }
   } catch (err) {
     log.error({ err }, 'nav-pf sync state not narrowed');

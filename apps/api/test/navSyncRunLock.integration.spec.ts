@@ -68,6 +68,18 @@ describe('integrations.nav.sync.run', () => {
     expect(await prisma.schedulerLock.count()).toBe(0);
   });
 
+  it('leaves the scheduled cadence as it was: a manual run records no attempt (#311)', async () => {
+    spyRunNavSync();
+    const lastSyncAt = new Date('2026-01-01T00:00:00Z');
+    await prisma.navSyncFilter.create({
+      data: { entity: 'vendor', mode: 'all', navNos: [], autoSyncEnabled: true, intervalMinutes: 60, lastSyncAt },
+    });
+    const caller = await createCallerAs('admin');
+
+    await expect(caller.integrations.nav.sync.run({ entity: 'vendor' })).resolves.toEqual(ANSWER);
+    expect(await prisma.navSyncFilter.findUnique({ where: { entity: 'vendor' } })).toMatchObject({ lastSyncAt });
+  });
+
   it('audits every per-entity count, none redacted', async () => {
     const now = new Date();
     vi.spyOn(nav, 'getNavDbConfig').mockResolvedValue({} as nav.NavDbConfig);

@@ -7,7 +7,8 @@
  * Design:
  * - Global tick every 1 minute.
  * - Reads `autoSyncEnabled` and `intervalMinutes` from NavSyncFilter (entity = 'portafoglio')
- *   on every tick — changes take effect within one minute without a restart.
+ *   on every tick — changes take effect within one minute without a restart — and the last attempt
+ *   from the header state row.
  * - Automatic sync is disabled when no configuration row exists.
  * - `triggerPortafoglioSyncNow()` is exported for the "Sync Now" tRPC handler.
  * - Sync errors are logged but do not crash the server.
@@ -23,6 +24,7 @@ import { toErrorMessage } from './error';
 import { navLogger } from './logger';
 import { guardMaintenance } from './maintenanceMode';
 import { runOnNavPool } from './navPoolGate';
+import { isRunDue, readReplicaAttempt } from './navSyncCadence';
 import { notifyAdmins, notifyDeduped, SYSTEM_FAILURE_DEDUP_MS } from './notifications';
 import { recordReplicaFailure } from './replicaAvailability';
 import { runManually, withSchedulerLock } from './schedulerLock';
@@ -38,7 +40,6 @@ export type { PortafoglioSyncResult };
 const TICK_INTERVAL_MS = 60 * 1000; // checks every minute
 
 let _isRunning = false;
-let _lastRunAt: Date | null = null;
 let _prisma: PrismaClient | null = null;
 
 // ─── Internal runner ──────────────────────────────────────────────────────────
@@ -57,7 +58,6 @@ async function _runSync(): Promise<PortafoglioSyncResult | null> {
   if (_isRunning || !_prisma) return null;
 
   _isRunning = true;
-  _lastRunAt = new Date();
   const log = navLogger;
   const prisma = _prisma;
   sseStore.pushToAll({ type: 'sync-state', entity: 'portafoglio', isRunning: true });
@@ -130,9 +130,8 @@ export function registerPortafoglioSyncScheduler(
 
     if (!config?.autoSyncEnabled) return;
 
-    const intervalMs = (config.intervalMinutes ?? NAV_SYNC_DEFAULT_INTERVAL_MINUTES.portafoglio) * 60 * 1000;
-    const elapsed = _lastRunAt ? Date.now() - _lastRunAt.getTime() : Infinity;
-    if (elapsed < intervalMs) return;
+    // From the stored last attempt, so a restart, a restore or another instance keeps the cadence (#311).
+    if (!isRunDue(await readReplicaAttempt(prisma, PORTAFOGLIO_STATE_TABLE), config.intervalMinutes ?? NAV_SYNC_DEFAULT_INTERVAL_MINUTES.portafoglio)) return;
 
     // Gate, then lock, around _runSync (not the outer tick): _runSync is fire-and-forget from here,
     // so the tick returns almost instantly — the gate and the lock must span the actual sync work.

@@ -44,10 +44,9 @@ vi.mock('../src/lib/maintenanceMode', () => ({
   },
 }));
 vi.mock('../src/lib/schedulerLock', () => ({
-  withSchedulerLock: (_prisma: unknown, _name: string, run: () => Promise<unknown>) => async () => {
-    await lockCheck();
-    return run();
-  },
+  // `'busy'` here stands for a lock held elsewhere or a restore's claim: the run does not start.
+  withSchedulerLock: (_prisma: unknown, _name: string, run: () => Promise<unknown>) => async () =>
+    (await lockCheck()) === 'busy' ? undefined : run(),
   runManually: async (_prisma: unknown, _name: string, run: () => Promise<unknown>) =>
     (await lockCheck()) === 'busy' ? 'busy' : run(),
 }));
@@ -95,6 +94,7 @@ describe.each(SCHEDULERS)('$name sync scheduler', ({ register, sync }) => {
         findUnique: async () => ({ autoSyncEnabled: true, intervalMinutes: 0 }),
         update: async () => ({}),
       },
+      navPfSyncState: { findUnique: async () => null },
     } as unknown as PrismaClient;
     const logError = vi.spyOn(fastify.log, 'error');
     register(fastify, prisma);
@@ -114,14 +114,13 @@ describe.each(SCHEDULERS)('$name sync scheduler', ({ register, sync }) => {
   });
 
   it('runs no sync while a NAV settings change holds the gate, and runs it at the next tick', async () => {
-    // A later clock than any earlier test, so the hour-long interval has passed whatever ran before.
-    vi.setSystemTime(new Date('2200-01-01T00:00:00Z'));
     // Only the calls the schedulers make.
     const prisma = {
       navSyncFilter: {
         findUnique: async () => ({ autoSyncEnabled: true, intervalMinutes: 60 }),
         update: async () => ({}),
       },
+      navPfSyncState: { findUnique: async () => null },
     } as unknown as PrismaClient;
     register(fastify, prisma);
     expect(await pauseNavPool()).toBe(true); // nothing running: closes at once
@@ -256,20 +255,13 @@ describe('a sync that returns an error', () => {
     // Only the calls the scheduler makes; `intervalMinutes: 0` makes every entity due.
     const due = { navSyncFilter: { findUnique: async () => ({ autoSyncEnabled: true, intervalMinutes: 0 }), update } } as unknown as PrismaClient;
     vi.mocked(runNavSync).mockRejectedValueOnce(new Error('ECONNREFUSED'));
-    // The module keeps each entity's last run across tests, some of them on a fake clock: a later
-    // clock makes every entity due here, whatever ran before.
-    vi.useFakeTimers({ now: new Date('2300-01-01T00:00:00Z') }); // later than the 2200 of the tick tests above
-    try {
-      registerNavSyncScheduler(fastify, due);
-      await fastify.ready();
+    registerNavSyncScheduler(fastify, due);
+    await fastify.ready();
 
-      await vi.waitFor(() =>
-        expect(update).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ lastSyncStatus: 'FAILURE' }) })),
-      );
-      expect(notifyAdmins).toHaveBeenCalledWith(due, expect.objectContaining({ message: 'ECONNREFUSED' }));
-    } finally {
-      vi.useRealTimers();
-    }
+    await vi.waitFor(() =>
+      expect(update).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ lastSyncStatus: 'FAILURE' }) })),
+    );
+    expect(notifyAdmins).toHaveBeenCalledWith(due, expect.objectContaining({ message: 'ECONNREFUSED' }));
   });
 
   it('portafoglio notifies the admins', async () => {
@@ -289,5 +281,82 @@ describe('a sync that returns an error', () => {
     await triggerPortafoglioSyncNow();
 
     expect(vi.mocked(syncPortafoglioNow).mock.calls.at(-1)).toHaveLength(4);
+  });
+});
+
+describe.each(SCHEDULERS)('$name sync cadence from the stored last attempt (#311)', ({ register, sync }) => {
+  /** The last attempt the database holds: a master-data entity's `lastSyncAt`, a replica header's `failedAt`. */
+  let lastAttempt: Date | null;
+  // Only the calls the schedulers make; an hour-long interval.
+  const prisma = {
+    navSyncFilter: {
+      findUnique: async () => ({ autoSyncEnabled: true, intervalMinutes: 60, lastSyncAt: lastAttempt }),
+      update: async () => ({}),
+    },
+    navPfSyncState: { findUnique: async () => ({ lastSyncedAt: null, failedAt: lastAttempt }) },
+  } as unknown as PrismaClient;
+  let fastify: ReturnType<typeof Fastify>;
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.clearAllMocks();
+    fastify = Fastify();
+    lastAttempt = null;
+  });
+  afterEach(async () => {
+    lockCheck.mockResolvedValue(undefined);
+    await fastify.close();
+    vi.useRealTimers();
+  });
+
+  /** Starts the scheduler: its first tick runs on ready. */
+  const start = async () => {
+    register(fastify, prisma);
+    await fastify.ready();
+  };
+  const minutesAgo = (minutes: number) => new Date(Date.now() - minutes * 60_000);
+
+  it('syncs at once without a stored attempt', async () => {
+    await start();
+    await vi.waitFor(() => expect(sync).toHaveBeenCalled());
+  });
+
+  it('starts nothing in a new process inside the interval of a stored failed attempt, then syncs when it ends', async () => {
+    lastAttempt = minutesAgo(10);
+    await start();
+    await vi.advanceTimersByTimeAsync(TICK_MS);
+    expect(sync).not.toHaveBeenCalled();
+
+    await vi.advanceTimersByTimeAsync(49 * TICK_MS); // one interval after the attempt
+    await vi.waitFor(() => expect(sync).toHaveBeenCalled());
+  });
+
+  it('syncs at the next tick when a restore brings back an older attempt', async () => {
+    await start();
+    await vi.waitFor(() => expect(sync).toHaveBeenCalled());
+    lastAttempt = new Date(); // the run recorded itself
+    vi.mocked(sync).mockClear();
+    await vi.advanceTimersByTimeAsync(TICK_MS);
+    expect(sync).not.toHaveBeenCalled();
+
+    lastAttempt = minutesAgo(365 * 24 * 60); // a backup taken a year ago
+    await vi.advanceTimersByTimeAsync(TICK_MS);
+    await vi.waitFor(() => expect(sync).toHaveBeenCalled());
+  });
+
+  it('counts a stored attempt in the future as due', async () => {
+    lastAttempt = minutesAgo(-24 * 60);
+    await start();
+    await vi.waitFor(() => expect(sync).toHaveBeenCalled());
+  });
+
+  it('syncs at the next tick after a tick the lock kept out (a restore)', async () => {
+    lockCheck.mockResolvedValue('busy');
+    await start();
+    await vi.waitFor(() => expect(lockCheck).toHaveBeenCalled());
+    expect(sync).not.toHaveBeenCalled();
+
+    lockCheck.mockResolvedValue(undefined);
+    await vi.advanceTimersByTimeAsync(TICK_MS);
+    await vi.waitFor(() => expect(sync).toHaveBeenCalled());
   });
 });
