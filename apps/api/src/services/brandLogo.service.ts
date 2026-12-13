@@ -84,7 +84,7 @@ export async function uploadBrandLogo(
 
   if (brand.logoKey) {
     const files = [{ bucket: 'brand-logos' as const, key: brand.logoKey }];
-    runInBackground(() => deleteStoredFilesAfterCommit(ctx, files));
+    runInBackground('stored-file-cleanup', () => deleteStoredFilesAfterCommit(ctx, files));
   }
 
   await logAudit(ctx, {

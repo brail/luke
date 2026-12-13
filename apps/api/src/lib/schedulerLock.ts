@@ -26,6 +26,7 @@ import { randomUUID } from 'crypto';
 import { Prisma } from '@luke/db';
 import type { PrismaClient } from '@luke/db';
 
+import { assertNoRestore, tryClaimWork } from './backup/exclusion';
 import { rootLogger } from './logger';
 
 import type { Entity } from './navSyncScheduler';
@@ -115,7 +116,8 @@ async function release(prisma: PrismaClient, name: SchedulerName): Promise<void>
 }
 
 /**
- * Wraps a scheduler tick so it only runs if this instance acquires the named lock. Non-blocking:
+ * Wraps a scheduler tick so it only runs if no restore keeps it out (its claim, as `name`, held until
+ * the tick ends: `exclusion.ts`) and this instance acquires the named lock. Non-blocking:
  * if another instance already holds it, resolves immediately without running `tick` at all —
  * same "skip this tick" semantics as the existing in-memory `isRunning` guards, just cross-instance.
  *
@@ -141,6 +143,10 @@ export function withSchedulerLock<T>(
 ): () => Promise<T | undefined> {
   return async () => {
     if (runningHere.has(name)) return undefined;
+    // Before the row: a tick a restore keeps out touches no `scheduler_locks` row, which the restore
+    // replaces (#311).
+    const claim = tryClaimWork(name);
+    if (typeof claim === 'string') return undefined;
     runningHere.add(name);
     try {
       if (!(await tryAcquire(prisma, name))) return undefined;
@@ -160,13 +166,15 @@ export function withSchedulerLock<T>(
       }
     } finally {
       runningHere.delete(name);
+      claim();
     }
   };
 }
 
 /**
  * Runs a job on demand under its scheduler's lock, so a manual run never overlaps a scheduled one
- * here or on another instance. `'busy'` while the lock is held; a lock that cannot be taken or
+ * here or on another instance. Refused with the restore's `CONFLICT` while a restore waits, runs or
+ * is still closing the instance (#311). `'busy'` while the lock is held; a lock that cannot be taken or
  * released (the database is down) is logged and answered `null`, like a job that could not start.
  * The job's own error is thrown to the caller once the lock is released.
  */
@@ -175,6 +183,7 @@ export async function runManually<T>(
   name: SchedulerName,
   job: () => Promise<T | null>,
 ): Promise<T | null | 'busy'> {
+  assertNoRestore();
   let failure: { error: unknown } | undefined;
   const result = await withSchedulerLock(prisma, name, () =>
     job().catch((error: unknown) => {

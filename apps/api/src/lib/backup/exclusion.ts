@@ -1,10 +1,20 @@
 /**
- * Backup work and restores exclude each other (#248, #308). A restore copies the backup inventory
- * aside and puts it back after `pg_restore`: a backup row written, or a backup deleted, in between
- * would be lost or come back without its file, and a dump taken meanwhile would capture a partly
- * restored database. Backup work (create, migration bridge, delete, import, the scheduler's tick)
- * runs alongside other backup work; a restore runs alone. A Google Calendar sync takes the same
- * claim (#110): it must not read a half-restored database and delete on Google what it misses.
+ * What a restore excludes (#248, #308, #311). A restore copies the backup inventory aside and puts
+ * it back after `pg_restore`: a backup row written, or a backup deleted, in between would be lost or
+ * come back without its file, and a dump taken meanwhile would capture a partly restored database.
+ * Other work reads and writes the database the restore replaces: scheduled ticks, manual runs,
+ * detached writers.
+ *
+ * Admission: a restore's claim stops new work at once — a claim asked while it waits or runs is
+ * refused, a nested one too (no inherited admission). It then waits up to `RESTORE_ADMISSION_WAIT_MS`
+ * for the work already running, and is refused (and released) when that work outlives the bound.
+ * Backup work is the exception both ways: it runs alongside other backup work, and a restore asked
+ * while it runs is refused at once.
+ *
+ * Work that writes the database claims (`WorkKind`): ticks and manual runs through
+ * `withSchedulerLock`, detached writers through `runInBackground`. Exempt: work a request awaits (it
+ * ends with the request) and reads that only build a notice (`notifyCalendarChange`), which can at
+ * worst describe a database being replaced.
  *
  * In memory, not in the database: the restored database replaces any lock kept in it, and
  * production runs one API replica (ADR-011). A restart ends the guarded work together with its guard.
@@ -15,6 +25,8 @@
 import { TRPCError } from '@trpc/server';
 
 import { restoreWriteBackPending } from '../maintenanceMode';
+
+import type { SchedulerName } from '../schedulerLock';
 
 /** Ends a claim; calling it again does nothing. */
 type Release = () => void;
@@ -31,13 +43,32 @@ export const RESTORE_ALREADY_RUNNING = 'Un ripristino è già in corso';
 /** A restore refused because backup work runs. */
 export const BACKUP_WORK_RUNNING = "Un'operazione sui backup è in corso: riprova il ripristino quando è terminata";
 
-/** A restore refused because a Google Calendar sync runs (ADR-054, #110). */
-export const GOOGLE_SYNC_RUNNING =
-  'Una sincronizzazione con Google Calendar è in corso: riprova il ripristino tra qualche minuto';
+/** How long a restore waits for the work already running before it is refused. */
+const RESTORE_ADMISSION_WAIT_MS = 60_000;
+
+/** A restore refused because the work it waits for still runs after `RESTORE_ADMISSION_WAIT_MS`. */
+function workStillRunning(kinds: Iterable<WorkKind>): string {
+  // By scheduler, without the entity or calendar a kind names after its colon.
+  const names = [...new Set([...kinds].map(kind => kind.split(':')[0]))];
+  return `Lavori in background ancora in corso dopo ${RESTORE_ADMISSION_WAIT_MS / 1000} secondi (${names.join(', ')}): ripristino annullato, riprova tra qualche minuto`;
+}
+
+/** Work a restore waits for, named as its refusal lists it: a scheduler, or a detached writer. */
+export type WorkKind =
+  | SchedulerName
+  | 'calendar-notifications'
+  | 'maintenance-notice'
+  | 'password-reset'
+  | 'stored-file-cleanup'
+  | 'temp-cleanup';
 
 let restoring = false;
-/** The work holding a claim, as the refusal a restore gets meanwhile: one entry per claim. */
-const workRefusals: string[] = [];
+/** The backup work holding a claim: a restore is refused at once while any runs. */
+let backupWork = 0;
+/** The other work holding a claim, as claims per kind: a restore waits for it. */
+const running = new Map<WorkKind, number>();
+/** Wakes a waiting restore once the last claim on other work ends. */
+let allWorkEnded: (() => void) | null = null;
 const keys = new Set<string>();
 
 function once(release: () => void): Release {
@@ -49,28 +80,41 @@ function once(release: () => void): Release {
   };
 }
 
-/** Why a restore keeps other work out, or `null` when none runs or is still closing the instance. */
-function restoreRefusal(): string | null {
+/** Why a restore keeps other work out, or `null` when none waits, runs or is still closing the instance. */
+export function restoreRefusal(): string | null {
   if (restoreWriteBackPending()) return RESTORE_CLOSING;
   return restoring ? RESTORE_RUNNING : null;
 }
 
 /**
- * Takes a share of the work a restore excludes, or answers why not: a restore runs or is still
- * closing the instance. With `key`, also takes that key alone (two migration bridges of one backup
- * share its temporary database), or answers `key.busy` while it is held. A restore refused while
- * the claim is held is told `blocksRestoreAs` (default: backup work runs).
+ * Takes a share of the work a restore waits for, or answers why not: a restore waits, runs or is
+ * still closing the instance.
  */
-export function tryClaimBackupWork(
-  key?: { id: string; busy: string },
-  blocksRestoreAs: string = BACKUP_WORK_RUNNING
-): Release | string {
+export function tryClaimWork(kind: WorkKind): Release | string {
+  const refusal = restoreRefusal();
+  if (refusal !== null) return refusal;
+  running.set(kind, (running.get(kind) ?? 0) + 1);
+  return once(() => {
+    const left = (running.get(kind) ?? 1) - 1;
+    if (left > 0) running.set(kind, left);
+    else running.delete(kind);
+    if (running.size === 0) allWorkEnded?.();
+  });
+}
+
+/**
+ * Takes a share of backup work, or answers why not: a restore waits, runs or is still closing the
+ * instance. With `key`, also takes that key alone (two migration bridges of one backup share its
+ * temporary database), or answers `key.busy` while it is held. A restore asked while it is held is
+ * refused at once.
+ */
+export function tryClaimBackupWork(key?: { id: string; busy: string }): Release | string {
   const refusal = restoreRefusal() ?? (key && keys.has(key.id) ? key.busy : null);
   if (refusal !== null) return refusal;
-  workRefusals.push(blocksRestoreAs);
+  backupWork++;
   if (key) keys.add(key.id);
   return once(() => {
-    workRefusals.splice(workRefusals.indexOf(blocksRestoreAs), 1);
+    backupWork--;
     if (key) keys.delete(key.id);
   });
 }
@@ -89,17 +133,36 @@ export function assertNoRestore(): void {
 }
 
 /**
- * Takes the restore alone: refused with `CONFLICT` while another restore runs or is still closing the
- * instance, and while any backup work runs.
+ * Takes the restore alone: refused with `CONFLICT` while another restore waits, runs or is still
+ * closing the instance, and at once while backup work runs. Otherwise stops new work at once and
+ * waits for the work already running; refused, and released, when it still runs after
+ * `RESTORE_ADMISSION_WAIT_MS`.
  */
-export function claimRestore(): Release {
+export async function claimRestore(): Promise<Release> {
   const refusal =
     restoreWriteBackPending() ? RESTORE_CLOSING
     : restoring ? RESTORE_ALREADY_RUNNING
-    : (workRefusals[0] ?? null);
+    : backupWork > 0 ? BACKUP_WORK_RUNNING
+    : null;
   if (refusal) throw new TRPCError({ code: 'CONFLICT', message: refusal });
   restoring = true;
-  return once(() => {
+  const release = once(() => {
     restoring = false;
   });
+
+  if (running.size === 0) return release;
+  let timer: NodeJS.Timeout | undefined;
+  const ended = new Promise<false>(resolve => { allWorkEnded = () => resolve(false); });
+  const timedOut = new Promise<true>(resolve => { timer = setTimeout(resolve, RESTORE_ADMISSION_WAIT_MS, true); });
+  try {
+    if (await Promise.race([ended, timedOut])) {
+      const kinds = [...running.keys()];
+      release();
+      throw new TRPCError({ code: 'CONFLICT', message: workStillRunning(kinds) });
+    }
+  } finally {
+    clearTimeout(timer);
+    allWorkEnded = null;
+  }
+  return release;
 }

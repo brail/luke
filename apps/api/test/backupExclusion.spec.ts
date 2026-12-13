@@ -44,37 +44,38 @@ const ACTIVE = (): MaintenanceModeState => ({
 });
 
 describe('backup work and restores', () => {
-  it('backup work runs together; a restore waits for all of it', () => {
+  it('backup work runs together; a restore is refused at once while any runs', async () => {
     const first = exclusion.claimBackupWork();
     const second = exclusion.claimBackupWork();
-    expect(() => exclusion.claimRestore()).toThrow(exclusion.BACKUP_WORK_RUNNING);
+    await expect(exclusion.claimRestore()).rejects.toThrow(exclusion.BACKUP_WORK_RUNNING);
 
     first();
     first(); // a second call releases nothing more
-    expect(() => exclusion.claimRestore()).toThrow(exclusion.BACKUP_WORK_RUNNING);
+    await expect(exclusion.claimRestore()).rejects.toThrow(exclusion.BACKUP_WORK_RUNNING);
     second();
-    expect(exclusion.claimRestore()).toBeTypeOf('function');
+    expect(await exclusion.claimRestore()).toBeTypeOf('function');
   });
 
-  it('while a restore runs, backup work, maintenance commands and another restore are refused', () => {
-    const release = exclusion.claimRestore();
+  it('while a restore runs, backup work, other work, maintenance commands and another restore are refused', async () => {
+    const release = await exclusion.claimRestore();
     expect(exclusion.tryClaimBackupWork()).toBe(exclusion.RESTORE_RUNNING);
+    expect(exclusion.tryClaimWork('kimo-sync')).toBe(exclusion.RESTORE_RUNNING);
     expect(() => exclusion.claimBackupWork({ id: 'bridge:a', busy: 'busy' })).toThrow(exclusion.RESTORE_RUNNING);
     expect(() => exclusion.assertNoRestore()).toThrow(exclusion.RESTORE_RUNNING);
-    expect(() => exclusion.claimRestore()).toThrow(exclusion.RESTORE_ALREADY_RUNNING);
+    await expect(exclusion.claimRestore()).rejects.toThrow(exclusion.RESTORE_ALREADY_RUNNING);
 
     release();
     expect(() => exclusion.assertNoRestore()).not.toThrow();
     expect(exclusion.tryClaimBackupWork()).toBeTypeOf('function');
   });
 
-  it('a key runs once; its refusal holds no share of backup work', () => {
+  it('a key runs once; its refusal holds no share of backup work', async () => {
     const bridge = exclusion.claimBackupWork({ id: 'bridge:a', busy: 'busy' });
     expect(() => exclusion.claimBackupWork({ id: 'bridge:a', busy: 'busy' })).toThrow('busy');
     exclusion.claimBackupWork({ id: 'bridge:b', busy: 'busy' })();
 
     bridge();
-    expect(exclusion.claimRestore()).toBeTypeOf('function');
+    expect(await exclusion.claimRestore()).toBeTypeOf('function');
   });
 });
 
@@ -116,7 +117,7 @@ describe('the restore lockdown', () => {
 
     await expect(maintenance.getMaintenanceState({} as never)).resolves.toBe(state);
     expect(maintenance.refusedByRestoreLockdown('viewer')).toBe(true);
-    expect(() => exclusion.claimRestore()).toThrow(exclusion.RESTORE_CLOSING);
+    await expect(exclusion.claimRestore()).rejects.toThrow(exclusion.RESTORE_CLOSING);
     expect(exclusion.tryClaimBackupWork()).toBe(exclusion.RESTORE_CLOSING);
     expect(() => exclusion.assertNoRestore()).toThrow(exclusion.RESTORE_CLOSING);
 
@@ -124,6 +125,6 @@ describe('the restore lockdown', () => {
 
     expect(maintenance.restoreWriteBackPending()).toBe(false);
     expect(maintenance.refusedByRestoreLockdown('viewer')).toBe(false);
-    expect(exclusion.claimRestore()).toBeTypeOf('function');
+    expect(await exclusion.claimRestore()).toBeTypeOf('function');
   });
 });

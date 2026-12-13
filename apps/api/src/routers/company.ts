@@ -128,7 +128,7 @@ const companyProfileRouter = router({
       // `company-assets` forever.
       if (oldLogoKey && oldLogoKey !== profile.logoKey) {
         const files = [{ bucket: 'company-assets' as const, key: oldLogoKey }];
-        runInBackground(() => deleteStoredFilesAfterCommit(ctx, files));
+        runInBackground('stored-file-cleanup', () => deleteStoredFilesAfterCommit(ctx, files));
       }
 
       await logAudit(ctx, {

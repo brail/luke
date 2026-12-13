@@ -6,8 +6,8 @@ describe('backgroundWorkIdle', () => {
   it('resolves only after every task has settled, a rejected one included', async () => {
     let release: () => void = () => {};
     let started = false;
-    runInBackground(() => new Promise<void>(resolve => { started = true; release = resolve; }));
-    runInBackground(() => Promise.reject(new Error('escaped')));
+    runInBackground('stored-file-cleanup', () => new Promise<void>(resolve => { started = true; release = resolve; }));
+    runInBackground('stored-file-cleanup', () => Promise.reject(new Error('escaped')));
 
     let idle = false;
     const waiting = backgroundWorkIdle().then(() => { idle = true; });
@@ -21,7 +21,7 @@ describe('backgroundWorkIdle', () => {
 
   it('throws when a task is still running at the deadline', async () => {
     let release: () => void = () => {};
-    runInBackground(() => new Promise<void>(resolve => { release = resolve; }));
+    runInBackground('stored-file-cleanup', () => new Promise<void>(resolve => { release = resolve; }));
 
     await expect(backgroundWorkIdle(20)).rejects.toThrow('1 background task(s) still running after 20 ms');
     // Settled here, or the global `afterEach` in `test/setup.ts` would fail on it.
@@ -29,7 +29,7 @@ describe('backgroundWorkIdle', () => {
   });
 
   it('settles a task that throws before returning a promise', async () => {
-    runInBackground(() => { throw new Error('sync'); });
+    runInBackground('stored-file-cleanup', () => { throw new Error('sync'); });
 
     await backgroundWorkIdle(20);
   });

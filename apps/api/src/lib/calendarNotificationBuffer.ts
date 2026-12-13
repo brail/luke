@@ -12,6 +12,7 @@
 
 import type { PrismaClient } from '@luke/db';
 
+import { tryClaimWork } from './backup/exclusion';
 import { flushDueCalendarNotifications, flushAllCalendarNotifications } from './notifications';
 
 import type { FastifyInstance } from 'fastify';
@@ -28,10 +29,18 @@ export function registerCalendarNotificationBuffer(
 ): void {
   let timer: ReturnType<typeof setInterval> | null = null;
 
-  const tick = () =>
-    flushDueCalendarNotifications(prisma, fastify.log).catch(err =>
-      fastify.log.error({ err }, 'Calendar notification buffer: unhandled error')
-    );
+  const tick = async () => {
+    // Skipped while a restore keeps work out: the buffer waits for the next tick (#311).
+    const claim = tryClaimWork('calendar-notifications');
+    if (typeof claim === 'string') return;
+    try {
+      await flushDueCalendarNotifications(prisma, fastify.log);
+    } catch (err) {
+      fastify.log.error({ err }, 'Calendar notification buffer: unhandled error');
+    } finally {
+      claim();
+    }
+  };
 
   fastify.addHook('onReady', async () => {
     fastify.log.info('Calendar notification buffer: started (tick every 30s, 3 min window)');

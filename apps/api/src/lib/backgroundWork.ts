@@ -1,24 +1,38 @@
 /**
  * Fire-and-forget work a request starts without waiting for it: derivative generation after an
- * upload, the cleanup of a replaced logo. Each task is tracked until it settles, so shutdown can
- * wait for it before disconnecting the database (`gracefulShutdown.ts`), and the tests instead of
- * letting one test's work land in the next (`backgroundWorkIdle`).
+ * upload, the cleanup of a replaced logo, a password reset's mail, maintenance notices. Each task
+ * is tracked until it settles, so shutdown can wait for it before disconnecting the database
+ * (`gracefulShutdown.ts`), and the tests instead of letting one test's work land in the next
+ * (`backgroundWorkIdle`).
  */
 
 import { setImmediate } from 'timers/promises';
+
+import { tryClaimWork, type WorkKind } from './backup/exclusion';
+import { rootLogger } from './logger';
 
 /** Tasks `runInBackground` started that have not settled. */
 const pendingTasks = new Set<Promise<unknown>>();
 
 /**
- * Runs `task` on the next turn of the event loop, after the caller has returned. The task handles
- * and logs its own errors; one that escapes it, thrown or rejected, is swallowed here so the set
- * never holds it.
+ * Runs `task` on the next turn of the event loop, after the caller has returned, unless a restore
+ * keeps detached work out (#311): then the task does not run at all, and its work is left to whoever
+ * picks it up later (logged). Its claim (`kind`) is taken now and held until the task settles, so a
+ * restore asked meanwhile waits for it. The task handles and logs its own errors; one that escapes
+ * it, thrown or rejected, is swallowed here so the set never holds it.
  */
-export function runInBackground(task: () => Promise<unknown>): void {
+export function runInBackground(kind: WorkKind, task: () => Promise<unknown>): void {
+  const claim = tryClaimWork(kind);
+  if (typeof claim === 'string') {
+    rootLogger.warn({ kind }, 'Detached work not started: a restore keeps it out');
+    return;
+  }
   const pending = setImmediate().then(task).catch(() => {});
   pendingTasks.add(pending);
-  void pending.finally(() => pendingTasks.delete(pending));
+  void pending.finally(() => {
+    pendingTasks.delete(pending);
+    claim();
+  });
 }
 
 /**

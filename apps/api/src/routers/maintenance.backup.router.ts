@@ -505,10 +505,11 @@ export const backupRouter = router({
     .use(requirePermission('maintenance:backup_restore'))
     .input(BackupRestoreInputSchema)
     .mutation(async ({ ctx, input }) => {
-      // Alone (#248, #308), from its first read to its last cleanup: no other restore, no backup work.
-      // The reads below can fail while another restore's pg_restore reloads the tables, so the guard
-      // comes first. Its own safety snapshot runs inside it.
-      const release = claimRestore();
+      // Alone (#248, #308, #311), from its first read to its last cleanup: no other restore, no backup
+      // work, and no other work once what was running has ended (up to a minute). The reads below can
+      // fail while another restore's pg_restore reloads the tables, so the guard comes first. Its own
+      // safety snapshot runs inside it.
+      const release = await claimRestore();
       try {
         const target = await ctx.prisma.backupRecord.findUnique({ where: { id: input.id } });
         if (!target || target.status !== 'COMPLETED') {

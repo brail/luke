@@ -591,7 +591,8 @@ export async function requestPasswordReset(ctx: Context, email: string) {
     throw error;
   }
 
-  runInBackground(async () => {
+  // Not issued while a restore keeps detached work out: the answer is the same either way (#311).
+  runInBackground('password-reset', async () => {
     try {
       await issuePasswordReset(ctx, email);
     } catch (error) {

@@ -41,7 +41,7 @@ describe('closeAll and background work', () => {
   it('disconnects the database only after pending background work settles', async () => {
     const events: string[] = [];
     let started = false;
-    runInBackground(() => new Promise<void>(resolve => {
+    runInBackground('stored-file-cleanup', () => new Promise<void>(resolve => {
       started = true;
       release = () => { events.push('task'); resolve(); };
     }));
@@ -62,7 +62,7 @@ describe('closeAll and background work', () => {
   ])('gives up a late task after $waitMs ms when the close takes $closeMs ms, and disconnects', async ({ closeMs, waitMs }) => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
     const events: string[] = [];
-    runInBackground(() => new Promise<void>(resolve => { release = resolve; }));
+    runInBackground('stored-file-cleanup', () => new Promise<void>(resolve => { release = resolve; }));
     const { deps, warn } = fakeDeps(events, closeMs);
 
     const closing = closeAll(deps);

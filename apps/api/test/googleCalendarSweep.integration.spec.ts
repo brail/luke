@@ -14,7 +14,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { calendarToken, GOOGLE_EVENT_ID_GENERATIONS, googleEventIdFor, setGoogleFetchImplementation } from '@luke/calendar';
 import type { PrismaClient } from '@luke/db';
 
-import { claimRestore, GOOGLE_SYNC_RUNNING, RESTORE_RUNNING } from '../src/lib/backup/exclusion';
+import { claimRestore, RESTORE_RUNNING } from '../src/lib/backup/exclusion';
 import { saveConfig, saveConfigs } from '../src/lib/configManager';
 import { DEFAULT_STATE, isMaintenanceActive, MAINTENANCE_STATE_KEY, writeMaintenanceState } from '../src/lib/maintenanceMode';
 import { appRouter } from '../src/routers/index';
@@ -263,25 +263,22 @@ describe('maintenance and restores', () => {
     expect(liveIds()).toEqual([await idOf(event.id)]);
   });
 
-  it('a restore is refused while a pass runs, with the sync\'s own reason', async () => {
+  it('a restore asked while a pass runs waits for it, and the pass completes (#311)', async () => {
     const event = await newEvent();
-    let refusal: unknown;
+    let restoring: Promise<() => void> | undefined;
     beforeFirst('POST', /\/events$/, () => {
-      try {
-        claimRestore()();
-      } catch (err) {
-        refusal = err;
-      }
+      restoring = claimRestore();
     });
 
     await kick([event.id]);
 
-    expect(refusal).toMatchObject({ code: 'CONFLICT', message: GOOGLE_SYNC_RUNNING });
+    expect(liveIds()).toEqual([await idOf(event.id)]);
+    (await restoring!)();
   });
 
   it('a running restore refuses Sincronizza and leaves a change to the sweep', async () => {
     const event = await newEvent();
-    const release = claimRestore();
+    const release = await claimRestore();
     try {
       await expect(syncCalendarNow(prisma, logger, place.calendarId)).rejects.toMatchObject({ code: 'CONFLICT', message: RESTORE_RUNNING });
       await kick([event.id]);

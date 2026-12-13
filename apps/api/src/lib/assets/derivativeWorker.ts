@@ -37,6 +37,7 @@ import type { PrismaClient } from '@luke/db';
 
 import { putDerivativeObject, readFileBuffer } from '../../storage';
 import { runInBackground } from '../backgroundWork';
+import { restoreRefusal } from '../backup/exclusion';
 import { getConfigOrDefault } from '../configManager';
 import { isUniqueViolation } from '../error';
 import { withSchedulerLock } from '../schedulerLock';
@@ -224,8 +225,10 @@ async function markAttemptFailed(prisma: PrismaClient, masterId: string): Promis
  * in the same tick.
  */
 export function enqueueDerivatives(prisma: PrismaClient, masterId: string, logger?: Logger): void {
-  runInBackground(() =>
-    derivativeLimit(() => processMaster(prisma, masterId, logger)).catch(err => {
+  // Not enqueued, nor started from the queue, while a restore keeps detached work out: the master
+  // stays PENDING and the reconcile tick generates it later (#311).
+  runInBackground('asset-derivatives', () =>
+    derivativeLimit(() => (restoreRefusal() === null ? processMaster(prisma, masterId, logger) : undefined)).catch(err => {
       logger?.error?.({ err, masterId }, 'asset derivative worker: unhandled error processing master');
     })
   );

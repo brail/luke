@@ -28,6 +28,7 @@ import { createPrismaClient } from '@luke/db';
 import { shutdownTelemetry } from './instrument';
 import { runInitialAccessSnapshot } from './lib/accessSnapshot';
 import { registerDerivativeScheduler } from './lib/assets/derivativeWorker';
+import { tryClaimWork } from './lib/backup/exclusion';
 import { registerBackupScheduler } from './lib/backupScheduler';
 import { registerCalendarDigestScheduler } from './lib/calendarDigestScheduler';
 import { registerCalendarNotificationBuffer } from './lib/calendarNotificationBuffer';
@@ -250,6 +251,9 @@ function setupTempFileCleanup() {
   const cleanupInterval = 30 * 60 * 1000; // 30 minutes
 
   const cleanupTempFiles = async () => {
+    // Skipped while a restore keeps work out: the next run catches up (#311).
+    const claim = tryClaimWork('temp-cleanup');
+    if (typeof claim === 'string') return;
     try {
       const provider = await getStorageProvider(prisma);
 
@@ -376,6 +380,8 @@ function setupTempFileCleanup() {
       }
     } catch (err) {
       fastify.log.error({ err }, 'Temp file cleanup job failed');
+    } finally {
+      claim();
     }
   };
 

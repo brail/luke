@@ -40,7 +40,7 @@ import type { PrismaClient } from '@luke/db';
 
 import { APPROVED_USER_WHERE } from '../lib/approvedUsers.js';
 import { logAudit } from '../lib/auditLog.js';
-import { GOOGLE_SYNC_RUNNING, tryClaimBackupWork } from '../lib/backup/exclusion.js';
+import { restoreRefusal, tryClaimWork } from '../lib/backup/exclusion.js';
 import { getConfig, getConfigOrDefault, prepareConfigWrite } from '../lib/configManager.js';
 import { FOREIGN_KEYS, isForeignKeyViolation } from '../lib/error.js';
 import { isMaintenanceActiveNow } from '../lib/maintenanceMode.js';
@@ -1003,7 +1003,7 @@ export async function confirmHeldDeletions(
 type Refused = { refused: string };
 
 /**
- * One pass over a calendar, if it may run: a restore excludes it (and is refused while it runs),
+ * One pass over a calendar, if it may run: a restore excludes it (and waits while it runs),
  * maintenance defers it, and one pass per calendar runs at a time across instances
  * (`google-sync:<id>`, `'busy'` otherwise). `null` when event sync is off or not configured.
  */
@@ -1014,7 +1014,7 @@ async function runPass(
   scope: ReadonlySet<string> | 'all',
   knownRun?: SyncRun
 ): Promise<PassResult | 'busy' | Refused | null> {
-  const claim = tryClaimBackupWork(undefined, GOOGLE_SYNC_RUNNING);
+  const claim = tryClaimWork(`google-sync:${calendarId}`);
   if (typeof claim === 'string') return { refused: claim };
   try {
     if (await isMaintenanceActiveNow(prisma)) return { refused: GOOGLE_SYNC_MAINTENANCE };
@@ -1023,7 +1023,10 @@ async function runPass(
     const result = await withSchedulerLock(prisma, `google-sync:${calendarId}`, () =>
       failureRecorded(prisma, logger, 'events', () => syncCalendarPass(prisma, logger, calendarId, scope, run))
     )();
-    return result ?? 'busy';
+    if (result !== undefined) return result;
+    // Not run: a restore asked meanwhile keeps the pass out, or another holder has the calendar.
+    const refusal = restoreRefusal();
+    return refusal === null ? 'busy' : { refused: refusal };
   } finally {
     claim();
   }

@@ -20,6 +20,7 @@
 import { getMaintenanceUrgencyTier } from '@luke/core';
 import type { PrismaClient } from '@luke/db';
 
+import { restoreRefusal } from './backup/exclusion';
 import { forceLogoutNonAdmins, getMaintenanceState, markActivated, recordWarningsSent } from './maintenanceMode';
 import { notifyAllUsers } from './notifications';
 import { withSchedulerLock } from './schedulerLock';
@@ -93,8 +94,9 @@ export async function runTick(prisma: PrismaClient, log: FastifyInstance['log'])
   })();
 
   // undefined = another instance holds the lock this tick (already handling the same
-  // transition) — fall back to the idle delay and just recheck later.
-  return delay ?? IDLE_DELAY_MS;
+  // transition) — fall back to the idle delay and just recheck later — or a restore keeps the tick
+  // out: look again soon, the countdown may be imminent and the restore refused (#311).
+  return delay ?? (restoreRefusal() === null ? IDLE_DELAY_MS : TIER_DELAY_MS.imminent);
 }
 
 /**

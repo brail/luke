@@ -331,7 +331,12 @@ where the backup list and the pre-restore safety snapshot are read from.
 A restore and backup work exclude each other (#308). While a restore runs, creating, deleting,
 importing or bridging a backup is refused, as are the maintenance commands, and the hourly backup tick
 is skipped (the next tick takes the latest slot if it is still missing); a restore is refused while any
-backup work runs, an import for as long as its upload lasts. From its maintenance write until it writes
+backup work runs, an import for as long as its upload lasts. Other work does not refuse a restore
+(#311): from the moment a restore is asked, no new work starts — scheduled syncs and sweeps skip their
+tick, a manual sync answers that a restore runs, an upload's derivatives wait for the reconcile tick, a
+password reset asked then is not sent, a replaced logo's file is left for the stored-file sweep — and
+the restore waits up to a minute for the work already running. If that work still runs after a
+minute, the restore is refused, naming it, and everything starts again. From its maintenance write until it writes
 that state back, the restore keeps the instance in maintenance in the API's memory, whatever the
 database holds, and only maintenance roles stay signed in. If the write-back fails, the restore says so
 in its answer, the API logs `could not write the maintenance state back` and retries every 30 seconds,

@@ -41,6 +41,7 @@ import {
 import type { PrismaClient } from '@luke/db';
 
 import { logAudit } from '../lib/auditLog.js';
+import { runInBackground } from '../lib/backgroundWork';
 import { getConfigOrDefault } from '../lib/configManager.js';
 import { FOREIGN_KEYS, isRecordNotFound, isUniqueViolation, refuseOnForeignKey, refuseOnInactiveFunction, refuseOnRetiredPhase } from '../lib/error.js';
 import { withIdempotency } from '../lib/idempotencyTrpc';
@@ -566,8 +567,10 @@ export const seasonCalendarRouter = router({
         eventKey: 'CALENDAR_DELETE',
       }).catch(err => ctx.logger.error(err, 'calendar notification failed on delete'));
       // Last and not awaited: the delete is committed, a Google failure must not turn it into an error.
-      deleteGoogleCopies(googleCopies, ctx.prisma, ctx.logger)
-        .catch(err => ctx.logger.error({ err }, 'Google Calendar cleanup failed on delete'));
+      // Detached work a restore waits for; kept out by one, the next pass of the calendar removes the
+      // copies (#311).
+      runInBackground('google-sync', () => deleteGoogleCopies(googleCopies, ctx.prisma, ctx.logger)
+        .catch(err => ctx.logger.error({ err }, 'Google Calendar cleanup failed on delete')));
       return { success: true };
     }),
 
@@ -629,8 +632,10 @@ export const seasonCalendarRouter = router({
         eventKey: 'CALENDAR_BULK_DELETE',
       }).catch(err => ctx.logger.error(err, 'calendar notification failed on bulk delete'));
       // Last and not awaited: the delete is committed, a Google failure must not turn it into an error.
-      deleteGoogleCopies(googleCopies, ctx.prisma, ctx.logger)
-        .catch(err => ctx.logger.error({ err }, 'Google Calendar cleanup failed on bulk delete'));
+      // Detached work a restore waits for; kept out by one, the next pass of the calendar removes the
+      // copies (#311).
+      runInBackground('google-sync', () => deleteGoogleCopies(googleCopies, ctx.prisma, ctx.logger)
+        .catch(err => ctx.logger.error({ err }, 'Google Calendar cleanup failed on bulk delete')));
       return { success: true, count: ids.length };
     }),
 

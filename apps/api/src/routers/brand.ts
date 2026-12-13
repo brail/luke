@@ -298,7 +298,7 @@ export const brandRouter = router({
 
       if (oldLogoKey) {
         const files = [{ bucket: 'brand-logos' as const, key: oldLogoKey }];
-        runInBackground(() => deleteStoredFilesAfterCommit(ctx, files));
+        runInBackground('stored-file-cleanup', () => deleteStoredFilesAfterCommit(ctx, files));
       }
 
       await logAudit(ctx, { action: 'BRAND_UPDATE', targetType: 'Brand', targetId: input.id, result: 'SUCCESS', metadata: { name: result.name } });

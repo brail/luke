@@ -75,8 +75,8 @@ What 3.1 changes for the operator so far:
   an hour it also checks Luke's copies on Google: leftovers are removed, copies deleted by hand come
   back, and the first check after the update writes Luke's labels onto events written before it. A
   set of removals too large for one calendar waits for an administrator's `Conferma eliminazioni`
-  on the `Google Workspace` settings page. A restore asked for while a sync runs is refused: retry
-  it a few minutes later.
+  on the `Google Workspace` settings page. A restore asked for while a sync runs waits up to a
+  minute for it, and is refused, to be retried a few minutes later, when the sync takes longer.
 - **Google calendar titles stay current, and a gone calendar comes back.** A renamed function,
   or a changed brand or season code, reaches the calendar's title at the next sweep. A bound calendar deleted in Google,
   or no longer visible to Luke's account, is recreated after two sweeps and shared again with its

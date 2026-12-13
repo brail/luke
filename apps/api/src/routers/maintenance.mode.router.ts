@@ -20,6 +20,7 @@ import {
 
 import { APPROVED_USER_WHERE } from '../lib/approvedUsers';
 import { logAudit } from '../lib/auditLog';
+import { runInBackground } from '../lib/backgroundWork';
 import { assertNoRestore } from '../lib/backup/exclusion';
 import { getConfigOrDefault } from '../lib/configManager';
 import { withIdempotency } from '../lib/idempotencyTrpc';
@@ -46,14 +47,14 @@ async function getBaseUrl(ctx: Context): Promise<string> {
 /**
  * Fire-and-forget fan-out of `send` to `recipients` (via `sendBulkEmail`) — the admin's mutation
  * response shouldn't block on however long SMTP takes for a potentially large user base.
- * Failures are logged in aggregate, never thrown.
+ * Detached work, which a restore waits for (#311). Failures are logged in aggregate, never thrown.
  */
 function emailUsers<T>(ctx: Context, recipients: T[], send: (recipient: T) => Promise<void>): void {
-  void sendBulkEmail(recipients, send)
+  runInBackground('maintenance-notice', () => sendBulkEmail(recipients, send)
     .then(({ failed }) => {
       if (failed > 0) ctx.logger.error({ failed, total: recipients.length }, 'Maintenance mode: email send failed for some users');
     })
-    .catch(err => ctx.logger.error({ err }, 'Maintenance mode: email send failed'));
+    .catch(err => ctx.logger.error({ err }, 'Maintenance mode: email send failed')));
 }
 
 /** While a restore runs or writes its state back, its own state decides (#308): every command is refused. */
@@ -147,12 +148,12 @@ export const maintenanceModeRouter = router({
         const when = formatInstant(scheduledAt, timeZone, {
           day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit', timeZoneName: 'short',
         }, DEFAULT_LOCALE);
-        void bulkNotify(ctx.prisma, group.map(u => u.id), {
+        runInBackground('maintenance-notice', () => bulkNotify(ctx.prisma, group.map(u => u.id), {
           category: 'SYSTEM',
           title: 'Manutenzione programmata',
           message: input.message ? `Prevista per ${when}. ${input.message}` : `Prevista per ${when}.`,
           data: { type: 'maintenance_mode_scheduled' },
-        }).catch(err => ctx.logger.error({ err }, 'Maintenance mode: schedule notification failed'));
+        }).catch(err => ctx.logger.error({ err }, 'Maintenance mode: schedule notification failed')));
       }
 
       if (input.notifyByEmail) {
