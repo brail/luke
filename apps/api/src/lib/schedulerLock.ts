@@ -197,3 +197,13 @@ export async function runManually<T>(
   if (failure) throw failure.error;
   return result === undefined ? 'busy' : result;
 }
+
+/**
+ * Deletes the lock rows of the names this process is not running, after a restore brought back the
+ * backup's: a row the backup caught — taken by its own dump's tick, by this process or another — would
+ * hold its name until it expires, up to `LOCK_TTL_MS` (#311). No tick runs here during a restore, and no
+ * other instance holds one: the API runs as one instance (ADR-011).
+ */
+export async function releaseRestoredSchedulerLocks(prisma: PrismaClient): Promise<void> {
+  await prisma.schedulerLock.deleteMany({ where: { name: { notIn: [...runningHere] } } });
+}

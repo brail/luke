@@ -173,6 +173,11 @@ interface CalendarBufferEntry {
 
 const calendarBuffer = new Map<string, CalendarBufferEntry>();
 
+/** Drops the buffered calendar changes: a restore replaced the events and people they name (#311). */
+export function dropCalendarNotificationBuffer(): void {
+  calendarBuffer.clear();
+}
+
 function calendarBufferKey(actorId: string, calendarId: string | undefined): string {
   return `${actorId}::${calendarId ?? '_none'}`;
 }

@@ -818,6 +818,21 @@ interface HeldDeletion {
 /** Per unit — a season calendar's copies, or the calendar GC's calendars (`GOOGLE_CALENDARS_UNIT`) — the set the last full run held. */
 const heldDeletions = new Map<string, HeldDeletion>();
 
+/**
+ * Forgets the per-process sync and GC memos after a restore replaced the calendars, bindings and
+ * mappings they describe (#311): a confirmed deletion set must not be carried out against them, nor a
+ * one-sweep confirmation complete an adoption or a rebind. As after a restart: the next full pass
+ * audits and holds again, and the GC confirms over two sweeps again.
+ */
+export function resetGoogleSyncState(): void {
+  failedLastPass.clear();
+  auditedAt.clear();
+  heldDeletions.clear();
+  unboundAtLastGc.clear();
+  goneAtLastGc.clear();
+  unreachableCalendars.clear();
+}
+
 /** A copy to delete; one the audit found carries the etag it was listed with, and is deleted only while unchanged. */
 type DecidedCopy = Pick<GoogleEventMappingRecord, 'eventId' | 'companyFunctionId' | 'googleCalendarId' | 'googleEventId'> & { etag?: string };
 

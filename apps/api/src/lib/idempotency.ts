@@ -52,7 +52,9 @@ export type IdempotencyBegin =
  */
 export class IdempotencyStore {
   private cache = new Map<string, IdempotencyEntry>();
-  private reservations = new Map<string, { requestHash: string; token: symbol }>();
+  private reservations = new Map<string, { requestHash: string; token: symbol; generation: number }>();
+  // Bumped by `forgetResults`: a request reserved before it stores no result after it.
+  private generation = 0;
   private readonly maxSize: number;
   private readonly defaultTtlMs: number;
   private cleanupInterval: NodeJS.Timeout | null = null;
@@ -109,7 +111,7 @@ export class IdempotencyStore {
     }
 
     const token = Symbol(key);
-    this.reservations.set(key, { requestHash, token });
+    this.reservations.set(key, { requestHash, token, generation: this.generation });
     return { kind: 'reserved', token };
   }
 
@@ -121,6 +123,8 @@ export class IdempotencyStore {
     const running = this.reservations.get(key);
     if (running?.token !== token) return;
     this.reservations.delete(key);
+    // Its result was computed against the database a restore replaced (#311).
+    if (running.generation !== this.generation) return;
 
     // If the cache is full, remove the oldest inserted entry: a Map keeps insertion order, and
     // nothing moves a key on reuse, so this is FIFO, not LRU.
@@ -184,6 +188,15 @@ export class IdempotencyStore {
       clearInterval(this.cleanupInterval);
       this.cleanupInterval = null;
     }
+  }
+
+  /**
+   * Forgets the stored results after a restore replaced the database they were computed against
+   * (#311). Running requests keep their reservations, so none runs twice, but store no result.
+   */
+  forgetResults(): void {
+    this.generation++;
+    this.cache.clear();
   }
 
   /**

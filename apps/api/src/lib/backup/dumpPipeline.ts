@@ -117,10 +117,18 @@ async function addAllStorageFiles(
 }
 
 // This instance's own applied-migrations state only ever advances at boot (entrypoint.sh's
-// `migrate deploy`, before the server starts listening) — nothing in-app migrates it at runtime,
-// so a successful read is safe to cache for the process's lifetime. A transient failure is never
-// cached (returns null for that call only), so it can't poison every later call.
+// `migrate deploy`, before the server starts listening) or with a restore, which rewrites
+// `_prisma_migrations` and forgets the cache (`forgetLatestMigrationName`). A transient failure is
+// never cached (returns null for that call only), so it can't poison every later call.
 let cachedLatestMigrationName: string | null | undefined;
+// Bumped by every forget: a read begun before one does not store its result after it.
+let latestMigrationGeneration = 0;
+
+/** Forgets the cached migration name: a restore rewrote `_prisma_migrations` (#311). */
+export function forgetLatestMigrationName(): void {
+  latestMigrationGeneration++;
+  cachedLatestMigrationName = undefined;
+}
 
 /**
  * Reads the name of the most recently applied Prisma migration, or `null` if unavailable.
@@ -130,6 +138,7 @@ let cachedLatestMigrationName: string | null | undefined;
  */
 export async function getLatestMigrationName(prisma: PrismaClient): Promise<string | null> {
   if (cachedLatestMigrationName !== undefined) return cachedLatestMigrationName;
+  const generation = latestMigrationGeneration;
   try {
     const rows = await prisma.$queryRaw<{ migration_name: string }[]>`
       SELECT migration_name FROM "_prisma_migrations"
@@ -137,8 +146,9 @@ export async function getLatestMigrationName(prisma: PrismaClient): Promise<stri
       ORDER BY finished_at DESC
       LIMIT 1
     `;
-    cachedLatestMigrationName = rows[0]?.migration_name ?? null;
-    return cachedLatestMigrationName;
+    const name = rows[0]?.migration_name ?? null;
+    if (generation === latestMigrationGeneration) cachedLatestMigrationName = name;
+    return name;
   } catch {
     return null;
   }

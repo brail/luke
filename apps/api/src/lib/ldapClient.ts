@@ -158,7 +158,7 @@ function breakerFor(url: string, config: LdapResilienceConfig, logger: pino.Logg
   return breaker;
 }
 
-/** Forgets every breaker's state. Test-only. */
+/** Forgets every breaker's state: in tests, and after a restore that may have replaced the directory settings (#311). */
 export function resetLdapBreakers(): void {
   breakers.clear();
 }

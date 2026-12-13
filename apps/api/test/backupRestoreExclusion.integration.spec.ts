@@ -31,6 +31,7 @@ import { runBackupSchedulerTick } from '../src/lib/backupScheduler';
 import * as configManager from '../src/lib/configManager';
 import { setGlobalErrorHandler } from '../src/lib/error';
 import { globalRateLimitOptions } from '../src/lib/globalRateLimit';
+import { idempotencyStore } from '../src/lib/idempotency';
 import * as inFlightWrites from '../src/lib/inFlightWrites';
 import * as maintenanceMode from '../src/lib/maintenanceMode';
 import {
@@ -42,6 +43,7 @@ import {
   writeBackRestoreLockdown,
   writeMaintenanceState,
 } from '../src/lib/maintenanceMode';
+import { verifyTokenVersion } from '../src/lib/tokenVersionCache';
 import { createContext, publicProcedure, router } from '../src/lib/trpc';
 import { appRouter, type AppRouter } from '../src/routers/index';
 import { registerBackupImportRoute } from '../src/routes/backupImport';
@@ -466,6 +468,29 @@ describe('a restore closes the instance before its safety snapshot (#311)', () =
     expect(await failureRows()).toBe(1);
     // A restart reads it as unchanged (#311).
     expect(await readRestoreMarker()).toMatchObject({ kind: 'valid', marker: { phase: 'closed', safetySnapshotId: null } });
+  });
+
+  it('forgets every in-memory copy of the replaced data: token versions, restored lock rows, idempotency results (#311)', async () => {
+    const { tokenVersion } = await prisma.user.findUniqueOrThrow({ where: { id: admin.user.id }, select: { tokenVersion: true } });
+    expect(await verifyTokenVersion(admin.user.id, tokenVersion, prisma)).toBe(true); // cached
+    const stored = idempotencyStore.begin('restore-reset', 'POST', '/x', '{}');
+    if (stored.kind !== 'reserved') throw new Error(stored.kind);
+    idempotencyStore.complete('restore-reset', stored.token, 'before');
+    vi.spyOn(restorePipeline, 'applyStagedRestore').mockImplementation(async () => {
+      // What pg_restore brings back: another token version, lock rows the backup's dump caught,
+      // whoever held them (this process included: its id is no proof the lock is live).
+      await prisma.user.update({ where: { id: admin.user.id }, data: { tokenVersion: tokenVersion + 5 } });
+      await prisma.schedulerLock.createMany({
+        data: ['retention', 'backup'].map(name => ({ name, heldBy: 'the-backup-process', expiresAt: new Date(Date.now() + 10 * 60_000) })),
+      });
+      return RESTORE_TAIL;
+    });
+
+    await restore();
+
+    expect(await verifyTokenVersion(admin.user.id, tokenVersion, prisma)).toBe(false);
+    expect(await prisma.schedulerLock.count()).toBe(0);
+    expect(idempotencyStore.begin('restore-reset', 'POST', '/x', '{}')).toMatchObject({ kind: 'reserved' });
   });
 
   it('records each phase in the restore marker before moving on, and finished once done', async () => {

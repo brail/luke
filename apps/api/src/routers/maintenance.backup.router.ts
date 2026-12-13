@@ -23,7 +23,6 @@ import {
   type RestoreOutcome,
   trpcProceduresOf,
 } from '@luke/core';
-import { invalidateRbacCache } from '@luke/core/server';
 
 import { logAudit, type AuditParams } from '../lib/auditLog';
 import { newAuditStageSchema } from '../lib/backup/auditStage';
@@ -49,6 +48,7 @@ import {
   readRestoreState,
   stageBackupArchive,
 } from '../lib/backup/restorePipeline';
+import { runRestoreResets } from '../lib/backup/restoreResets';
 import { getBackupScheduleSettings, saveConfigs } from '../lib/configManager';
 import { RestoreFailedError, toErrorCode } from '../lib/error';
 import { withIdempotency } from '../lib/idempotencyTrpc';
@@ -64,7 +64,6 @@ import {
 } from '../lib/maintenanceMode';
 import { notifyAdmins } from '../lib/notifications';
 import { requirePermission } from '../lib/permissions';
-import { clearTokenVersionCache } from '../lib/tokenVersionCache';
 import { router, protectedProcedure, t, type Context } from '../lib/trpc';
 import { signInProblemsAfterRestore, type SignInProblem } from '../services/authConfig.service';
 import { getStorageProvider } from '../storage';
@@ -804,11 +803,9 @@ export const backupRouter = router({
             });
           } finally {
             if (phase !== 'open') {
-              // The users table and the RBAC settings may have been rewritten: the token-version and
-              // RBAC caches no longer hold. First and unconditionally, so a failed write-back below
-              // cannot skip it.
-              clearTokenVersionCache();
-              invalidateRbacCache();
+              // The database may have been rewritten: every in-memory copy of its data is forgotten
+              // (`restoreResets.ts`). First and unconditionally, so a failed write-back below cannot skip it.
+              await runRestoreResets(ctx.prisma, ctx.logger);
 
               // `pg_restore` overwrote both halves of the lockdown with the snapshot's copy: the
               // maintenance state in `app_configs` and `users.tokenVersion` (rolled back to before the
