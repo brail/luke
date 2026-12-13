@@ -17,8 +17,7 @@
  */
 
 import { createWriteStream } from 'fs';
-import { mkdir, rm } from 'fs/promises';
-import { homedir } from 'os';
+import { mkdir } from 'fs/promises';
 import { join } from 'path';
 import { finished, pipeline } from 'stream/promises';
 
@@ -31,16 +30,16 @@ import type { PrismaClient } from '@luke/db';
 import { toErrorMessage } from '../error';
 
 import { forEachArchiveEntry } from './archiveFormat';
-import { createPendingBackupRecord, getLatestMigrationName, runBackupJob, type BackupLogger } from './dumpPipeline';
+import { createPendingBackupRecord, getLatestMigrationName, markBackupFailed, runBackupJob, type BackupLogger } from './dumpPipeline';
 import { buildPostgresUrl, dropDatabase, parseDatabaseUrl, recreateDatabase, runCommand } from './pgConnection';
 import { bundledMigrationNames } from './restoreMarker';
 import { openBackupArchiveStream, restoreDatabaseFromFile } from './restorePipeline';
+import { removeWorkDir, tempRoot } from './workDirs';
 
 import type { PgConnectionParts } from './pgConnection';
 
-const BRIDGE_TEMP_DIR = join(homedir(), '.luke', 'bridge-tmp');
-
-function tempDatabaseNameFor(sourceBackupId: string): string {
+/** The temporary database a bridge of this source backup restores into, dropped when it ends or at the next start. */
+export function bridgeDatabaseName(sourceBackupId: string): string {
   return `luke_bridge_${sourceBackupId.replace(/-/g, '')}`;
 }
 
@@ -176,34 +175,28 @@ export async function runMigrationBridgeJob(params: RunMigrationBridgeJobParams)
     // at least one element in the slice) — a safety net against a future refactor silently
     // breaking this invariant.
     logger.error({ migratedBackupId }, 'Migration bridge: pendingMigrations empty, aborting');
-    await prisma.backupRecord.update({
-      where: { id: migratedBackupId },
-      data: { status: 'FAILED', errorMessage: 'Nessuna migrazione da applicare (stato inatteso)' },
-    }).catch(() => { /* best-effort */ });
+    await markBackupFailed(prisma, migratedBackupId, 'Nessuna migrazione da applicare (stato inatteso)', logger);
     return;
   }
 
   const mainDb = parseDatabaseUrl();
-  const tempDbName = tempDatabaseNameFor(sourceBackup.id);
+  const tempDbName = bridgeDatabaseName(sourceBackup.id);
   const tempDb: PgConnectionParts = { ...mainDb, database: tempDbName };
-  const stagingDir = join(BRIDGE_TEMP_DIR, sourceBackup.id);
+  const stagingDir = join(tempRoot('bridge-tmp'), sourceBackup.id);
   const dumpPath = join(stagingDir, 'db.dump');
 
   try {
     await prisma.backupRecord.update({ where: { id: migratedBackupId }, data: { status: 'RUNNING' } });
 
     logger.info({ migratedBackupId, sourceBackupId: sourceBackup.id }, 'Migration bridge: preparo DB temporaneo e stage backup');
+    // The work directory first: a start after a crash reads the temp DB to drop from it (#311).
+    await mkdir(stagingDir, { recursive: true, mode: 0o700 });
     // The temp DB (idempotent drop-then-create — self-heals from a previously crashed run) and
     // staging the old backup (download+decrypt) touch independent resources — neither depends
     // on the other, only the subsequent pg_restore needs both.
     await Promise.all([
-      (async () => {
-        await recreateDatabase(mainDb, tempDbName, logger);
-      })(),
-      (async () => {
-        await mkdir(stagingDir, { recursive: true, mode: 0o700 });
-        await stageOldDumpFromBackup({ prisma, sourceBackup, destPath: dumpPath });
-      })(),
+      recreateDatabase(mainDb, tempDbName, logger),
+      stageOldDumpFromBackup({ prisma, sourceBackup, destPath: dumpPath }),
     ]);
 
     await restoreDatabaseFromFile(dumpPath, { db: tempDb, clean: false });
@@ -243,12 +236,9 @@ export async function runMigrationBridgeJob(params: RunMigrationBridgeJobParams)
     // (PGPASSWORD, DATABASE_URL), never in its arguments, so none reaches this error.
     const message = toErrorMessage(err);
     logger.error({ migratedBackupId, err }, 'Migration bridge: failed');
-    await prisma.backupRecord.update({
-      where: { id: migratedBackupId },
-      data: { status: 'FAILED', errorMessage: message.slice(0, 2000) },
-    }).catch(() => { /* best-effort — the record row itself may be the source of the failure */ });
+    await markBackupFailed(prisma, migratedBackupId, message, logger);
   } finally {
     await dropDatabase(mainDb, tempDbName, logger);
-    await rm(stagingDir, { recursive: true, force: true }).catch(() => { /* best-effort cleanup */ });
+    await removeWorkDir(stagingDir, logger);
   }
 }

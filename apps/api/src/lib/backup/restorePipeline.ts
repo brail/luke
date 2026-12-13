@@ -23,8 +23,7 @@
  */
 
 import { createReadStream, createWriteStream } from 'fs';
-import { mkdir, rm } from 'fs/promises';
-import { homedir } from 'os';
+import { mkdir } from 'fs/promises';
 import { join } from 'path';
 import { finished, pipeline } from 'stream/promises';
 import { createGunzip } from 'zlib';
@@ -42,11 +41,10 @@ import { createArchiveExtractor, forEachArchiveEntry } from './archiveFormat';
 import { AUDIT_STAGE_PREFIX, auditStageIdent, newAuditStageSchema } from './auditStage';
 import { createBackupDecipher, unwrapDek } from './crypto';
 import { parseDatabaseUrl, pgBinaryMajorVersion, runCommand, runPgBinary } from './pgConnection';
+import { removeWorkDir, tempRoot } from './workDirs';
 
 import type { BackupLogger } from './dumpPipeline';
 import type { PgConnectionParts } from './pgConnection';
-
-const TEMP_DIR = join(homedir(), '.luke', 'restore-tmp');
 
 /** The settings a restore keeps this instance's on every instance: its storage (#311). */
 export const STORAGE_CONFIG_PREFIX = 'storage.';
@@ -603,7 +601,7 @@ export async function assertDumpReadable(dumpPath: string, logger: BackupLogger)
 export async function stageBackupArchive(params: StageBackupArchiveParams): Promise<StagedRestore> {
   const { filename, ivHex, authTagHex, wrappedDekHex, restoreFiles, logger } = params;
   const jobId = filename.replace(/[^a-zA-Z0-9_.-]/g, '_');
-  const workDir = join(TEMP_DIR, jobId);
+  const workDir = join(tempRoot('restore-tmp'), jobId);
   const dumpPath = join(workDir, 'db.dump');
   const filesDir = join(workDir, 'files');
 
@@ -646,7 +644,7 @@ export async function stageBackupArchive(params: StageBackupArchiveParams): Prom
     logger.info({ filename, files: stagedFiles.length }, 'Restore: archive extracted and verified');
     return { workDir, dumpPath, stagedFiles };
   } catch (err) {
-    await rm(workDir, { recursive: true, force: true }).catch(() => { /* best-effort cleanup */ });
+    await removeWorkDir(workDir, logger);
     throw err;
   }
 }
@@ -735,8 +733,8 @@ export async function applyStagedRestore(params: ApplyStagedRestoreParams): Prom
 }
 
 /** Removes a staged restore's working directory. Safe to call more than once. */
-export async function discardStagedRestore(staged: StagedRestore): Promise<void> {
-  await rm(staged.workDir, { recursive: true, force: true }).catch(() => { /* best-effort cleanup */ });
+export async function discardStagedRestore(staged: StagedRestore, logger: BackupLogger): Promise<void> {
+  await removeWorkDir(staged.workDir, logger);
 }
 
 async function replayStagedFiles(provider: IStorageProvider, files: StagedFileEntry[]): Promise<void> {

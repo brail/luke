@@ -841,7 +841,7 @@ export const backupRouter = router({
 
           return { success: true, safetySnapshotId, neutralized, authWarnings, storageWarning };
         } finally {
-          await discardStagedRestore(staged);
+          await discardStagedRestore(staged, ctx.logger);
         }
       } finally {
         release();

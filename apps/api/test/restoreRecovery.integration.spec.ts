@@ -9,8 +9,8 @@
  */
 
 import { randomUUID } from 'crypto';
-import { chmod, writeFile } from 'fs/promises';
-import { dirname } from 'path';
+import { access, chmod, mkdir, readFile, writeFile } from 'fs/promises';
+import { dirname, join } from 'path';
 
 import Fastify from 'fastify';
 import pino from 'pino';
@@ -20,6 +20,10 @@ import { BACKUP_RESTORE_CONFIRM_PHRASE, type MaintenanceModeState } from '@luke/
 import type { PrismaClient } from '@luke/db';
 
 import { AUDIT_STAGE_PREFIX, newAuditStageSchema } from '../src/lib/backup/auditStage';
+import { sweepBackupLeftovers } from '../src/lib/backup/backupLeftovers';
+import { bridgeDatabaseName } from '../src/lib/backup/migrationBridge';
+import { RESTORE_STAGING_DATABASE } from '../src/lib/backup/nonProductionRestore';
+import * as pgConnection from '../src/lib/backup/pgConnection';
 import {
   imageLatestMigration,
   readRestoreMarker,
@@ -32,12 +36,14 @@ import {
 } from '../src/lib/backup/restoreMarker';
 import { dropAuditStage, stashPreservedTables } from '../src/lib/backup/restorePipeline';
 import { recoverInterruptedRestore } from '../src/lib/backup/restoreRecovery';
+import { lukeDataDir, TEMP_ROOTS, tempRoot } from '../src/lib/backup/workDirs';
 import { DEFAULT_STATE, getMaintenanceState, restoreLockdownHeld, writeBackRestoreLockdown, writeMaintenanceState } from '../src/lib/maintenanceMode';
 import * as notifications from '../src/lib/notifications';
 import { storagePlugin } from '../src/plugins/storageUpload';
 import { getStorageProvider } from '../src/storage';
 
 import { createCallerAs, setupTestDb } from './helpers';
+import { databaseExists } from './helpers/pgTools';
 
 const log = pino({ level: 'silent' });
 let prisma: PrismaClient;
@@ -310,5 +316,44 @@ describe('maintenance.mode.end after a restore', () => {
     }
     expect((await stored()).status).toBe('ACTIVE');
     expect(await readRestoreMarker()).toMatchObject({ kind: 'valid' });
+  });
+});
+
+describe('start sweep of what interrupted backup work left', () => {
+  const server = pgConnection.parseDatabaseUrl();
+  const dropReally = pgConnection.dropDatabase;
+  // Files in other workers share this server and its staging database: only a bridge of this case is dropped for real.
+  const spyDrops = (bridge: string) => vi.spyOn(pgConnection, 'dropDatabase')
+    .mockImplementation((db, name, logger) => (name === bridge ? dropReally(db, name, logger) : Promise.resolve()));
+
+  it('drops the databases the work directories left say, then removes the roots and keeps the files beside them', async () => {
+    const sourceId = randomUUID();
+    for (const [root, job] of [['backup-tmp', 'job'], ['restore-tmp', 'job'], ['bridge-tmp', sourceId]] as const) {
+      await mkdir(join(tempRoot(root), job), { recursive: true });
+      await writeFile(join(tempRoot(root), job, 'db.dump'), 'backup data');
+    }
+    const masterKey = join(lukeDataDir(), 'secret.key');
+    await writeFile(masterKey, 'key');
+    await markerAt({});
+    const bridge = bridgeDatabaseName(sourceId);
+    await pgConnection.recreateDatabase(server, bridge, log);
+    const drop = spyDrops(bridge);
+    try {
+      await sweepBackupLeftovers(log);
+
+      expect(await databaseExists(bridge)).toBe(false);
+      expect(drop).toHaveBeenCalledWith(expect.anything(), RESTORE_STAGING_DATABASE, log);
+      for (const root of TEMP_ROOTS) await expect(access(tempRoot(root))).rejects.toMatchObject({ code: 'ENOENT' });
+      expect(await readFile(masterKey, 'utf8')).toBe('key');
+      expect((await readRestoreMarker()).kind).toBe('valid');
+    } finally {
+      await dropReally(server, bridge, log);
+    }
+  });
+
+  it('drops nothing when no work was left', async () => {
+    const drop = spyDrops('none');
+    await sweepBackupLeftovers(log);
+    expect(drop).not.toHaveBeenCalled();
   });
 });

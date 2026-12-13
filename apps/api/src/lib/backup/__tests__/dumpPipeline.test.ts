@@ -1,9 +1,12 @@
+import { chmod } from 'fs/promises';
+
 import { describe, expect, it, vi } from 'vitest';
 
 import type { PrismaClient } from '@luke/db';
 
 import { getStorageProvider } from '../../../storage';
 import { runBackupJob, type BackupLogger } from '../dumpPipeline';
+import { tempRoot } from '../workDirs';
 
 /**
  * A failed backup records why. Node's dual-stack connect failure (storage down) is an
@@ -21,6 +24,15 @@ function errno(message: string, code: string): Error {
   return Object.assign(new Error(message), { code });
 }
 
+/** A job's collaborators, as far as runBackupJob reaches before its storage step fails. */
+function job(update = vi.fn().mockResolvedValue({})) {
+  const error = vi.fn();
+  // Only the members runBackupJob touches before the storage step fails.
+  const prisma = { backupRecord: { update } } as unknown as PrismaClient;
+  const logger = { info: vi.fn(), warn: vi.fn(), error } as unknown as BackupLogger;
+  return { update, error, params: { prisma, backupId: `test-${crypto.randomUUID()}`, scope: 'DB' as const, logger } };
+}
+
 describe('runBackupJob failure', () => {
   it('records and logs the reasons of an error whose own message is empty', async () => {
     const refused = new AggregateError(
@@ -28,17 +40,45 @@ describe('runBackupJob failure', () => {
       '',
     );
     vi.mocked(getStorageProvider).mockRejectedValue(refused);
-    const update = vi.fn().mockResolvedValue({});
-    const error = vi.fn();
-    // Only the members runBackupJob touches before the storage step fails.
-    const prisma = { backupRecord: { update } } as unknown as PrismaClient;
-    const logger = { info: vi.fn(), warn: vi.fn(), error } as unknown as BackupLogger;
+    const { update, error, params } = job();
 
-    await runBackupJob({ prisma, backupId: `test-${crypto.randomUUID()}`, scope: 'DB', logger });
+    await runBackupJob(params);
 
     expect(update).toHaveBeenLastCalledWith(expect.objectContaining({
       data: { status: 'FAILED', errorMessage: expect.stringContaining('connect ECONNREFUSED ::1:8333') },
     }));
     expect(error).toHaveBeenCalledWith(expect.objectContaining({ err: refused }), 'Backup: failed');
+  });
+
+  // A cleanup that fails is logged, never swallowed (#311): a dump left on disk holds a copy of the data.
+  // Root ignores directory permissions.
+  it.skipIf(process.getuid?.() === 0)('logs the path of a work directory it cannot remove', async () => {
+    // The job fails once its work directory exists; a read-only root then refuses its removal.
+    vi.mocked(getStorageProvider).mockImplementation(async () => {
+      await chmod(tempRoot('backup-tmp'), 0o500);
+      throw new Error('storage down');
+    });
+    const { error, params } = job();
+
+    try {
+      await runBackupJob(params);
+    } finally {
+      await chmod(tempRoot('backup-tmp'), 0o700);
+    }
+
+    expect(error).toHaveBeenCalledWith(
+      expect.objectContaining({ path: expect.stringContaining(params.backupId), err: expect.objectContaining({ code: 'EACCES' }) }),
+      expect.any(String),
+    );
+  });
+
+  it('logs a failure it cannot record on the backup row', async () => {
+    vi.mocked(getStorageProvider).mockRejectedValue(new Error('storage down'));
+    const rowError = new Error('the database is gone');
+    const { error, params } = job(vi.fn().mockResolvedValueOnce({}).mockRejectedValueOnce(rowError));
+
+    await runBackupJob(params);
+
+    expect(error).toHaveBeenCalledWith(expect.objectContaining({ backupId: params.backupId, err: rowError }), expect.any(String));
   });
 });

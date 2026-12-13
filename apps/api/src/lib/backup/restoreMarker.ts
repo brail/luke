@@ -9,7 +9,6 @@
  */
 
 import { mkdir, open, readdir, readFile, rename, rm, writeFile } from 'fs/promises';
-import { homedir } from 'os';
 import { join } from 'path';
 
 import { TRPCError } from '@trpc/server';
@@ -17,6 +16,8 @@ import { z } from 'zod';
 
 import { MaintenanceModeStateSchema } from '@luke/core';
 import { PRISMA_MIGRATIONS_DIR } from '@luke/db';
+
+import { lukeDataDir } from './workDirs';
 
 import type { RestoreState } from './restorePipeline';
 
@@ -56,24 +57,14 @@ export type RestoreMarkerRead =
   | { kind: 'valid'; marker: RestoreMarker }
   | { kind: 'unreadable'; cause: unknown };
 
-let markerDir = join(homedir(), '.luke');
-
 /** Where the marker lives. */
 export function restoreMarkerPath(): string {
-  return join(markerDir, MARKER_FILE);
-}
-
-/**
- * Test seam: points the marker at another directory, so that no test writes into the real
- * `~/.luke`. Its only guard is its name.
- */
-export function setRestoreMarkerDirForTests(dir: string): void {
-  markerDir = dir;
+  return join(lukeDataDir(), MARKER_FILE);
 }
 
 /** Makes a directory entry change durable: the rename or the removal survives a power loss. */
 async function syncDir(): Promise<void> {
-  const dir = await open(markerDir, 'r');
+  const dir = await open(lukeDataDir(), 'r');
   try {
     await dir.sync();
   } finally {
@@ -96,7 +87,7 @@ export async function imageLatestMigration(migrationsDir?: string): Promise<stri
 export async function writeRestoreMarker(marker: RestoreMarker): Promise<void> {
   const path = restoreMarkerPath();
   const temp = `${path}.tmp`;
-  await mkdir(markerDir, { recursive: true, mode: 0o700 });
+  await mkdir(lukeDataDir(), { recursive: true, mode: 0o700 });
   await rm(temp, { force: true }); // a leftover keeps its mode: the new file is created 0600
   await writeFile(temp, JSON.stringify(RestoreMarkerSchema.parse(marker)), { mode: 0o600, flush: true });
   await rename(temp, path);

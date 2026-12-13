@@ -76,6 +76,7 @@ export async function registerBackupImportRoute(
         passphrase: parsedFields.data.passphrase,
         label: parsedFields.data.label,
         createdById: session.user.id,
+        logger: request.log,
       });
 
       const ctx: Context = {

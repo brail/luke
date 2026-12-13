@@ -28,6 +28,7 @@ import { createPrismaClient } from '@luke/db';
 import { shutdownTelemetry } from './instrument';
 import { runInitialAccessSnapshot } from './lib/accessSnapshot';
 import { registerDerivativeScheduler } from './lib/assets/derivativeWorker';
+import { sweepBackupLeftovers } from './lib/backup/backupLeftovers';
 import { tryClaimWork } from './lib/backup/exclusion';
 import { recoverInterruptedRestore } from './lib/backup/restoreRecovery';
 import { registerBackupScheduler } from './lib/backupScheduler';
@@ -418,6 +419,8 @@ const start = async () => {
     // An interrupted restore comes back closed and tells what it left (#311): before anything reads
     // the configuration it may have rewritten.
     await recoverInterruptedRestore(prisma, fastify.log);
+    // Then what interrupted backup work left on disk and in temporary databases (#311).
+    await sweepBackupLeftovers(fastify.log);
 
     // Validate critical keys in AppConfig
     await validateCriticalConfig(prisma);

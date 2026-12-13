@@ -15,10 +15,10 @@ import {
   readRestoreMarker,
   removeRestoreMarker,
   restoreMarkerPath,
-  setRestoreMarkerDirForTests,
   writeRestoreMarker,
   type RestoreMarker,
 } from '../src/lib/backup/restoreMarker';
+import { setLukeDirForTests } from '../src/lib/backup/workDirs';
 import { restoreMarkerRefusal } from '../src/restoreMarkerGate';
 
 const MARKER: RestoreMarker = {
@@ -41,7 +41,7 @@ const MARKER: RestoreMarker = {
 let dir: string;
 beforeEach(async () => {
   dir = await mkdtemp(join(tmpdir(), 'luke-marker-unit-'));
-  setRestoreMarkerDirForTests(join(dir, 'luke'));
+  setLukeDirForTests(join(dir, 'luke'));
 });
 afterEach(async () => {
   await rm(dir, { recursive: true, force: true });

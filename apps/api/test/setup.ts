@@ -18,7 +18,7 @@ import { afterAll, afterEach, beforeEach } from 'vitest';
 
 import { resetOutboundPolicyForTests } from '@luke/core/server';
 
-import { setRestoreMarkerDirForTests } from '../src/lib/backup/restoreMarker';
+import { setLukeDirForTests } from '../src/lib/backup/workDirs';
 import { initInstance } from '../src/lib/instanceRole';
 
 process.env.NODE_ENV = 'test';
@@ -28,11 +28,12 @@ process.env.NODE_ENV = 'test';
 resetOutboundPolicyForTests();
 initInstance({ role: undefined, outboundAllow: undefined });
 
-// The restore marker of this file's restores, never the real `~/.luke` (#311): a marker left there
-// would close the developer's own API at its next start, and files running in parallel would share it.
-const restoreMarkerDir = mkdtempSync(join(tmpdir(), 'luke-restore-marker-'));
-setRestoreMarkerDirForTests(restoreMarkerDir);
-afterAll(() => rmSync(restoreMarkerDir, { recursive: true, force: true }));
+// This file's restore marker and backup work directories, never the real `~/.luke` (#311): a marker
+// left there would close the developer's own API at its next start, and files running in parallel
+// would share it, and sweep each other's work directories.
+const lukeDir = mkdtempSync(join(tmpdir(), 'luke-data-'));
+setLukeDirForTests(lukeDir);
+afterAll(() => rmSync(lukeDir, { recursive: true, force: true }));
 
 if (process.env.TEST_DATABASE_URL) {
   process.env.DATABASE_URL = process.env.TEST_DATABASE_URL;

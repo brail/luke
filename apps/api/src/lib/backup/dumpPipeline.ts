@@ -9,8 +9,7 @@
  */
 
 import { randomUUID } from 'crypto';
-import { mkdir, rm } from 'fs/promises';
-import { homedir } from 'os';
+import { mkdir } from 'fs/promises';
 import { join } from 'path';
 import { Readable } from 'stream';
 import { pipeline } from 'stream/promises';
@@ -28,14 +27,13 @@ import { addFileEntry, addStreamEntry, createArchivePacker } from './archiveForm
 import { AUDIT_STAGE_EXCLUDE_ARG } from './auditStage';
 import { createBackupCipher, generateDek, wrapDek } from './crypto';
 import { parseDatabaseUrl, runPgBinary } from './pgConnection';
+import { removeWorkDir, tempRoot } from './workDirs';
 
 import type { PgConnectionParts } from './pgConnection';
 import type { FastifyBaseLogger } from 'fastify';
 
 /** Matches both `ctx.logger` (router callers) and `fastify.log` (scheduler callers). */
 export type BackupLogger = FastifyBaseLogger;
-
-const TEMP_DIR = join(homedir(), '.luke', 'backup-tmp');
 
 /** Storage key of a backup's encrypted blob — the writer (here) and the deleter (router) must agree on this. */
 export function backupBlobKey(backupId: string): string {
@@ -217,13 +215,26 @@ export interface RunBackupJobParams {
 }
 
 /**
+ * Records a job's failure on its row. Never throws: the row itself may be the source of the failure,
+ * and the log is then the only record (#311).
+ */
+export async function markBackupFailed(prisma: PrismaClient, backupId: string, message: string, logger: BackupLogger): Promise<void> {
+  await prisma.backupRecord.update({
+    where: { id: backupId },
+    data: { status: 'FAILED', errorMessage: message.slice(0, 2000) },
+  }).catch((err: unknown) => {
+    logger.error({ backupId, err }, 'Backup: the failure could not be recorded on its row');
+  });
+}
+
+/**
  * Executes a backup job end-to-end for a pre-created `BackupRecord` (status PENDING).
  * Never throws — all failures are captured on the record itself (status FAILED, errorMessage)
  * so a fire-and-forget caller doesn't need to handle rejections.
  */
 export async function runBackupJob(params: RunBackupJobParams): Promise<void> {
   const { prisma, backupId, scope, logger, sourceConnection, schemaMigrationNameOverride } = params;
-  const workDir = join(TEMP_DIR, backupId);
+  const workDir = join(tempRoot('backup-tmp'), backupId);
 
   try {
     await prisma.backupRecord.update({ where: { id: backupId }, data: { status: 'RUNNING' } });
@@ -327,11 +338,8 @@ export async function runBackupJob(params: RunBackupJobParams): Promise<void> {
     // (PGPASSWORD, DATABASE_URL), never in its arguments, so none reaches this error.
     const message = toErrorMessage(err);
     logger.error({ backupId, err }, 'Backup: failed');
-    await prisma.backupRecord.update({
-      where: { id: backupId },
-      data: { status: 'FAILED', errorMessage: message.slice(0, 2000) },
-    }).catch(() => { /* best-effort — the record row itself may be the source of the failure */ });
+    await markBackupFailed(prisma, backupId, message, logger);
   } finally {
-    await rm(workDir, { recursive: true, force: true }).catch(() => { /* best-effort cleanup */ });
+    await removeWorkDir(workDir, logger);
   }
 }

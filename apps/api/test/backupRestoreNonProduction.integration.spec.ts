@@ -13,7 +13,6 @@ import { access, mkdtemp, rm, writeFile } from 'fs/promises';
 import { tmpdir } from 'os';
 import { join } from 'path';
 
-import { Client } from 'pg';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { AppConfigRegistry, BACKUP_RESTORE_CONFIRM_PHRASE, type MaintenanceModeState } from '@luke/core';
@@ -41,7 +40,7 @@ import * as authConfigService from '../src/services/authConfig.service';
 
 import { createSilentLogger, createTestContext, createTestUser, setupTestDb } from './helpers';
 import { ensureTestSchema, getTestPrismaClient } from './helpers/database';
-import { partsFrom, pgToolchainSkew, TEST_DATABASE_URL } from './helpers/pgTools';
+import { databaseExists, partsFrom, pgToolchainSkew, TEST_DATABASE_URL } from './helpers/pgTools';
 import { RESTORE_TAIL } from './helpers/restoreTail';
 
 const STAGED = { workDir: '/nonexistent', dumpPath: '/nonexistent/db.dump', stagedFiles: [] };
@@ -294,15 +293,6 @@ describe.skipIf(!TEST_DATABASE_URL || skew !== null)('neutralizeStagedRestore, w
   const dropdb = (name: string) =>
     runPgBinary('dropdb', ['--if-exists', '--host', server.host, '--port', server.port, '--username', server.user, name], server.password)
       .catch(() => { /* best-effort */ });
-  async function databaseExists(name: string): Promise<boolean> {
-    const client = new Client({ connectionString: TEST_DATABASE_URL });
-    await client.connect();
-    try {
-      return (await client.query('SELECT 1 FROM pg_database WHERE datname = $1', [name])).rowCount === 1;
-    } finally {
-      await client.end();
-    }
-  }
 
   beforeAll(async () => {
     live = getTestPrismaClient();

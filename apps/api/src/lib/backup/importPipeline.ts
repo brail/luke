@@ -19,7 +19,7 @@ import { getStorageProvider } from '../../storage';
 import { getBackupRetentionDays } from '../configManager';
 
 import { unwrapDekWithPassphrase, wrapDek } from './crypto';
-import { backupBlobKey, computeBackupExpiresAt } from './dumpPipeline';
+import { backupBlobKey, computeBackupExpiresAt, type BackupLogger } from './dumpPipeline';
 import { splitExportEnvelope } from './exportFormat';
 
 
@@ -32,10 +32,11 @@ export interface RunImportJobParams {
   passphrase: string;
   label?: string;
   createdById: string;
+  logger: BackupLogger;
 }
 
 export async function runImportJob(params: RunImportJobParams): Promise<{ id: string; scope: BackupScope }> {
-  const { prisma, fileStream, passphrase, label, createdById } = params;
+  const { prisma, fileStream, passphrase, label, createdById, logger } = params;
 
   let header;
   let body;
@@ -71,7 +72,9 @@ export async function runImportJob(params: RunImportJobParams): Promise<{ id: st
   });
 
   if (uploadResult.checksumSha256 !== header.checksumSha256) {
-    await provider.delete({ bucket: 'backups', key: blobKey }).catch(() => { /* best-effort */ });
+    await provider.delete({ bucket: 'backups', key: blobKey }).catch((err: unknown) => {
+      logger.error({ err, bucket: 'backups', key: blobKey }, 'Backup import: removing the corrupt package failed: remove it by hand');
+    });
     throw new BackupImportValidationError('Pacchetto corrotto: checksum non corrispondente');
   }
 

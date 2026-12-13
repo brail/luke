@@ -532,6 +532,12 @@ then upgrade. For `unknown` or an unreadable marker:
 3. Restart the API (`docker restart luke-api-1`): it starts without the hold, still in maintenance;
    end it once the data are checked.
 
+After this recovery every start also removes what interrupted backup work left, each a copy of the
+data: the work directories under `/root/.luke` (`backup-tmp`, `restore-tmp`, `bridge-tmp`; the master
+key and the marker beside them stay), the temporary database of each migration bridge that did not
+complete (`luke_bridge_…`) and a non-production restore's staging database (`luke_restore_staging`).
+A removal that fails is logged with what to remove by hand.
+
 ---
 
 ## Email deliverability
@@ -680,7 +686,8 @@ RC stack mounts production's.
 A non-production restore needs the `CREATEDB` privilege for the API's database role (as the migration
 bridge does), disk for the unpacked backup, the staging database, the neutralized dump and the safety
 snapshot, and takes about twice as long. A staging database left by a crash (`luke_restore_staging`)
-is dropped by the next restore; to drop it by hand: `dropdb luke_restore_staging`.
+is dropped at the next start of the API (see [Interrupted restore](#interrupted-restore)) or by the
+next restore; to drop it by hand: `dropdb luke_restore_staging`.
 
 From 3.1 on, a production backup that holds two user addresses differing only by case, or one
 outside printable ASCII, does not restore: the restore replays migration

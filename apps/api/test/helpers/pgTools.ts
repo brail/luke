@@ -5,6 +5,8 @@
 
 import { execFileSync } from 'child_process';
 
+import { Client } from 'pg';
+
 import type { PgConnectionParts } from '../../src/lib/backup/pgConnection';
 
 export const TEST_DATABASE_URL = process.env.TEST_DATABASE_URL;
@@ -66,4 +68,15 @@ export function pgToolchainSkew(suite: string): string | null {
   }
   if (skew) console.warn(`[${suite}] suite saltata: ${skew}`);
   return skew;
+}
+
+/** Whether a database of this name exists on the test server. */
+export async function databaseExists(name: string): Promise<boolean> {
+  const client = new Client({ connectionString: TEST_DATABASE_URL });
+  await client.connect();
+  try {
+    return (await client.query('SELECT 1 FROM pg_database WHERE datname = $1', [name])).rowCount === 1;
+  } finally {
+    await client.end();
+  }
 }
