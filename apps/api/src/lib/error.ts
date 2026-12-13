@@ -69,6 +69,7 @@ export const FOREIGN_KEYS = {
   googleBindingFunction: 'google_calendar_bindings_companyFunctionId_fkey',
   googleMappingEvent: 'google_event_mappings_eventId_fkey',
   layoutBrand: 'collection_layouts_brandId_fkey',
+  layoutRevisionAuthor: 'collection_layout_revisions_createdByUserId_fkey',
   layoutSeason: 'collection_layouts_seasonId_fkey',
   merchPlanBrand: 'merchandising_plans_brandId_fkey',
   merchPlanSeason: 'merchandising_plans_seasonId_fkey',
@@ -77,6 +78,7 @@ export const FOREIGN_KEYS = {
   parameterSetSeason: 'pricing_parameter_sets_seasonId_fkey',
   quotationParameterSet: 'collection_row_quotations_pricingParameterSetId_fkey',
   rowPlanningGroup: 'collection_layout_rows_planningGroupId_fkey',
+  rowVendor: 'collection_layout_rows_vendorId_fkey',
   specsheetImageSpecsheet: 'merchandising_images_specsheetId_fkey',
 } as const;
 export type ForeignKey = (typeof FOREIGN_KEYS)[keyof typeof FOREIGN_KEYS];

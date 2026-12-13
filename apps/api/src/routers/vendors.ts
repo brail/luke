@@ -21,6 +21,7 @@ import {
 import type { Prisma } from '@luke/db';
 
 import { logAudit } from '../lib/auditLog';
+import { FOREIGN_KEYS, isForeignKeyViolation } from '../lib/error';
 import { withIdempotency } from '../lib/idempotencyTrpc';
 import { requirePermission } from '../lib/permissions';
 import { withRateLimit } from '../lib/ratelimit';
@@ -284,18 +285,17 @@ export const vendorsRouter = router({
         });
       }
 
-      const rowCount = await ctx.prisma.collectionLayoutRow.count({
-        where: { vendorId: input.id },
-      });
-
-      if (rowCount > 0) {
+      // The rows' Restrict foreign key is the check, under concurrency too; counted only to say how many (#343).
+      try {
+        await ctx.prisma.vendor.delete({ where: { id: input.id } });
+      } catch (err) {
+        if (!isForeignKeyViolation(err, FOREIGN_KEYS.rowVendor)) throw err;
+        const rowCount = await ctx.prisma.collectionLayoutRow.count({ where: { vendorId: input.id } });
         throw new TRPCError({
           code: 'PRECONDITION_FAILED',
-          message: `Impossibile eliminare: il fornitore è usato in ${rowCount} righe di collection`,
+          message: `Impossibile eliminare: il fornitore è usato in ${rowCount > 0 ? `${rowCount} ` : ''}righe di collection`,
         });
       }
-
-      await ctx.prisma.vendor.delete({ where: { id: input.id } });
       await logAudit(ctx, { action: 'VENDOR_HARD_DELETE', targetType: 'Vendor', targetId: input.id, result: 'SUCCESS', metadata: { name: vendor.name } });
       return { success: true };
     }),

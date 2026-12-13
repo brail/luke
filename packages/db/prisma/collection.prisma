@@ -76,10 +76,10 @@ model CollectionLayoutRow {
   // Required fields
   /// Gender for this row. Validated against layout.availableGenders (MAN | WOMAN).
   gender          String // validated against layout.availableGenders
-  /// FK to Vendor (optional). SetNull if vendor is deleted.
+  /// FK to Vendor (optional). Restrict: a vendor a row uses cannot be deleted (deactivate it instead).
   vendorId        String?
   /// Vendor assigned to produce this row, if any.
-  vendor          Vendor? @relation(fields: [vendorId], references: [id], onDelete: SetNull)
+  vendor          Vendor? @relation(fields: [vendorId], references: [id], onDelete: Restrict)
   line            String
   /// Short free-text article description appearing after the line name.
   article         String? // short free text, after line

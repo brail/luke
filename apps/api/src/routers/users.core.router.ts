@@ -15,7 +15,7 @@ import { logAudit } from '../lib/auditLog';
 import { withAuditLog } from '../lib/auditMiddleware';
 import { getConfigOrDefault } from '../lib/configManager';
 import { lockUserEmail, revokeUserLinks } from '../lib/emailHelpers';
-import { isUniqueViolation, toErrorCode, toErrorMessage } from '../lib/error';
+import { FOREIGN_KEYS, isUniqueViolation, refuseOnForeignKey, toErrorCode, toErrorMessage } from '../lib/error';
 import { withIdempotency } from '../lib/idempotencyTrpc';
 import { acquireLastAdminLock, assertNotLastAdminWithSettingsAccess } from '../lib/lastAdminGuard';
 import { createNotification } from '../lib/notifications';
@@ -812,9 +812,16 @@ export const usersCoreRouter = router({
           }
 
           await refuseIfLastPersonOnEvents(tx, input.id);
-          await tx.user.delete({
-            where: { id: input.id },
-          });
+          // The layout revisions a user authored stay in the history (Restrict): their foreign key
+          // refuses, at any moment, with an answer instead of a 500 (#343).
+          await refuseOnForeignKey(
+            FOREIGN_KEYS.layoutRevisionAuthor,
+            () => new TRPCError({
+              code: 'PRECONDITION_FAILED',
+              message: "L'utente ha creato revisioni del collection layout, che restano nello storico: disattivalo invece di eliminarlo definitivamente.",
+            }),
+            () => tx.user.delete({ where: { id: input.id } })
+          );
           // The user is gone: their open tabs sign out now, not at their next call.
           revoke.ended(input.id);
 

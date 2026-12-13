@@ -1230,21 +1230,20 @@ export async function renamePlanningGroup(id: string, name: string, prisma: Pris
  */
 export async function deletePlanningGroup(id: string, prisma: PrismaClient, guard: EditGuard) {
   await guardedTransaction(prisma, guard, async tx => {
-    const group = await tx.planningGroup.findUnique({
-      where: { id },
-      include: { _count: { select: { events: true, rows: true } } },
-    });
+    const group = await tx.planningGroup.findUnique({ where: { id }, select: { isDefault: true } });
     if (!group) throw new TRPCError({ code: 'NOT_FOUND', message: 'Gruppo di pianificazione non trovato' });
     if (group.isDefault) {
       throw new TRPCError({ code: 'BAD_REQUEST', message: 'Il gruppo predefinito non può essere eliminato' });
     }
-    if (group._count.events > 0 || group._count.rows > 0) {
-      throw new TRPCError({
-        code: 'CONFLICT',
-        message: 'Il gruppo contiene ancora eventi o righe — riassegnale prima di eliminarlo',
-      });
+    // The Restrict foreign keys of its events and rows are the check: they hold under concurrency (#343).
+    try {
+      await tx.planningGroup.delete({ where: { id } });
+    } catch (err) {
+      if (isForeignKeyViolation(err, FOREIGN_KEYS.eventPlanningGroup, FOREIGN_KEYS.rowPlanningGroup)) {
+        throw new TRPCError({ code: 'CONFLICT', message: 'Il gruppo contiene ancora eventi o righe — riassegnale prima di eliminarlo' });
+      }
+      throw err;
     }
-    await tx.planningGroup.delete({ where: { id } });
   });
 }
 

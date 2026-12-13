@@ -293,14 +293,16 @@ column, so a collection row now reaches NAV through `Vendor`:
 ```prisma
 // CollectionLayoutRow (collection.prisma)
 vendorId    String?
-vendor      Vendor? @relation(fields: [vendorId], references: [id], onDelete: SetNull)
+vendor      Vendor? @relation(fields: [vendorId], references: [id], onDelete: Restrict)
 
 // Vendor (catalog.prisma)
 navVendorId String?    @unique
 navVendor   NavVendor? @relation(fields: [navVendorId], references: [navNo], onDelete: SetNull)
 ```
 
-Migration: `20260324100000_add_vendors_table`
+Migrations: `20260324100000_add_vendors_table`; `20261213210420_restrict_row_vendor_delete` turned the row's
+`onDelete` from `SetNull` to `Restrict`: a vendor a row uses cannot be deleted (deactivate it instead), and
+`vendors.hardDelete` answers with the number of rows (#343).
 
 ---
 
