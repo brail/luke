@@ -263,7 +263,9 @@ export function registerMilestoneDeadlineScheduler(
 
   fastify.addHook('onReady', async () => {
     fastify.log.info('Milestone deadline scheduler: started (hourly tick)');
+    // nosemgrep: luke-detached-work -- scheduler tick: its run claims through withSchedulerLock, and the timer stops onClose
     setTimeout(() => void run(), 60_000);
+    // nosemgrep: luke-detached-work -- scheduler tick: its run claims through withSchedulerLock, and the timer stops onClose
     timer = setInterval(() => void run(), TICK_INTERVAL_MS);
   });
 

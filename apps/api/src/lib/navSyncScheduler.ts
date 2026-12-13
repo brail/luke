@@ -129,6 +129,7 @@ export function registerNavSyncScheduler(
         // fire-and-forget from here, so the tick itself returns almost instantly — the gate and the
         // lock must span the actual sync work. A run the gate, the lock or a restore keeps out
         // records nothing, so it runs at the next tick.
+        // nosemgrep: luke-detached-work -- the tick's run, claimed by withSchedulerLock (a restore waits for it); the timer stops onClose
         runOnNavPool(withSchedulerLock(prisma, `nav-sync:${entity}`, () => syncEntity(entity)))
           .catch(err => fastify.log.error({ err, entity }, 'NAV sync scheduler: sync could not start'));
       }
@@ -144,6 +145,7 @@ export function registerNavSyncScheduler(
     fastify.log.info('NAV sync scheduler: started (tick every 60s, per-entity intervals)');
 
     // First run right after ready
+    // nosemgrep: luke-detached-work -- scheduler tick: its run claims through withSchedulerLock, and the timer stops onClose
     void run();
 
     timer = setInterval(run, TICK_INTERVAL_MS);

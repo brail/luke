@@ -8,12 +8,13 @@ import { PassThrough } from 'stream';
 import { buffer } from 'stream/consumers';
 
 import ExcelJS from 'exceljs';
-import Fastify from 'fastify';
+import Fastify, { type FastifyInstance } from 'fastify';
 import { describe, expect, it, vi } from 'vitest';
 
 import { AuditLogFiltersSchema } from '@luke/core';
 import type { PrismaClient } from '@luke/db';
 
+import { settledWithin } from '../src/lib/settledWithin';
 import {
   csvEscape,
   generateAuditLogCsv,
@@ -180,6 +181,58 @@ describe('/download/audit-log', () => {
 
   it('refuses a format it does not serve', async () => {
     expect((await get(`/download/audit-log?format=pdf&token=${token()}`)).statusCode).toBe(400);
+  });
+
+  describe('the request owns the XLSX producer (#345)', () => {
+    /** Runs the route's handler with a response no client reads; `handled` settles when the handler does. */
+    async function exportXlsx(prisma: PrismaClient) {
+      let handler: (request: unknown, reply: unknown) => Promise<void> = async () => {};
+      const app = { get: (_path: string, route: typeof handler) => { handler = route; }, log: { error: vi.fn() } };
+      await registerAuditLogExportDownloadRoute(app as unknown as FastifyInstance, prisma); // only what the route registers with
+      const raw = Object.assign(new PassThrough(), { writeHead: vi.fn() });
+      const request = { query: { format: 'xlsx', token: signAuditLogExportToken({ filters: {}, timeZone: 'Europe/Rome', userId: 'u1' }) } };
+      return { raw, handled: handler(request, { hijack: vi.fn(), raw }) };
+    }
+
+    /** A read that waits for `open()` before it answers. */
+    function heldRead() {
+      let open = () => {};
+      const opened = new Promise<void>(resolve => { open = resolve; });
+      return { opened, open };
+    }
+
+    it('a client leaving mid-export: the handler settles once the producer has, and nothing reads after it', async () => {
+      const first = heldRead();
+      let reads = 0;
+      const { raw, handled } = await exportXlsx(prismaWith(async () => {
+        if (++reads === 1) await first.opened;
+        await new Promise(resolve => setTimeout(resolve, 5)); // a database round trip
+        return manyEvents(500, i => ({ id: `${reads}-${i}`, targetId: crypto.randomUUID() }));
+      }));
+
+      expect(await settledWithin(handled, 50)).toBe(false);
+      raw.destroy();
+      first.open();
+      expect(await settledWithin(handled, 2_000)).toBe(true);
+      const readsWhenSettled = reads;
+      await new Promise(resolve => setTimeout(resolve, 50));
+      expect(reads).toBe(readsWhenSettled);
+    });
+
+    // A guard for the wait itself: the workbook's commit on a response already gone must not hang it.
+    it('a client leaving after the last batch: the handler still settles', async () => {
+      const last = heldRead();
+      let reads = 0;
+      const { raw, handled } = await exportXlsx(prismaWith(async () => {
+        if (++reads === 1) return [FORMULA_EVENT];
+        await last.opened;
+        return [];
+      }));
+
+      raw.destroy();
+      last.open();
+      expect(await settledWithin(handled, 2_000)).toBe(true);
+    });
   });
 
   it('serves the XLSX when asked and the CSV by default', async () => {

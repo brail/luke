@@ -80,7 +80,9 @@ export function setupGracefulShutdown(deps: GracefulShutdownDeps): void {
     process.exit(clean ? 0 : 1);
   };
 
+  // nosemgrep: luke-detached-work -- process handler: the shutdown it starts is the process's last work
   process.on('SIGTERM', () => void gracefulShutdown('SIGTERM'));
+  // nosemgrep: luke-detached-work -- process handler: the shutdown it starts is the process's last work
   process.on('SIGINT', () => void gracefulShutdown('SIGINT'));
 
   const onFatal = async (reason: unknown, type: string) => {
@@ -89,6 +91,8 @@ export function setupGracefulShutdown(deps: GracefulShutdownDeps): void {
     process.exit(1);
   };
 
+  // nosemgrep: luke-detached-work -- process handler: the shutdown it starts is the process's last work
   process.on('uncaughtException', error => void onFatal(error, 'uncaughtException'));
+  // nosemgrep: luke-detached-work -- process handler: the shutdown it starts is the process's last work
   process.on('unhandledRejection', reason => void onFatal(reason, 'unhandledRejection'));
 }

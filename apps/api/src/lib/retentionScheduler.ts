@@ -178,6 +178,7 @@ export function registerRetentionScheduler(fastify: FastifyInstance, prisma: Pri
 
   fastify.addHook('onReady', async () => {
     fastify.log.info('Retention sweep: started (tick every 24h, audit log + notifications + dedup keys + digest deliveries)');
+    // nosemgrep: luke-detached-work -- scheduler tick: its run claims through withSchedulerLock, and the timer stops onClose
     timer = setInterval(() => void run(), TICK_INTERVAL_MS);
   });
 

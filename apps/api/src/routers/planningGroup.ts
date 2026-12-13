@@ -14,6 +14,7 @@ import { z } from 'zod';
 import { PlanningGroupInputSchema } from '@luke/core';
 
 import { logAudit } from '../lib/auditLog.js';
+import { runInBackground } from '../lib/backgroundWork.js';
 import { requirePermission } from '../lib/permissions.js';
 import { withRateLimit } from '../lib/ratelimit.js';
 import { router, protectedProcedure } from '../lib/trpc.js';
@@ -85,7 +86,7 @@ export const planningGroupRouter = router({
       const result = await renamePlanningGroup(input.id, input.name, ctx.prisma, calendarGuard([group.calendarId], ctx.session.user.id));
       await logAudit(ctx, { action: 'PLANNING_GROUP_RENAME', targetType: 'PlanningGroup', targetId: input.id, result: 'SUCCESS', metadata: { name: input.name } });
       // The group's name prefixes its events' titles on Google.
-      void requestGoogleSync(ctx.prisma, ctx.logger, group.calendarId, 'all');
+      runInBackground('google-sync', () => requestGoogleSync(ctx.prisma, ctx.logger, group.calendarId, 'all'));
       return result;
     }),
 

@@ -13,6 +13,7 @@ import type { Role, RoleMapping } from '@luke/core';
 import type { Prisma, PrismaClient, User } from '@luke/db';
 
 import { logAudit } from './auditLog';
+import { runInBackground } from './backgroundWork';
 import {
   getConfigOrDefault,
   getLdapConfig,
@@ -577,17 +578,12 @@ async function createOrUpdateUser(
       const user = provisioned.created;
       // Real email already provided by LDAP: send the verification right away,
       // no need to wait for the user to enter it on the login page.
-      // Fire-and-forget: don't block the login response on the SMTP send.
+      // Background work: the login response does not wait for the SMTP send (#345).
       if (mail !== undefined) {
-        sendVerificationEmail(prisma, {
-          userId: user.id,
-          reason: 'user_created',
-        }).catch(err => {
-          logger.warn(
-            { username, err },
-            'Failed to send verification email for new LDAP user'
-          );
-        });
+        runInBackground('verification-email', () =>
+          sendVerificationEmail(prisma, { userId: user.id, reason: 'user_created' }).catch(err => {
+            logger.warn({ username, err }, 'Failed to send verification email for new LDAP user');
+          }));
       }
 
       return { user };
@@ -663,11 +659,12 @@ async function realignEmail(prisma: PrismaClient, user: User, email: string): Pr
     });
     return user;
   }
-  // After the commit; a failed send changes nothing and fails no sign-in.
+  // After the commit, as background work (#345); a failed send changes nothing and fails no sign-in.
   if (realigned.changed) {
-    sendVerificationEmail(prisma, { userId: user.id, reason: 'email_changed' }).catch(err => {
-      logger.warn({ userId: user.id, err }, 'Failed to send verification email for a realigned LDAP address');
-    });
+    runInBackground('verification-email', () =>
+      sendVerificationEmail(prisma, { userId: user.id, reason: 'email_changed' }).catch(err => {
+        logger.warn({ userId: user.id, err }, 'Failed to send verification email for a realigned LDAP address');
+      }));
   }
   return realigned.user;
 }

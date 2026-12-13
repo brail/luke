@@ -135,6 +135,7 @@ export function registerPortafoglioSyncScheduler(
 
     // Gate, then lock, around _runSync (not the outer tick): _runSync is fire-and-forget from here,
     // so the tick returns almost instantly — the gate and the lock must span the actual sync work.
+    // nosemgrep: luke-detached-work -- the tick's run, claimed by withSchedulerLock (a restore waits for it); the timer stops onClose
     runOnNavPool(withSchedulerLock(prisma, 'portafoglio-sync', _runSync))
       .catch(err => fastify.log.error({ err }, 'Portafoglio sync scheduler: sync could not start'));
   };
@@ -148,6 +149,7 @@ export function registerPortafoglioSyncScheduler(
     fastify.log.info('Portafoglio sync scheduler: started (tick every minute, configurable interval)');
 
     // First execution immediately after ready (respecting DB config)
+    // nosemgrep: luke-detached-work -- scheduler tick: its run claims through withSchedulerLock, and the timer stops onClose
     void run();
 
     timer = setInterval(run, TICK_INTERVAL_MS);

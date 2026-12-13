@@ -27,10 +27,12 @@ import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } fr
 import type { AppConfigKey } from '@luke/core';
 import type { PrismaClient } from '@luke/db';
 
+import { backgroundWorkIdle } from '../src/lib/backgroundWork';
 import { encryptValue, saveConfig } from '../src/lib/configManager';
 import * as emailHelpers from '../src/lib/emailHelpers';
 import { authenticateViaLdap, LdapUserNotWrittenError } from '../src/lib/ldapAuth';
 import { LdapUnavailableError, resetLdapBreakers } from '../src/lib/ldapClient';
+import { settledWithin } from '../src/lib/settledWithin';
 import { saveAuthConfig, type AuthConfigWrite } from '../src/services/authConfig.service';
 
 import { createCallerAs, createTestUser, setupTestDb } from './helpers';
@@ -100,7 +102,9 @@ beforeEach(async () => {
   binds();
 });
 
-afterEach(() => {
+afterEach(async () => {
+  // The sends a sign-in left run in the background: they settle against the stub, not the real mailer.
+  await backgroundWorkIdle();
   vi.restoreAllMocks();
 });
 
@@ -479,6 +483,7 @@ describe('an existing user signing in takes the directory mail', () => {
     const [row, ...more] = await changes(user.id);
     expect(more).toEqual([]);
     expect(row).toMatchObject({ actorId: null, result: 'SUCCESS', metadata: { reason: 'ldap_sync', resetTokensRevoked: 1 } });
+    await backgroundWorkIdle(); // the mail is sent in the background
     expect(emailHelpers.sendVerificationEmail).toHaveBeenCalledWith(prisma, { userId: user.id, reason: 'email_changed' });
   });
 
@@ -491,6 +496,7 @@ describe('an existing user signing in takes the directory mail', () => {
     expect(await stored(user.id)).toMatchObject({ email: ALICE.mail, emailVerifiedAt: user.emailVerifiedAt });
     expect(await links(user.id)).toBe(2);
     expect(await changes(user.id)).toEqual([]);
+    await backgroundWorkIdle(); // a mail would be sent in the background
     expect(emailHelpers.sendVerificationEmail).not.toHaveBeenCalled();
   });
 
@@ -742,5 +748,38 @@ describe('the account an LDAP sign-in lands on', () => {
         await expect(authenticateViaLdap(prisma, 'alice', 'her-password')).rejects.toBeInstanceOf(LdapUserNotWrittenError);
       });
     });
+  });
+});
+
+// #345: the verification mail a sign-in sends after its commit is background work, which shutdown,
+// a restore and the tests wait for.
+describe('the verification mail a sign-in sends', () => {
+  beforeEach(() => configureLdap());
+
+  /** Alice signed in before, with an address the directory has changed since. */
+  async function aliceWithAnOldMail() {
+    const user = await prisma.user.create({
+      data: { email: 'alice@old.example', username: 'alice', firstName: 'Alice', lastName: 'Rossi', role: 'editor', isActive: true, timezone: 'Europe/Rome', emailVerifiedAt: new Date() },
+    });
+    await prisma.identity.create({ data: { userId: user.id, provider: 'LDAP', providerId: 'alice' } });
+  }
+
+  it.each([
+    ['created at first login', async () => {}],
+    ['whose directory mail changed', aliceWithAnOldMail],
+  ])('to a user %s: backgroundWorkIdle waits for it', async (_case, given) => {
+    await given();
+    let sent = () => {};
+    vi.mocked(emailHelpers.sendVerificationEmail).mockReturnValue(
+      new Promise(resolve => { sent = () => resolve({ success: true, message: 'stubbed' }); })
+    );
+
+    await authenticateViaLdap(prisma, 'alice', 'her-password');
+    const idle = backgroundWorkIdle();
+
+    expect(await settledWithin(idle, 50)).toBe(false);
+    sent();
+    await idle;
+    expect(emailHelpers.sendVerificationEmail).toHaveBeenCalledTimes(1);
   });
 });

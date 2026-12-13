@@ -44,6 +44,7 @@ export function registerCalendarNotificationBuffer(
 
   fastify.addHook('onReady', async () => {
     fastify.log.info('Calendar notification buffer: started (tick every 30s, 3 min window)');
+    // nosemgrep: luke-detached-work -- scheduler tick: its run claims through tryClaimWork, and the timer stops onClose
     timer = setInterval(() => void tick(), TICK_INTERVAL_MS);
   });
 

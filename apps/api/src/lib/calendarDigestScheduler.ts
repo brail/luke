@@ -871,6 +871,7 @@ export function registerCalendarDigestScheduler(
 
   fastify.addHook('onReady', async () => {
     fastify.log.info("Calendar digest scheduler: started (15-min tick, 07:00 in each recipient's zone)");
+    // nosemgrep: luke-detached-work -- scheduler tick: its run claims through withSchedulerLock, and the timer stops onClose
     timer = setInterval(() => void run(), TICK_INTERVAL_MS);
   });
 

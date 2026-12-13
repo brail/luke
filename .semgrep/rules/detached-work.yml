@@ -1,0 +1,37 @@
+rules:
+  - id: luke-detached-work
+    languages: [typescript]
+    severity: ERROR
+    message: >-
+      Detached work in apps/api: a `void <call>(…)` or a `<call>(…).catch(…)`
+      statement nobody awaits. Work a request starts and does not wait for
+      goes through `runInBackground(kind, () => …)` (lib/backgroundWork.ts):
+      shutdown waits for it before disconnecting the database, a restore's
+      admission sees its claim, and the tests wait for it instead of letting it
+      deadlock the next test's TRUNCATE (#345). Otherwise await it or return it.
+      Scheduler ticks, process handlers and stream plumbing carry a reasoned
+      `nosemgrep`. This catches these two shapes, not every floating promise.
+    pattern-either:
+      - pattern: void $F(...)
+      - patterns:
+          # A statement pattern matches every statement that contains the
+          # expression: the consumed forms are excluded as whole statements.
+          - pattern: $F(...).catch(...);
+          - pattern-not: await $F(...).catch(...);
+          - pattern-not: return $F(...).catch(...);
+          - pattern-not: const $V = $F(...).catch(...);
+          - pattern-not: const $V = await $F(...).catch(...);
+          - pattern-not: let $V = $F(...).catch(...);
+          - pattern-not: $V = $F(...).catch(...);
+          - pattern-not: $V = await $F(...).catch(...);
+          - pattern-not: $V ??= $F(...).catch(...);
+          - pattern-not: await Promise.$M(...);
+          - pattern-not: const $V = await Promise.$M(...);
+          - pattern-not: const $V = Promise.$M(...);
+          - pattern-not: return Promise.$M(...);
+          - pattern-not-inside: '($...A) => $F(...).catch(...)'
+    paths:
+      include:
+        - '/apps/api/src/**'
+      exclude:
+        - '/apps/api/src/**/__tests__/**'

@@ -115,11 +115,13 @@ export function registerMaintenanceModeScheduler(fastify: FastifyInstance, prism
     } catch (err) {
       fastify.log.error({ err }, 'Maintenance mode scheduler: unhandled error');
     }
+    // nosemgrep: luke-detached-work -- scheduler tick: its run claims through withSchedulerLock, and the timer stops onClose
     if (!stopped) timer = setTimeout(() => void tick(), delay);
   };
 
   fastify.addHook('onReady', async () => {
     fastify.log.info('Maintenance mode scheduler: started (dynamic tick, 10s-10min depending on the countdown)');
+    // nosemgrep: luke-detached-work -- scheduler tick: its run claims through withSchedulerLock, and the timer stops onClose
     void tick();
   });
 

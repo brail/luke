@@ -210,7 +210,8 @@ function addChange(entry: CalendarBufferEntry, userIds: string[], change: Buffer
  * Multiple calls within the buffer window collapse into a single aggregated
  * notification instead of one per call — see that function for the flush logic.
  *
- * Fire-and-forget: callers should call without `await` and `.catch(logger.error)`.
+ * A request starts it as background work, not awaited (`runInBackground('calendar-notifications', …)`, #345),
+ * catching and logging its failure.
  */
 export async function notifyCalendarChange(
   prisma: PrismaClient,

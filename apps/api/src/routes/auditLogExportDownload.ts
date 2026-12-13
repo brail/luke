@@ -200,8 +200,9 @@ export async function registerAuditLogExportDownloadRoute(
         },
         err => fastify.log.error({ err }, 'Audit log export stream failed')
       );
-      // The writer's failure reaches the response through the stream's error handler.
-      if (xlsx) writeAuditLogXlsx(prisma, payload.filters, payload.timeZone, withAddresses, xlsx).catch((err: Error) => xlsx.destroy(err));
+      // Awaited: the request owns the writer's reads until it settles, a client leaving included (#345).
+      // Its failure reaches the response through the stream's error handler.
+      if (xlsx) await writeAuditLogXlsx(prisma, payload.filters, payload.timeZone, withAddresses, xlsx).catch((err: Error) => xlsx.destroy(err));
     }
   );
 }

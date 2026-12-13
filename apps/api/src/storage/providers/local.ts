@@ -183,6 +183,7 @@ export class LocalFsProvider implements IStorageProvider {
     // which the API's fatal handler turns into a process exit. Its failure reaches the write
     // through `received`, which `pipeline` destroys with the same error.
     const received = new PassThrough();
+    // nosemgrep: luke-detached-work -- stream plumbing, no database: a failure is reported by the write reading `received`
     pipeline(params.stream, received).catch(() => { /* reported by the write reading `received` */ });
 
     // Use the caller-supplied key, if present; otherwise generate server-side with an extension

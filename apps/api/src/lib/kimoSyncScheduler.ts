@@ -128,6 +128,7 @@ export function registerKimoSyncScheduler(
 
     // Gate, then lock, around _runSync (not the outer tick): _runSync is fire-and-forget from here,
     // so the tick returns almost instantly — the gate and the lock must span the actual sync work.
+    // nosemgrep: luke-detached-work -- the tick's run, claimed by withSchedulerLock (a restore waits for it); the timer stops onClose
     runOnNavPool(withSchedulerLock(prisma, 'kimo-sync', _runSync))
       .catch(err => fastify.log.error({ err }, 'Kimo sync scheduler: sync could not start'));
   };
@@ -140,6 +141,7 @@ export function registerKimoSyncScheduler(
   fastify.addHook('onReady', async () => {
     fastify.log.info('Kimo sync scheduler: started (tick every minute, configurable interval)');
 
+    // nosemgrep: luke-detached-work -- scheduler tick: its run claims through withSchedulerLock, and the timer stops onClose
     void run();
 
     timer = setInterval(run, TICK_INTERVAL_MS);

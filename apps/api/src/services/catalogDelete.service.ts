@@ -8,6 +8,7 @@ import { TRPCError } from '@trpc/server';
 import { Prisma, type PrismaClient } from '@luke/db';
 
 import { logAudit } from '../lib/auditLog';
+import { runInBackground } from '../lib/backgroundWork';
 import { FOREIGN_KEYS, isForeignKeyViolation } from '../lib/error.js';
 import { deleteStoredFilesAfterCommit, filesNoLongerNamed, type StoredFile } from '../storage/storedFileCleanup';
 
@@ -398,9 +399,10 @@ function purgeFailure(err: unknown): TRPCError | null {
 
 /**
  * Best effort, after the commit: a failure here leaves an orphan and a log line, never a failed
- * purge, and never stops the next item. The Google deletes are started, not awaited: the admin's
- * request does not wait for Google, and what Google refuses is left to the calendar GC (calendars)
- * and the event audit (copies) (ADR-054, #110). Exported for its unit test.
+ * purge, and never stops the next item. The Google deletes are started as background work
+ * (`runInBackground`), not awaited: the admin's request does not wait for Google, and what Google
+ * refuses is left to the calendar GC (calendars) and the event audit (copies) (ADR-054, #110).
+ * Exported for its unit test.
  */
 export async function cleanUpAfterPurge(
   ctx: Context,
@@ -411,11 +413,11 @@ export async function cleanUpAfterPurge(
   }
 ) {
   // One after the other, as before: together they would double the Google requests in flight.
-  void (async () => {
+  runInBackground('google-sync', async () => {
     await deleteGoogleCopies(leftovers.googleCopies, ctx.prisma, ctx.logger).catch((err: unknown) =>
       ctx.logger.warn({ err, count: leftovers.googleCopies.length }, 'Purge: Google event copies left behind'));
     await deleteGoogleCalendars(leftovers.googleCalendarIds, ctx.prisma, ctx.logger).catch((err: unknown) =>
       ctx.logger.warn({ err, count: leftovers.googleCalendarIds.length }, 'Purge: Google calendars left behind'));
-  })();
+  });
   await deleteStoredFilesAfterCommit(ctx, leftovers.files);
 }

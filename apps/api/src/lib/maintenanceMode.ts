@@ -121,6 +121,7 @@ export async function writeBackRestoreLockdown(prisma: PrismaClient, log: Pick<F
   } catch (err) {
     lockdown.writeBackPending = true;
     log.error({ err }, 'Restore: could not write the maintenance state back; the instance stays closed, retrying');
+    // nosemgrep: luke-detached-work -- a restore's write-back retry, unref'd: a shutdown does not wait for it
     writeBackRetry = setTimeout(() => void writeBackRestoreLockdown(prisma, log), WRITE_BACK_RETRY_MS);
     // A process that is shutting down does not wait for the retry.
     writeBackRetry.unref();

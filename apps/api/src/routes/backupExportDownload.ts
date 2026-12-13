@@ -57,6 +57,7 @@ export async function registerBackupExportDownloadRoute(
         // `pipeline`, so a client that goes away (which destroys `combined`) also closes the storage
         // stream. Nothing to log here: a source failure reaches `streamRawResponse`'s `onError`, and
         // a client leaving is not an error.
+        // nosemgrep: luke-detached-work -- stream plumbing, no database: a source failure reaches streamRawResponse's onError
         pipeline(stream, combined).catch(() => {});
 
         streamRawResponse(

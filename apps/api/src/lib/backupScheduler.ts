@@ -227,6 +227,7 @@ export function registerBackupScheduler(fastify: FastifyInstance, prisma: Prisma
 
   fastify.addHook('onReady', async () => {
     fastify.log.info('Backup scheduler: started (hourly tick, scheduled backup + retention pruning)');
+    // nosemgrep: luke-detached-work -- scheduler tick: its run claims through withSchedulerLock, and the timer stops onClose
     timer = setInterval(() => void run(), TICK_INTERVAL_MS);
   });
 

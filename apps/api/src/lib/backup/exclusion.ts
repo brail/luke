@@ -14,8 +14,8 @@
  * Work that writes the database claims (`WorkKind`): ticks and manual runs through
  * `withSchedulerLock`, detached writers through `runInBackground`. Writes a request awaits are not
  * claimed: the restore waits for those later, once it holds the instance closed (`inFlightWrites.ts`).
- * Exempt: reads that only build a notice (`notifyCalendarChange`), which can at worst describe a
- * database being replaced.
+ * Detached work a request starts claims too, reads included (a change notice resolves its audience):
+ * one asked while a restore keeps work out is dropped, logged (#345).
  *
  * In memory, not in the database: the restored database replaces any lock kept in it, and
  * production runs one API replica (ADR-011). A restart ends the guarded work together with its guard.
@@ -62,7 +62,8 @@ export type WorkKind =
   | 'maintenance-notice'
   | 'password-reset'
   | 'stored-file-cleanup'
-  | 'temp-cleanup';
+  | 'temp-cleanup'
+  | 'verification-email';
 
 let restoring = false;
 /** The backup work holding a claim: a restore is refused at once while any runs. */

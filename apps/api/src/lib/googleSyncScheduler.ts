@@ -33,7 +33,9 @@ export function registerGoogleSyncScheduler(fastify: FastifyInstance, prisma: Pr
 
   fastify.addHook('onReady', async () => {
     fastify.log.info({ intervalMs: TICK_INTERVAL_MS }, 'Google Calendar sweep scheduler: started');
+    // nosemgrep: luke-detached-work -- scheduler tick: its run claims through withSchedulerLock, and the timer stops onClose
     firstRun = setTimeout(() => void run(), FIRST_RUN_DELAY_MS);
+    // nosemgrep: luke-detached-work -- scheduler tick: its run claims through withSchedulerLock, and the timer stops onClose
     timer = setInterval(() => void run(), TICK_INTERVAL_MS);
   });
 

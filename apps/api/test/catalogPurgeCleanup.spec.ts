@@ -14,6 +14,8 @@ vi.mock('../src/services/googleCalendarSync.service', () => ({
   deleteGoogleCalendars: vi.fn(() => Promise.resolve()),
 }));
 
+const { backgroundWorkIdle } = await import('../src/lib/backgroundWork');
+const { settledWithin } = await import('../src/lib/settledWithin');
 const { deleteObjectByKey } = await import('../src/storage');
 const { deleteGoogleCalendars, deleteGoogleCopies } = await import('../src/services/googleCalendarSync.service');
 const { cleanUpAfterPurge } = await import('../src/services/catalogDelete.service');
@@ -37,6 +39,7 @@ beforeEach(() => {
 describe('cleanUpAfterPurge', () => {
   it('removes every file, the Google copies and the provisioned calendars', async () => {
     await cleanUpAfterPurge(ctx, leftovers);
+    await backgroundWorkIdle();
 
     expect(vi.mocked(deleteObjectByKey).mock.calls.map(([, f]) => f)).toEqual(leftovers.files);
     expect(deleteGoogleCopies).toHaveBeenCalledWith(leftovers.googleCopies, ctx.prisma, logger);
@@ -50,17 +53,33 @@ describe('cleanUpAfterPurge', () => {
     vi.mocked(deleteGoogleCalendars).mockRejectedValueOnce(new Error('google down'));
 
     await expect(cleanUpAfterPurge(ctx, leftovers)).resolves.toBeUndefined();
+    await backgroundWorkIdle();
 
     expect(deleteObjectByKey).toHaveBeenCalledTimes(2);
     expect(deleteGoogleCalendars).toHaveBeenCalled();
     await vi.waitFor(() => expect(logger.warn).toHaveBeenCalledTimes(3));
   });
 
+  it('runs the Google deletes as background work, the copies before the calendars (#345)', async () => {
+    let copiesDeleted = () => {};
+    vi.mocked(deleteGoogleCopies).mockReturnValueOnce(new Promise<void>(resolve => { copiesDeleted = resolve; }));
+
+    await cleanUpAfterPurge(ctx, leftovers);
+    const idle = backgroundWorkIdle();
+
+    expect(await settledWithin(idle, 50)).toBe(false);
+    expect(deleteGoogleCalendars).not.toHaveBeenCalled();
+    copiesDeleted();
+    await idle;
+    expect(deleteGoogleCalendars).toHaveBeenCalledWith(leftovers.googleCalendarIds, ctx.prisma, logger);
+  });
+
   it('does not wait for Google', async () => {
-    vi.mocked(deleteGoogleCopies).mockReturnValueOnce(new Promise(() => {}));
-    vi.mocked(deleteGoogleCalendars).mockReturnValueOnce(new Promise(() => {}));
+    let googleAnswers = () => {};
+    vi.mocked(deleteGoogleCopies).mockReturnValueOnce(new Promise<void>(resolve => { googleAnswers = resolve; }));
 
     await expect(cleanUpAfterPurge(ctx, leftovers)).resolves.toBeUndefined();
     expect(deleteObjectByKey).toHaveBeenCalledTimes(2);
+    googleAnswers(); // the background work it left settles before the next test
   });
 });

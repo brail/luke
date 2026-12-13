@@ -50,6 +50,7 @@ export function addStreamEntry(
     });
     // `pipeline`, not `pipe`: an upload failure that reaches `pack` destroys this entry with the
     // error, which without a listener on `entry` would be an uncaught exception.
+    // nosemgrep: luke-detached-work -- stream plumbing: a failure rejects the promise the caller awaits
     pipeline(source, entry).catch(reject);
   });
 }
@@ -64,6 +65,7 @@ export function forEachArchiveEntry(
 ): Promise<void> {
   return new Promise((resolve, reject) => {
     extract.on('entry', (header, entryStream, next) => {
+      // nosemgrep: luke-detached-work -- the handler's outcome settles the extraction promise the caller awaits
       handler(header, entryStream)
         .then(() => next())
         .catch(err => {

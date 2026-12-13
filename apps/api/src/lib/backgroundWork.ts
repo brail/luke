@@ -19,7 +19,7 @@ const pendingTasks = new Set<Promise<unknown>>();
  * keeps detached work out (#311): then the task does not run at all, and its work is left to whoever
  * picks it up later (logged). Its claim (`kind`) is taken now and held until the task settles, so a
  * restore asked meanwhile waits for it. The task handles and logs its own errors; one that escapes
- * it, thrown or rejected, is swallowed here so the set never holds it.
+ * it, thrown or rejected, is logged here with its kind, and never left in the set.
  */
 export function runInBackground(kind: WorkKind, task: () => Promise<unknown>): void {
   const claim = tryClaimWork(kind);
@@ -27,12 +27,17 @@ export function runInBackground(kind: WorkKind, task: () => Promise<unknown>): v
     rootLogger.warn({ kind }, 'Detached work not started: a restore keeps it out');
     return;
   }
-  const pending = setImmediate().then(task).catch(() => {});
+  const pending: Promise<void> = setImmediate()
+    .then(task)
+    .then(
+      () => {},
+      (err: unknown) => { rootLogger.error({ err, kind }, 'Detached work failed'); }
+    )
+    .finally(() => {
+      pendingTasks.delete(pending);
+      claim();
+    });
   pendingTasks.add(pending);
-  void pending.finally(() => {
-    pendingTasks.delete(pending);
-    claim();
-  });
 }
 
 /**

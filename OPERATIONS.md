@@ -336,7 +336,8 @@ is skipped (the next tick takes the latest slot if it is still missing); a resto
 backup work runs, an import for as long as its upload lasts. Other work does not refuse a restore
 (#311): from the moment a restore is asked, no new work starts — scheduled syncs and sweeps skip their
 tick, a manual sync answers that a restore runs, an upload's derivatives wait for the reconcile tick, a
-password reset asked then is not sent, a replaced logo's file is left for the stored-file sweep — and
+password reset or an LDAP account's verification mail asked then is not sent, nor is a calendar change
+notice (#345), a replaced logo's file is left for the stored-file sweep — and
 the restore waits up to a minute for the work already running. If that work still runs after a
 minute, the restore is refused, naming it, and everything starts again.
 

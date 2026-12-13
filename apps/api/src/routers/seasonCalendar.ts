@@ -120,6 +120,24 @@ async function afterCommit(ctx: { logger: Context['logger'] }, procedure: string
 }
 
 /**
+ * Starts a change notice as background work (`runInBackground`, #345): the answer does not wait for
+ * the audience it resolves; shutdown, a restore's admission and the tests do. A failure is logged.
+ */
+function notifyInBackground(
+  ctx: { prisma: PrismaClient; logger: Context['logger'] },
+  change: string,
+  params: Parameters<typeof notifyCalendarChange>[1]
+): void {
+  runInBackground('calendar-notifications', () =>
+    notifyCalendarChange(ctx.prisma, params).catch(err => ctx.logger.error(err, `calendar notification failed on ${change}`)));
+}
+
+/** Asks for a Google pass over `eventIds` of a calendar after a commit, as background work (#345). */
+function syncInBackground(ctx: { prisma: PrismaClient; logger: Context['logger'] }, calendarId: string, eventIds: string[]): void {
+  runInBackground('google-sync', () => requestGoogleSync(ctx.prisma, ctx.logger, calendarId, eventIds));
+}
+
+/**
  * Tells the people a save shared the event with that they can now read it, and the people it stopped
  * sharing it with who no longer read it; one still reading it through a team holding one of its
  * functions, or an admin, is not told.
@@ -384,18 +402,17 @@ export const seasonCalendarRouter = router({
       const { event: result, ...shares } = await createMilestone(
         input, { calendarId: group.calendarId, brandId: group.calendar.brandId }, ctx, calendarGuard([group.calendarId], ctx.session.user.id), saverSees
       );
-      // Not awaited: the change notice resolves an audience the answer need not wait for.
-      notifyCalendarChange(ctx.prisma, {
+      notifyInBackground(ctx, 'create', {
         eventId: result.id,
         actorId: ctx.session.user.id,
         titleSuffix: 'ha aggiunto un evento',
         message: `"${result.title}"`,
         calendarId: group.calendarId,
         eventKey: 'CALENDAR_CREATE',
-      }).catch(err => ctx.logger.error(err, 'calendar notification failed on create'));
+      });
       await afterCommit(ctx, 'createMilestone', [
         () => sseStore.pushToAll({ type: 'calendar-updated', seasonId: group.calendar.seasonId }),
-        () => void requestGoogleSync(ctx.prisma, ctx.logger, group.calendarId, [result.id]),
+        () => syncInBackground(ctx, group.calendarId, [result.id]),
         () => notifyShareChanges(ctx, { id: result.id, title: result.title, brandId: group.calendar.brandId }, shares),
       ]);
       return result;
@@ -465,18 +482,17 @@ export const seasonCalendarRouter = router({
         confirmHidesFromCaller: input.confirmHidesFromCaller,
       });
 
-      // Not awaited: the change notice resolves an audience the answer need not wait for.
-      notifyCalendarChange(ctx.prisma, {
+      notifyInBackground(ctx, 'update', {
         eventId: input.id,
         actorId: ctx.session.user.id,
         titleSuffix: 'ha modificato un evento',
         message: `"${result.title}"`,
         calendarId: event.calendarId,
         eventKey: 'CALENDAR_UPDATE',
-      }).catch(err => ctx.logger.error(err, 'calendar notification failed on update'));
+      });
       await afterCommit(ctx, 'updateMilestone', [
         () => sseStore.pushToAll({ type: 'calendar-updated', seasonId: event.calendar.seasonId }),
-        () => void requestGoogleSync(ctx.prisma, ctx.logger, event.calendarId, [input.id]),
+        () => syncInBackground(ctx, event.calendarId, [input.id]),
         () => notifyShareChanges(ctx, { id: input.id, title: result.title, brandId: event.calendar.brandId }, shares),
       ]);
       return result;
@@ -505,15 +521,15 @@ export const seasonCalendarRouter = router({
       );
 
       sseStore.pushToAll({ type: 'calendar-updated', seasonId: event.calendar.seasonId });
-      notifyCalendarChange(ctx.prisma, {
+      notifyInBackground(ctx, 'reschedule', {
         eventId: input.id,
         actorId: ctx.session.user.id,
         titleSuffix: 'ha spostato un evento',
         message: `"${result.title}" — ${input.reason}`,
         calendarId: event.calendarId,
         eventKey: 'CALENDAR_RESCHEDULE',
-      }).catch(err => ctx.logger.error(err, 'calendar notification failed on reschedule'));
-      void requestGoogleSync(ctx.prisma, ctx.logger, event.calendarId, [input.id]);
+      });
+      syncInBackground(ctx, event.calendarId, [input.id]);
       const allDayChanged = event.allDay !== result.allDay;
       await logAudit(ctx, {
         action: 'CALENDAR_EVENT_RESCHEDULE', targetType: 'CalendarEvent', targetId: input.id, result: 'SUCCESS',
@@ -558,14 +574,14 @@ export const seasonCalendarRouter = router({
         },
       });
       sseStore.pushToAll({ type: 'calendar-updated', seasonId: event.calendar.seasonId });
-      notifyCalendarChange(ctx.prisma, {
+      notifyInBackground(ctx, 'delete', {
         preloadedUserIds: visibleUserIds,
         actorId: ctx.session.user.id,
         titleSuffix: 'ha rimosso un evento',
         message: `"${event.title}"`,
         calendarId: event.calendarId,
         eventKey: 'CALENDAR_DELETE',
-      }).catch(err => ctx.logger.error(err, 'calendar notification failed on delete'));
+      });
       // Last and not awaited: the delete is committed, a Google failure must not turn it into an error.
       // Detached work a restore waits for; kept out by one, the next pass of the calendar removes the
       // copies (#311).
@@ -623,14 +639,14 @@ export const seasonCalendarRouter = router({
       });
       for (const seasonId of new Set(deleted.map(e => e.calendar.seasonId))) sseStore.pushToAll({ type: 'calendar-updated', seasonId });
       const deletedCalendarIds = [...new Set(deleted.map(e => e.calendarId))];
-      notifyCalendarChange(ctx.prisma, {
+      notifyInBackground(ctx, 'bulk delete', {
         preloadedUserIds: [...new Set(deleted.flatMap(e => visibilityMap.get(e.id) ?? []))],
         actorId: ctx.session.user.id,
         titleSuffix: ids.length === 1 ? 'ha rimosso un evento' : `ha rimosso ${ids.length} eventi`,
         message: `dal calendario`,
         calendarId: deletedCalendarIds.length === 1 ? deletedCalendarIds[0] : undefined,
         eventKey: 'CALENDAR_BULK_DELETE',
-      }).catch(err => ctx.logger.error(err, 'calendar notification failed on bulk delete'));
+      });
       // Last and not awaited: the delete is committed, a Google failure must not turn it into an error.
       // Detached work a restore waits for; kept out by one, the next pass of the calendar removes the
       // copies (#311).
@@ -676,16 +692,16 @@ export const seasonCalendarRouter = router({
         return cancelled;
       });
       sseStore.pushToAll({ type: 'calendar-updated', seasonId: event.calendar.seasonId });
-      void requestGoogleSync(ctx.prisma, ctx.logger, event.calendarId, [input.id]);
+      syncInBackground(ctx, event.calendarId, [input.id]);
 
-      notifyCalendarChange(ctx.prisma, {
+      notifyInBackground(ctx, 'cancel', {
         eventId: input.id,
         actorId: ctx.session.user.id,
         titleSuffix: 'ha annullato un evento',
         message: `"${event.title}" annullato: ${input.reason}`,
         calendarId: event.calendarId,
         eventKey: 'CALENDAR_CANCEL',
-      }).catch(err => ctx.logger.error(err, 'calendar notification failed on cancel'));
+      });
 
       return { event: result };
     }),
@@ -750,15 +766,15 @@ export const seasonCalendarRouter = router({
       }, { timeout: 15000 });
 
       sseStore.pushToAll({ type: 'calendar-updated', seasonId: event.calendar.seasonId });
-      void requestGoogleSync(ctx.prisma, ctx.logger, event.calendarId, [input.id]);
-      notifyCalendarChange(ctx.prisma, {
+      syncInBackground(ctx, event.calendarId, [input.id]);
+      notifyInBackground(ctx, 'uncancel', {
         eventId: input.id,
         actorId: ctx.session.user.id,
         titleSuffix: 'ha ripristinato un evento annullato',
         message: `"${result.title}"`,
         calendarId: event.calendarId,
         eventKey: 'CALENDAR_UNCANCEL',
-      }).catch(err => ctx.logger.error(err, 'calendar notification failed on uncancel'));
+      });
 
       return result;
     }),
@@ -845,15 +861,15 @@ export const seasonCalendarRouter = router({
       const result = await applyTemplate(input.planningGroupId, input.templateId, input.anchorDate, input.force, ctx, calendarGuard([group.calendarId], ctx.session.user.id));
       await logAudit(ctx, { action: 'PLANNING_GROUP_APPLY_TEMPLATE', targetType: 'PlanningGroup', targetId: input.planningGroupId, result: 'SUCCESS', metadata: { templateId: input.templateId, count: result.length } });
       sseStore.pushToAll({ type: 'calendar-updated', seasonId: group.calendar.seasonId });
-      void requestGoogleSync(ctx.prisma, ctx.logger, group.calendarId, result.map(e => e.id));
-      notifyCalendarChange(ctx.prisma, {
+      syncInBackground(ctx, group.calendarId, result.map(e => e.id));
+      notifyInBackground(ctx, 'apply template', {
         eventIds: result.map(e => e.id),
         actorId: ctx.session.user.id,
         titleSuffix: 'ha applicato un template',
         message: `${result.length} eventi aggiunti al calendario`,
         calendarId: group.calendarId,
         eventKey: 'CALENDAR_APPLY_TEMPLATE',
-      }).catch(err => ctx.logger.error(err, 'calendar notification failed on apply template'));
+      });
       // Already saved and audited: this read only trims the answer, so a failure lists nothing
       // instead of reporting a saved write as failed, which a retry would repeat.
       const isVisible = await visibilityOf(ctx, result.map(e => e.id)).catch(err => {
@@ -990,15 +1006,15 @@ export const seasonCalendarRouter = router({
       const result = await cloneFromBrandSeason(input, ctx, ctx.session.user.id);
       await logAudit(ctx, { action: 'SEASON_CALENDAR_CLONE', targetType: 'SeasonCalendar', targetId: result.calendarId, result: 'SUCCESS', metadata: { sourceBrandId: input.sourceBrandId, sourceSeasonId: input.sourceSeasonId, sourcePlanningGroupIds: input.sourcePlanningGroupIds } });
       sseStore.pushToAll({ type: 'calendar-updated', seasonId: input.targetSeasonId });
-      void requestGoogleSync(ctx.prisma, ctx.logger, result.calendarId, result.createdEventIds);
-      notifyCalendarChange(ctx.prisma, {
+      syncInBackground(ctx, result.calendarId, result.createdEventIds);
+      notifyInBackground(ctx, 'clone', {
         eventIds: result.createdEventIds,
         actorId: ctx.session.user.id,
         titleSuffix: 'ha clonato il calendario',
         message: `${result.milestonesCreated} eventi copiati`,
         calendarId: result.calendarId,
         eventKey: 'CALENDAR_CLONE',
-      }).catch(err => ctx.logger.error(err, 'calendar notification failed on clone'));
+      });
       // Already saved and audited: this read only trims the answer, so a failure lists nothing
       // instead of reporting a saved write as failed, which a retry would repeat.
       const isVisible = await visibilityOf(ctx, result.createdEventIds).catch(err => {

@@ -15,6 +15,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { SIGN_IN_REFUSED_MESSAGE } from '@luke/core';
 import type { PrismaClient } from '@luke/db';
 
+import { backgroundWorkIdle } from '../src/lib/backgroundWork';
 import * as emailHelpers from '../src/lib/emailHelpers';
 import { resetLdapBreakers } from '../src/lib/ldapClient';
 import { appRouter } from '../src/routers/index';
@@ -100,7 +101,9 @@ beforeEach(async () => {
   vi.spyOn(emailHelpers, 'sendVerificationEmail').mockResolvedValue({ success: true, message: 'stubbed' });
 });
 
-afterEach(() => {
+afterEach(async () => {
+  // The sends a sign-in left run in the background: they settle against the stub, not the real mailer.
+  await backgroundWorkIdle();
   vi.restoreAllMocks();
 });
 

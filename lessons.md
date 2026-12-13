@@ -750,6 +750,9 @@ conversation's.
 output, notification or subagent report just read. Technical artefacts keep their own rule
 (code, comments, commits and docs in English); only the conversation follows the owner.
 
+**Recurred 2026-12-13 (J2).** After English Codex and verifier reports, five replies in a row went out in
+English. Before sending, check the language of the owner's last own message, not of the last report.
+
 ### Commit approval is per commit, and a long debugging chain does not suspend it
 
 **What happened.** Over one session I made 12 commits on `develop-2.2` and asked

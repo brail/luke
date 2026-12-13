@@ -137,8 +137,10 @@ export async function registerSseRoute(
         end();
         return;
       }
+      // nosemgrep: luke-detached-work -- heartbeat of an open stream, cleared when the stream ends
       heartbeatTimer = setTimeout(() => void beat(), heartbeatMs);
     };
+    // nosemgrep: luke-detached-work -- heartbeat of an open stream, cleared when the stream ends
     heartbeatTimer = setTimeout(() => void beat(), heartbeatMs);
 
     // Backstop: an error emitted on the response is logged, never left without a listener.

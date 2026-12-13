@@ -40,6 +40,7 @@ import type { PrismaClient } from '@luke/db';
 
 import { APPROVED_USER_WHERE } from '../lib/approvedUsers.js';
 import { logAudit } from '../lib/auditLog.js';
+import { runInBackground } from '../lib/backgroundWork.js';
 import { restoreRefusal, tryClaimWork } from '../lib/backup/exclusion.js';
 import { getConfig, getConfigOrDefault, prepareConfigWrite } from '../lib/configManager.js';
 import { FOREIGN_KEYS, isForeignKeyViolation } from '../lib/error.js';
@@ -1009,7 +1010,7 @@ export async function confirmHeldDeletions(
   for (const { unit, held } of confirmed) {
     held.confirmed = true;
     // A global unit is carried out by the next GC; a season calendar's copies by a pass asked for now.
-    if (!GLOBAL_UNITS.has(unit)) void requestGoogleSync(prisma, logger, unit, 'all');
+    if (!GLOBAL_UNITS.has(unit)) runInBackground('google-sync', () => requestGoogleSync(prisma, logger, unit, 'all'));
   }
   return confirmed.length;
 }
@@ -1143,7 +1144,7 @@ export async function syncCalendarNow(
   auditedAt.delete(calendarId);
   const outcome = await runPass(prisma, logger, calendarId, 'all');
   if (outcome === 'busy') {
-    void requestGoogleSync(prisma, logger, calendarId, 'all');
+    runInBackground('google-sync', () => requestGoogleSync(prisma, logger, calendarId, 'all'));
     return { status: 'queued' };
   }
   if (outcome === null) return { status: 'done', synced: 0, errors: 0, held: 0 };

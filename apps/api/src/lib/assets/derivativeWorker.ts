@@ -279,6 +279,7 @@ export function registerDerivativeScheduler(fastify: FastifyInstance, prisma: Pr
 
   fastify.addHook('onReady', async () => {
     fastify.log.info('Asset derivative reconcile: started (tick every 5 min)');
+    // nosemgrep: luke-detached-work -- scheduler tick: its run claims through withSchedulerLock, and the timer stops onClose
     timer = setInterval(() => void run(), RECONCILE_INTERVAL_MS);
   });
 

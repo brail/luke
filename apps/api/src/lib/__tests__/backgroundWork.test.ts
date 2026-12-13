@@ -1,6 +1,7 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import { backgroundWorkIdle, runInBackground } from '../backgroundWork';
+import { rootLogger } from '../logger';
 
 describe('backgroundWorkIdle', () => {
   it('resolves only after every task has settled, a rejected one included', async () => {
@@ -28,9 +29,13 @@ describe('backgroundWorkIdle', () => {
     release();
   });
 
-  it('settles a task that throws before returning a promise', async () => {
-    runInBackground('stored-file-cleanup', () => { throw new Error('sync'); });
+  it('settles a task that throws before returning a promise, and logs the error with its kind', async () => {
+    const logged = vi.spyOn(rootLogger, 'error').mockImplementation(() => {});
+    const err = new Error('sync');
+    runInBackground('stored-file-cleanup', () => { throw err; });
 
     await backgroundWorkIdle(20);
+    expect(logged).toHaveBeenCalledWith({ err, kind: 'stored-file-cleanup' }, 'Detached work failed');
+    logged.mockRestore();
   });
 });

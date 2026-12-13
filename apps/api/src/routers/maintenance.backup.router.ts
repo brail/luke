@@ -403,6 +403,7 @@ export const backupRouter = router({
         });
 
         // Fire-and-forget: runBackupJob never throws, it captures every error in the record itself.
+        // nosemgrep: luke-detached-work -- backup work: claimed by claimBackupWork until it settles (a restore is refused meanwhile); backupScheduler reaps a stale record
         void runBackupJob({
           prisma: ctx.prisma,
           backupId: record.id,
@@ -480,6 +481,7 @@ export const backupRouter = router({
         });
 
         // Fire-and-forget: runMigrationBridgeJob never throws, it captures every error in the record itself.
+        // nosemgrep: luke-detached-work -- backup work: claimed by claimBackupWork until it settles (a restore is refused meanwhile); backupScheduler reaps a stale record
         void runMigrationBridgeJob({
           prisma: ctx.prisma,
           migratedBackupId: migrated.id,
