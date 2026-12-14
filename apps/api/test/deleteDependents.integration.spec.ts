@@ -23,6 +23,7 @@ beforeEach(async () => {
 
 const GROUP_NOT_EMPTY = 'Il gruppo contiene ancora eventi o righe — riassegnale prima di eliminarlo';
 const VENDOR_IN_USE = 'Impossibile eliminare: il fornitore è usato in 1 righe di collection';
+const VENDOR_NAV_LINKED = 'Impossibile eliminare definitivamente un fornitore collegato a NAV. Usa "Scollega da NAV" prima.';
 const REVISION_AUTHOR =
   "L'utente ha creato revisioni del collection layout, che restano nello storico: disattivalo invece di eliminarlo definitivamente.";
 
@@ -144,7 +145,44 @@ describe('users.hardDelete', () => {
 describe('vendors.hardDelete', () => {
   const hardDelete = async (id: string) =>
     (await createCallerAs('admin')).vendors.hardDelete({ id, confirmPhrase: HARD_DELETE_CONFIRM_PHRASE });
-  const vendor = () => prisma.vendor.create({ data: { name: `Fornitore ${crypto.randomUUID().slice(0, 8)}` } });
+  const vendor = (navVendorId?: string) =>
+    prisma.vendor.create({ data: { name: `Fornitore ${crypto.randomUUID().slice(0, 8)}`, navVendorId } });
+  /** A NAV vendor a local one can link to; returns its number. */
+  const navVendor = async () =>
+    (await prisma.navVendor.create({ data: { navNo: `V${crypto.randomUUID().slice(0, 8)}`, name: 'NAV', syncedAt: new Date() } })).navNo;
+  const failureAudits = (id: string) =>
+    prisma.auditLog.findMany({ where: { action: 'VENDOR_HARD_DELETE', targetId: id, result: 'FAILURE' } });
+
+  // #346: the NAV link is the delete's condition, not a read before it.
+  it('refuses when a NAV link is written during the delete, and the vendor stays linked', async () => {
+    const [target, navNo] = await Promise.all([vendor(), navVendor()]);
+
+    const outcome = await whileHeld(
+      holder => holder.query('UPDATE vendors SET "navVendorId" = $1 WHERE id = $2', [navNo, target.id]),
+      () => hardDelete(target.id)
+    );
+
+    expect(outcome).toMatchObject({ status: 'rejected', reason: { code: 'BAD_REQUEST', message: VENDOR_NAV_LINKED } });
+    expect(await prisma.vendor.findUniqueOrThrow({ where: { id: target.id } })).toMatchObject({ navVendorId: navNo });
+  });
+
+  // #346: every refusal leaves its FAILURE row, as a user's hard delete does.
+  it.each([
+    ['not found', async () => crypto.randomUUID(), 'NOT_FOUND'],
+    ['linked to NAV', async () => (await vendor(await navVendor())).id, 'BAD_REQUEST'],
+    ['used by a row', async () => {
+      const target = await vendor();
+      const row = await rowIn(await createCalendarFixture(prisma, { prefix: 'DVA' }));
+      await prisma.collectionLayoutRow.update({ where: { id: row.id }, data: { vendorId: target.id } });
+      return target.id;
+    }, 'PRECONDITION_FAILED'],
+  ])('a refusal (%s) is audited as a FAILURE with its code', async (_case, given, code) => {
+    const id = await given();
+
+    await expect(hardDelete(id)).rejects.toMatchObject({ code });
+
+    expect(await failureAudits(id)).toMatchObject([{ metadata: { errorCode: code } }]);
+  });
 
   it('refuses when a row takes the vendor during the delete, and the row keeps it', async () => {
     const f = await createCalendarFixture(prisma, { prefix: 'DVC' });

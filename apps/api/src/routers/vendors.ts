@@ -18,10 +18,10 @@ import {
   VendorListInputSchema,
   VendorUpdateInputSchema,
 } from '@luke/core';
-import type { Prisma } from '@luke/db';
+import type { Prisma, PrismaClient } from '@luke/db';
 
 import { logAudit } from '../lib/auditLog';
-import { FOREIGN_KEYS, isForeignKeyViolation } from '../lib/error';
+import { FOREIGN_KEYS, isForeignKeyViolation, isRecordNotFound, toErrorCode, toErrorMessage } from '../lib/error';
 import { withIdempotency } from '../lib/idempotencyTrpc';
 import { requirePermission } from '../lib/permissions';
 import { withRateLimit } from '../lib/ratelimit';
@@ -47,6 +47,27 @@ const VENDOR_SELECT = {
   updatedAt: true,
   enabledParameterSets: { select: { id: true } },
 } as const;
+
+/**
+ * The answer to a refused vendor hard delete: nothing deleted means the vendor is gone or linked to NAV;
+ * the rows' foreign key means rows still use it, counted to say how many. Any other error is its own.
+ */
+async function hardDeleteRefusal(prisma: PrismaClient, id: string, err: unknown, exists: boolean): Promise<unknown> {
+  if (isRecordNotFound(err)) {
+    return exists
+      ? new TRPCError({
+        code: 'BAD_REQUEST',
+        message: 'Impossibile eliminare definitivamente un fornitore collegato a NAV. Usa "Scollega da NAV" prima.',
+      })
+      : new TRPCError({ code: 'NOT_FOUND', message: 'Fornitore non trovato' });
+  }
+  if (!isForeignKeyViolation(err, FOREIGN_KEYS.rowVendor)) return err;
+  const rowCount = await prisma.collectionLayoutRow.count({ where: { vendorId: id } });
+  return new TRPCError({
+    code: 'PRECONDITION_FAILED',
+    message: `Impossibile eliminare: il fornitore è usato in ${rowCount > 0 ? `${rowCount} ` : ''}righe di collection`,
+  });
+}
 
 export const vendorsRouter = router({
   /**
@@ -258,6 +279,7 @@ export const vendorsRouter = router({
 
   /**
    * Permanently deletes a vendor; only allowed for vendors not linked to NAV and without CollectionLayoutRow references.
+   * Every refusal is audited as a FAILURE with its code, as a user's hard delete is.
    *
    * A wrong or missing `confirmPhrase` is rejected in input validation, so it never reaches this
    * body and never reaches the audit log — the same as any other malformed field.
@@ -272,31 +294,24 @@ export const vendorsRouter = router({
     .use(withRateLimit('configMutations'))
     .input(VendorHardDeleteInputSchema)
     .mutation(async ({ input, ctx }) => {
-      const vendor = await ctx.prisma.vendor.findUnique({ where: { id: input.id } });
-
-      if (!vendor) {
-        throw new TRPCError({ code: 'NOT_FOUND', message: 'Fornitore non trovato' });
-      }
-
-      if (vendor.navVendorId !== null) {
-        throw new TRPCError({
-          code: 'BAD_REQUEST',
-          message: 'Impossibile eliminare definitivamente un fornitore collegato a NAV. Usa "Scollega da NAV" prima.',
-        });
-      }
-
-      // The rows' Restrict foreign key is the check, under concurrency too; counted only to say how many (#343).
+      let name: string;
       try {
-        await ctx.prisma.vendor.delete({ where: { id: input.id } });
+        // The NAV link is the delete's condition, so a link written meanwhile deletes nothing (#346); the
+        // rows' Restrict foreign key is the check for rows, under concurrency too (#343).
+        ({ name } = await ctx.prisma.vendor.delete({
+          where: { id: input.id, AND: [{ navVendorId: null }] },
+          select: { name: true },
+        }));
       } catch (err) {
-        if (!isForeignKeyViolation(err, FOREIGN_KEYS.rowVendor)) throw err;
-        const rowCount = await ctx.prisma.collectionLayoutRow.count({ where: { vendorId: input.id } });
-        throw new TRPCError({
-          code: 'PRECONDITION_FAILED',
-          message: `Impossibile eliminare: il fornitore è usato in ${rowCount > 0 ? `${rowCount} ` : ''}righe di collection`,
+        const vendor = await ctx.prisma.vendor.findUnique({ where: { id: input.id }, select: { name: true } });
+        const refusal = await hardDeleteRefusal(ctx.prisma, input.id, err, vendor !== null);
+        await logAudit(ctx, {
+          action: 'VENDOR_HARD_DELETE', targetType: 'Vendor', targetId: input.id, result: 'FAILURE',
+          metadata: { name: vendor?.name, errorCode: toErrorCode(refusal), errorMessage: toErrorMessage(refusal).substring(0, 100) },
         });
+        throw refusal;
       }
-      await logAudit(ctx, { action: 'VENDOR_HARD_DELETE', targetType: 'Vendor', targetId: input.id, result: 'SUCCESS', metadata: { name: vendor.name } });
+      await logAudit(ctx, { action: 'VENDOR_HARD_DELETE', targetType: 'Vendor', targetId: input.id, result: 'SUCCESS', metadata: { name } });
       return { success: true };
     }),
 

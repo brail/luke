@@ -587,7 +587,7 @@ values in the environment table below, and no configuration file is read. Ration
 | `storage.*` | Upload slots and FileObject confirmation (presigned S3 uploads), S3 connection test, storage configuration |
 | `system.*` | Manual calendar digest trigger (sends the caller their own digest) |
 | `users.*` | User management — merge of `core` (CRUD), `admin` (pending LDAP user approval, session revocation, email-verification override, local-access bypass) and `preferences.*` |
-| `vendors.*` | Vendor management (CRUD, soft delete, closure periods) |
+| `vendors.*` | Vendor management (CRUD, soft delete, restore, NAV unlink, hard delete) |
 <!-- luke-docs:end:trpc-routers -->
 
 ## Internal Packages
