@@ -54,12 +54,6 @@ overrides:
   # keeps ajv@8's 3.x copy at 3.1.8, although its `^3.0.1` admits the fix (a fresh install picks
   # 3.1.9). Capped below 4 so ajv@8 is not lifted onto the 4.x line.
   fast-uri@<3.1.9: '>=3.1.9 <4'
-  # GHSA-xcx6-jx8p-x3h5: MSAL Node's authorization-code flow may disclose parameters to an
-  # attacker-controlled endpoint, fixed in 7.1.0. Transitive via @luke/nav -> mssql -> tedious ->
-  # @azure/identity, whose latest release (4.14.0, and the 4.15 beta) still declares ^6: lifted
-  # onto 7 on purpose. Every MSAL export identity uses is still in 7.1.0, and Luke authenticates
-  # to SQL Server with a password, so MSAL never runs. Remove once @azure/identity declares ^7.
-  '@azure/msal-node': '>=7.1.0 <8'
   # GHSA-ghv9-86vm-4v8m: command injection through batch files run by cmd.exe (Windows only),
   # fixed in 7.1.0. `pnpm update` moves cross-env's and eslint's copies but keeps
   # foreground-child's (via prisma -> @prisma/dev) at 7.0.6, although its `^7.0.6` admits the fix.
