@@ -57,7 +57,8 @@ const runningHere = new Set<SchedulerName>();
  * within one process) — derived from `navSyncScheduler.ts`'s own `Entity` type rather than
  * listed out by hand, so a future entity added there can't silently miss a lock name here.
  * `google-sync` is the Google Calendar sweep; `google-sync:<seasonCalendarId>` is one calendar's
- * pass, taken by the sweep and by a change's own sync alike (#110).
+ * pass, taken by the sweep and by a change's own sync alike (#110). The bare `nav-sync` is only the
+ * NAV tick's claim (`guardMaintenance`, #347): it takes no lock row.
  */
 export type SchedulerName =
   | 'asset-derivatives'
@@ -70,9 +71,27 @@ export type SchedulerName =
   | 'kimo-sync'
   | 'maintenance-mode'
   | 'milestone-deadline'
+  | 'nav-sync'
   | `nav-sync:${Entity}`
   | 'portafoglio-sync'
   | 'retention-sweep';
+
+/** Names whose skip this process already logged: once each, not at every tick. */
+const skipLogged = new Set<SchedulerName>();
+
+/**
+ * Logs, once per name, a tick skipped because another holder has the lock — after a restart, the
+ * row the previous process left until its TTL lapses (#347). The holder is read only then.
+ */
+async function logSkip(prisma: PrismaClient, name: SchedulerName): Promise<void> {
+  if (skipLogged.has(name)) return;
+  skipLogged.add(name);
+  const holder = await prisma.schedulerLock.findUnique({ where: { name } }).catch(() => null);
+  log.warn(
+    { name, heldBy: holder?.heldBy, expiresAt: holder?.expiresAt },
+    'Scheduler tick skipped: another instance holds its lock; further skips of this name are not logged'
+  );
+}
 
 async function tryAcquire(prisma: PrismaClient, name: SchedulerName): Promise<boolean> {
   const rows = await prisma.$queryRaw<{ name: string }[]>(Prisma.sql`
@@ -149,7 +168,10 @@ export function withSchedulerLock<T>(
     if (typeof claim === 'string') return undefined;
     runningHere.add(name);
     try {
-      if (!(await tryAcquire(prisma, name))) return undefined;
+      if (!(await tryAcquire(prisma, name))) {
+        await logSkip(prisma, name);
+        return undefined;
+      }
       // A failed renewal is logged and retried at the next interval, well before the TTL lapses.
       let renewing: Promise<void> | undefined;
       const renewal = setInterval(() => {

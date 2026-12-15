@@ -8,6 +8,10 @@
  * The ticket carries the session it was issued from, and the stream lives only as long as that
  * session: it is checked when the stream opens and on every heartbeat (30 s, which also keeps the
  * connection alive through proxies), and the 12 h limit ends the stream on a timer of its own.
+ *
+ * At shutdown (#347) the streams end at `preClose`, since an open stream would hold the server close;
+ * a stream still opening is answered 503, and a heartbeat check still running is waited for
+ * (`sseChecksRunning`).
  */
 
 import { SESSION_ABSOLUTE_LIFETIME_SECONDS } from '@luke/core';
@@ -22,6 +26,14 @@ import type { FastifyInstance } from 'fastify';
 
 
 const HEARTBEAT_INTERVAL_MS = 30_000;
+
+/** Heartbeat checks running now: one may outlive its stream, and it reads the database. */
+let checksRunning = 0;
+
+/** How many heartbeat checks are running now. */
+export function sseChecksRunning(): number {
+  return checksRunning;
+}
 
 /**
  * `true` while `session` may still receive pushes: within 12 h of its login, not refused by a
@@ -54,6 +66,13 @@ export async function registerSseRoute(
   allowedOrigins: string[],
   { prisma, heartbeatMs = HEARTBEAT_INTERVAL_MS }: { prisma: PrismaClient; heartbeatMs?: number }
 ): Promise<void> {
+  // Set when the server starts closing: no stream opens afterwards, and the open ones are ended.
+  let closing = false;
+  app.addHook('preClose', async () => {
+    closing = true;
+    sseStore.endAll();
+  });
+
   app.get<{ Querystring: { ticket?: string } }>('/api/sse', async (request, reply) => {
     const { ticket } = request.query;
 
@@ -73,6 +92,9 @@ export async function registerSseRoute(
     // A client that left during the check has already had its `close`, which a listener added
     // below would never see: the stream would stay subscribed with nobody on the other end.
     if (reply.raw.destroyed) return;
+    // After the check, with no await before the subscription below: `preClose` ends only the
+    // streams it finds subscribed.
+    if (closing) return reply.status(503).send({ error: 'Server shutting down' });
 
     // SSE headers — X-Accel-Buffering disables nginx/proxy buffering. `no-transform` keeps the
     // stream out of compression: apps/web's server compresses every response it proxies, rewrites
@@ -128,7 +150,8 @@ export async function registerSseRoute(
     // never overlap; one that resumes after the stream closed writes nothing.
     const beat = async () => {
       try {
-        const live = await isSseSessionLive(session, prisma);
+        checksRunning++;
+        const live = await isSseSessionLive(session, prisma).finally(() => checksRunning--);
         if (closed) return;
         if (!live) return end();
         reply.raw.write('data: {"type":"heartbeat"}\n\n');

@@ -214,7 +214,7 @@ export async function runBackupSchedulerTick(prisma: PrismaClient, log: FastifyI
 }
 
 /**
- * Registers the backup scheduler as a Fastify plugin (`onReady`/`onClose`), same pattern as
+ * Registers the backup scheduler as a Fastify plugin (`onReady`/`preClose`), same pattern as
  * the other tick-based schedulers (`calendarDigestScheduler`, `milestoneDeadlineScheduler`, ...).
  */
 export function registerBackupScheduler(fastify: FastifyInstance, prisma: PrismaClient): void {
@@ -227,11 +227,11 @@ export function registerBackupScheduler(fastify: FastifyInstance, prisma: Prisma
 
   fastify.addHook('onReady', async () => {
     fastify.log.info('Backup scheduler: started (hourly tick, scheduled backup + retention pruning)');
-    // nosemgrep: luke-detached-work -- scheduler tick: its run claims through withSchedulerLock, and the timer stops onClose
+    // nosemgrep: luke-detached-work -- scheduler tick: its run claims through withSchedulerLock, and the timer stops at preClose
     timer = setInterval(() => void run(), TICK_INTERVAL_MS);
   });
 
-  fastify.addHook('onClose', async () => {
+  fastify.addHook('preClose', async () => {
     if (timer !== null) {
       clearInterval(timer);
       timer = null;

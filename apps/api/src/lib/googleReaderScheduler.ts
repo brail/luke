@@ -25,6 +25,7 @@ export function registerGoogleReaderScheduler(fastify: FastifyInstance, prisma: 
 
   const guardedTick = guardMaintenance(
     prisma,
+    'google-readers',
     withSchedulerLock(prisma, 'google-readers', async () => {
       const result = await reconcileGoogleReaders(prisma, fastify.log);
       if (!result) fastify.log.debug('Google Calendar readers: Google not configured, nothing to reconcile');
@@ -35,13 +36,13 @@ export function registerGoogleReaderScheduler(fastify: FastifyInstance, prisma: 
 
   fastify.addHook('onReady', async () => {
     fastify.log.info({ intervalMs: TICK_INTERVAL_MS }, 'Google Calendar reader scheduler: started');
-    // nosemgrep: luke-detached-work -- scheduler tick: its run claims through withSchedulerLock, and the timer stops onClose
+    // nosemgrep: luke-detached-work -- scheduler tick: its run claims through withSchedulerLock, and the timer stops at preClose
     firstRun = setTimeout(() => void run(), FIRST_RUN_DELAY_MS);
-    // nosemgrep: luke-detached-work -- scheduler tick: its run claims through withSchedulerLock, and the timer stops onClose
+    // nosemgrep: luke-detached-work -- scheduler tick: its run claims through withSchedulerLock, and the timer stops at preClose
     timer = setInterval(() => void run(), TICK_INTERVAL_MS);
   });
 
-  fastify.addHook('onClose', async () => {
+  fastify.addHook('preClose', async () => {
     if (firstRun !== null) clearTimeout(firstRun);
     if (timer !== null) clearInterval(timer);
     firstRun = null;

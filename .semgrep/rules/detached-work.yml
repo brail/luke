@@ -6,7 +6,7 @@ rules:
       Detached work in apps/api: a `void <call>(…)` or a `<call>(…).catch(…)`
       statement nobody awaits. Work a request starts and does not wait for
       goes through `runInBackground(kind, () => …)` (lib/backgroundWork.ts):
-      shutdown waits for it before disconnecting the database, a restore's
+      shutdown waits for it (#347), a restore's
       admission sees its claim, and the tests wait for it instead of letting it
       deadlock the next test's TRUNCATE (#345). Otherwise await it or return it.
       Scheduler ticks, process handlers and stream plumbing carry a reasoned

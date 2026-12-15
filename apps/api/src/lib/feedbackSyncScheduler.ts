@@ -177,9 +177,10 @@ export function registerFeedbackSyncScheduler(
   fastify: FastifyInstance,
   prisma: PrismaClient,
 ): void {
+  let firstRun: ReturnType<typeof setTimeout> | null = null;
   let timer: ReturnType<typeof setInterval> | null = null;
 
-  const guardedCheck = guardMaintenance(prisma, withSchedulerLock(prisma, 'feedback-sync', () => checkFeedback(prisma, fastify.log)));
+  const guardedCheck = guardMaintenance(prisma, 'feedback-sync', withSchedulerLock(prisma, 'feedback-sync', () => checkFeedback(prisma, fastify.log)));
   const run = () =>
     guardedCheck().catch(err =>
       fastify.log.error({ err }, 'Feedback sync check failed')
@@ -188,13 +189,14 @@ export function registerFeedbackSyncScheduler(
   fastify.addHook('onReady', async () => {
     const intervalMs = await getTypedConfig(prisma, 'integrations.github.feedbackSyncIntervalMs').catch(() => 24 * 60 * 60 * 1000);
     fastify.log.info({ intervalMs }, 'Feedback sync scheduler: started');
-    // nosemgrep: luke-detached-work -- scheduler tick: its run claims through withSchedulerLock, and the timer stops onClose
-    setTimeout(() => void run(), 60_000);
-    // nosemgrep: luke-detached-work -- scheduler tick: its run claims through withSchedulerLock, and the timer stops onClose
+    // nosemgrep: luke-detached-work -- scheduler tick: its run claims through withSchedulerLock, and the timer stops at preClose
+    firstRun = setTimeout(() => void run(), 60_000);
+    // nosemgrep: luke-detached-work -- scheduler tick: its run claims through withSchedulerLock, and the timer stops at preClose
     timer = setInterval(() => void run(), intervalMs);
   });
 
-  fastify.addHook('onClose', async () => {
+  fastify.addHook('preClose', async () => {
+    if (firstRun !== null) clearTimeout(firstRun);
     if (timer !== null) {
       clearInterval(timer);
       timer = null;

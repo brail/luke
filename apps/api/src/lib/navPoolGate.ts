@@ -41,6 +41,11 @@ export function runOnNavPool<T>(job: () => Promise<T>): Promise<T | typeof NAV_P
   return run;
 }
 
+/** The users of the pool running now: the shutdown waits for them (#347). */
+export function navPoolUsers(): number {
+  return running.size;
+}
+
 /**
  * Closes the gate and waits for the running users. Call `resumeNavPool()` afterwards, in a `finally`.
  *

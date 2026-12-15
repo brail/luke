@@ -83,11 +83,11 @@ describe('portafoglioSyncScheduler', () => {
   });
 
   describe('Scheduler registration', () => {
-    it('should register onReady and onClose hooks with Fastify', () => {
+    it('should register onReady and preClose hooks with Fastify', () => {
       registerPortafoglioSyncScheduler(mockFastify, mockPrisma);
 
       expect(mockFastify.addHook).toHaveBeenCalledWith('onReady', expect.any(Function));
-      expect(mockFastify.addHook).toHaveBeenCalledWith('onClose', expect.any(Function));
+      expect(mockFastify.addHook).toHaveBeenCalledWith('preClose', expect.any(Function));
     });
 
     it('should log scheduler start on onReady', async () => {
@@ -259,15 +259,15 @@ describe('portafoglioSyncScheduler', () => {
   });
 
   describe('Graceful shutdown', () => {
-    it('should clear timer on onClose hook', async () => {
+    it('should clear timer on preClose hook', async () => {
       registerPortafoglioSyncScheduler(mockFastify, mockPrisma);
 
-      const onCloseCall = (mockFastify.addHook as any).mock.calls.find(
-        (call: any[]) => call[0] === 'onClose'
+      const preCloseCall = (mockFastify.addHook as any).mock.calls.find(
+        (call: any[]) => call[0] === 'preClose'
       );
-      const onCloseHandler = onCloseCall[1];
+      const preCloseHandler = preCloseCall[1];
 
-      await onCloseHandler();
+      await preCloseHandler();
 
       expect(mockFastify.log.info).toHaveBeenCalledWith(
         expect.stringContaining('Portafoglio sync scheduler: stopped')
@@ -282,13 +282,13 @@ describe('portafoglioSyncScheduler', () => {
 
       registerPortafoglioSyncScheduler(newMockFastify, mockPrisma);
 
-      const onCloseCall = (newMockFastify.addHook as any).mock.calls.find(
-        (call: any[]) => call[0] === 'onClose'
+      const preCloseCall = (newMockFastify.addHook as any).mock.calls.find(
+        (call: any[]) => call[0] === 'preClose'
       );
-      const onCloseHandler = onCloseCall[1];
+      const preCloseHandler = preCloseCall[1];
 
       // Should not throw even if onReady was never called
-      await expect(onCloseHandler()).resolves.not.toThrow();
+      await expect(preCloseHandler()).resolves.not.toThrow();
     });
   });
 

@@ -861,7 +861,7 @@ export function registerCalendarDigestScheduler(
   // One set of deps for the scheduler's life, so what `settled` learns carries from tick to tick.
   const deps = defaultDeps(prisma);
   const lockedTick = withSchedulerLock(prisma, 'calendar-digest', () => runDigestTick(prisma, fastify.log, deps));
-  const guardedTick = guardMaintenance(prisma, async () => {
+  const guardedTick = guardMaintenance(prisma, 'calendar-digest', async () => {
     await lockedTick();
   });
   const run = () =>
@@ -871,11 +871,11 @@ export function registerCalendarDigestScheduler(
 
   fastify.addHook('onReady', async () => {
     fastify.log.info("Calendar digest scheduler: started (15-min tick, 07:00 in each recipient's zone)");
-    // nosemgrep: luke-detached-work -- scheduler tick: its run claims through withSchedulerLock, and the timer stops onClose
+    // nosemgrep: luke-detached-work -- scheduler tick: its run claims through withSchedulerLock, and the timer stops at preClose
     timer = setInterval(() => void run(), TICK_INTERVAL_MS);
   });
 
-  fastify.addHook('onClose', async () => {
+  fastify.addHook('preClose', async () => {
     if (timer !== null) {
       clearInterval(timer);
       timer = null;

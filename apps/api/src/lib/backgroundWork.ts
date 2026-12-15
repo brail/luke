@@ -1,8 +1,8 @@
 /**
  * Fire-and-forget work a request starts without waiting for it: derivative generation after an
  * upload, the cleanup of a replaced logo, a password reset's mail, maintenance notices. Each task
- * is tracked until it settles, so shutdown can wait for it before disconnecting the database
- * (`gracefulShutdown.ts`), and the tests instead of letting one test's work land in the next
+ * holds its claim until it settles, so shutdown waits for it (`gracefulShutdown.ts`, #347), and is
+ * tracked so the tests wait for it instead of letting one test's work land in the next
  * (`backgroundWorkIdle`).
  */
 
@@ -42,8 +42,7 @@ export function runInBackground(kind: WorkKind, task: () => Promise<unknown>): v
 
 /**
  * Resolves once every task `runInBackground` started has settled, those started meanwhile
- * included, and throws if they are still running after `timeoutMs`. Shutdown passes what is left
- * of its close budget. In the tests, a task still running after its test writes rows the next
+ * included, and throws if they are still running after `timeoutMs`. In the tests, a task still running after its test writes rows the next
  * test's `TRUNCATE` deadlocks on, and re-creates storage directories under the next test's base
  * path; the default stays below vitest's default hook timeout (10 s), so a stuck task fails with
  * this message, not a generic timeout.

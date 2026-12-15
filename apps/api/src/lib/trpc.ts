@@ -12,7 +12,7 @@ import type { PrismaClient } from '@luke/db';
 
 import { authenticateRequest, extractTokenFromRequest, isWithinSessionLifetime } from './auth';
 import { SessionEndedError } from './error';
-import { trackWrite } from './inFlightWrites';
+import { countProcedure, trackWrite } from './inFlightWrites';
 import { assertNotBlockedByMaintenance } from './maintenanceMode';
 import { readOnlyQueries } from './readOnlyQuery';
 import { t } from './t';
@@ -62,13 +62,14 @@ export { t };
  * Use for endpoints that must be accessible without a session (e.g. login, health checks).
  * Every procedure builds on it, so every query runs read-only (`readOnlyQueries`, ADR-056) and
  * every signed-in mutation is counted as a write in flight while it runs (`inFlightWrites.ts`, #311).
+ * Every call is also counted for the shutdown until it settles (#347); that count changes no check.
  */
-export const publicProcedure = t.procedure.use(readOnlyQueries).use(t.middleware(({ ctx, type, path, next }) => {
+export const publicProcedure = t.procedure.use(readOnlyQueries).use(t.middleware(({ ctx, type, path, next }) =>
   // A signed-in caller's write only: an anonymous one (sign-in, password reset) must not be able to
   // hold a restore off, and sign-in rows during a restore are an accepted residual (#311). Not the
   // restore itself (#311), which is what waits for the writes in flight.
-  return type === 'mutation' && ctx.session && !isSoleRequestProcedure(path) ? trackWrite(next) : next();
-}));
+  countProcedure(() => (type === 'mutation' && ctx.session && !isSoleRequestProcedure(path) ? trackWrite(next) : next()))
+));
 
 /**
  * Middleware that logs the start and completion of every tRPC call with duration.

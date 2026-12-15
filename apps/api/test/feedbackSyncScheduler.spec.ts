@@ -36,7 +36,7 @@ vi.mock('../src/lib/schedulerLock', () => ({
 }));
 
 vi.mock('../src/lib/maintenanceMode', () => ({
-  guardMaintenance: (_prisma: unknown, tick: () => Promise<unknown>) => tick,
+  guardMaintenance: (_prisma: unknown, _name: string, tick: () => Promise<unknown>) => tick,
 }));
 
 /** Fires regardless of the configured interval — see the module's own `setTimeout(..., 60_000)`. */

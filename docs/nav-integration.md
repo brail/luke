@@ -93,7 +93,8 @@ Singleton for the `mssql` `ConnectionPool`. It handles:
   changes table names only) → the pool is invalidated and recreated. The NAV
   settings save uses the same function
 - `connectingPromise`, to avoid race conditions between concurrent calls
-- `closePool()`, for cleanup on shutdown
+- `closePool()`, to drop the pool after a connection-settings change (the API never closes it at
+  shutdown, #347)
 
 ### `sync/vendors.ts`
 
@@ -179,8 +180,8 @@ The file `apps/api/src/lib/navSyncScheduler.ts` registers two Fastify hooks:
   counts as due. A run kept out by the pool gate, the lock or a restore records
   nothing, so it runs at the next tick. An entity without a filter row is never
   scheduled
-- **`onClose`**: clears the timer and closes the connection pool
-  (`closePool()`)
+- **`preClose`**: clears the timer; the connection pool stays open until the process exits, so a
+  run still going keeps it (#347)
 
 A per-entity `isRunning` flag prevents overlapping scheduled runs of the same
 entity within one process, and a `SchedulerLock` row (`nav-sync:<entity>`) does

@@ -752,6 +752,8 @@ output, notification or subagent report just read. Technical artefacts keep thei
 
 **Recurred 2026-12-13 (J2).** After English Codex and verifier reports, five replies in a row went out in
 English. Before sending, check the language of the owner's last own message, not of the last report.
+Recurred again 2026-12-14 (C12), after a run of English CI and push output: every reply, including short
+status lines between tool calls and the closing summary, is written in Italian.
 
 ### Commit approval is per commit, and a long debugging chain does not suspend it
 

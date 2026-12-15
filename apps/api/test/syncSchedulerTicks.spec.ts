@@ -38,7 +38,7 @@ vi.mock('../src/lib/notifications', () => ({
 }));
 
 vi.mock('../src/lib/maintenanceMode', () => ({
-  guardMaintenance: (_prisma: unknown, tick: () => Promise<void>) => async () => {
+  guardMaintenance: (_prisma: unknown, _name: string, tick: () => Promise<void>) => async () => {
     if (await maintenanceCheck()) return;
     await tick();
   },

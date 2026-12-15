@@ -8,6 +8,9 @@
  * becoming an unhandled rejection, and the stream is unsubscribed before it is ended, so a push
  * landing in between writes nothing.
  *
+ * At shutdown (#347) the streams end at `preClose`, so the server close is not held by them; a stream
+ * still opening is refused with 503, and a heartbeat check still running is waited for.
+ *
  * Real HTTP on `127.0.0.1` (a stream cannot go through `inject`), with a 100 ms heartbeat.
  */
 import { get, ServerResponse, type IncomingMessage } from 'http';
@@ -18,6 +21,8 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 import { SESSION_ABSOLUTE_LIFETIME_SECONDS } from '@luke/core';
 import type { PrismaClient } from '@luke/db';
 
+import { closeAll, resetShutdownForTests, stillRunning } from '../src/lib/gracefulShutdown';
+import { countRequests } from '../src/lib/inFlightWrites';
 import { endEverySession } from '../src/lib/sessionRevocation';
 import { setSessionsNotBefore } from '../src/lib/sessionsFloor';
 import { sseStore } from '../src/lib/sseStore';
@@ -316,5 +321,75 @@ describe('the SSE stream', () => {
       for (const stream of openStreams.splice(0)) stream.destroy();
       await slow.close();
     }
+  });
+});
+
+describe('the SSE stream at shutdown (#347)', () => {
+  afterEach(() => {
+    resetShutdownForTests();
+  });
+
+  /**
+   * A server of its own, since the test closes it, with the request registry first as `server.ts`
+   * has it; closed afterwards whatever happened.
+   */
+  async function ownServer(run: (server: FastifyInstance, base: string) => Promise<void>) {
+    const server = Fastify({ logger: false });
+    countRequests(server);
+    await registerSseRoute(server, [], { prisma, heartbeatMs: HEARTBEAT_MS });
+    const base = await server.listen({ port: 0, host: '127.0.0.1' });
+    try {
+      await run(server, base);
+    } finally {
+      for (const stream of openStreams.splice(0)) stream.destroy();
+      await server.close();
+    }
+  }
+
+  it('ends an open stream when the server closes, and the close resolves', async () => {
+    await ownServer(async (server, base) => {
+      const { user, session } = await createTestUser('editor');
+      const { ticket } = await createCallerWithSession(session).notifications.getSseTicket();
+      const stream = await openStream(ticket, base);
+      expect(stream.status).toBe(200);
+
+      await within(server.close(), END_BOUND_MS);
+
+      await within(stream.ended, END_BOUND_MS);
+      expect(sseStore.connectedUserIds()).not.toContain(user.id);
+    });
+  });
+
+  it('answers 503 to a stream whose check at open was held across the close, and opens nothing', async () => {
+    await ownServer(async (server, base) => {
+      const { user, session } = await createTestUser('editor');
+      const { ticket } = await createCallerWithSession(session).notifications.getSseTicket();
+      const { reachedRead, release } = holdNextUserRead(user.id);
+      const opening = openStream(ticket, base);
+      await reachedRead;
+
+      // The whole shutdown: it also closes the connection the refusal goes out on (keep-alive).
+      const closing = closeAll({ fastify: server, shutdownTelemetry: async () => {} });
+      await tick();
+      release();
+      const stream = await opening;
+
+      expect(stream.status).toBe(503);
+      expect(sseStore.connectedUserIds()).not.toContain(user.id);
+      await expect(within(closing, END_BOUND_MS)).resolves.toBe(true);
+    });
+  });
+
+  it('keeps a heartbeat check running when its stream ends in the shutdown snapshot until it settles', async () => {
+    const { user, stream } = await liveStream();
+    const { reachedRead, release } = holdNextUserRead(user.id);
+    await reachedRead;
+
+    stream.res.destroy();
+    await vi.waitFor(() => expect(sseStore.connectedUserIds()).not.toContain(user.id));
+    expect(stillRunning().join(' ')).toMatch(/sse/i);
+
+    release();
+    await vi.waitFor(() => expect(stillRunning()).toEqual([]));
   });
 });

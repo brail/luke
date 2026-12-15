@@ -298,7 +298,7 @@ describe('while a restore runs (#308)', () => {
     });
 
     expect(await getMaintenanceState(prisma)).toMatchObject({ status: 'ACTIVE', message: 'Ripristino database in corso' });
-    await guardMaintenance(prisma, guardedTick)();
+    await guardMaintenance(prisma, 'calendar-digest', guardedTick)();
     expect(guardedTick).not.toHaveBeenCalled();
 
     const trpc = (authorization: string) => app.inject({ method: 'GET', url: '/trpc/me.get', headers: { authorization } });

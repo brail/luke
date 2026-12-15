@@ -26,20 +26,20 @@ export function registerGoogleSyncScheduler(fastify: FastifyInstance, prisma: Pr
   let timer: ReturnType<typeof setInterval> | null = null;
 
   const sweep = withSchedulerLock(prisma, 'google-sync', () => sweepGoogle(prisma, fastify.log));
-  const guardedTick = guardMaintenance(prisma, async () => {
+  const guardedTick = guardMaintenance(prisma, 'google-sync', async () => {
     await sweep();
   });
   const run = () => guardedTick().catch(err => fastify.log.error({ err }, 'Google Calendar sweep failed'));
 
   fastify.addHook('onReady', async () => {
     fastify.log.info({ intervalMs: TICK_INTERVAL_MS }, 'Google Calendar sweep scheduler: started');
-    // nosemgrep: luke-detached-work -- scheduler tick: its run claims through withSchedulerLock, and the timer stops onClose
+    // nosemgrep: luke-detached-work -- scheduler tick: its run claims through withSchedulerLock, and the timer stops at preClose
     firstRun = setTimeout(() => void run(), FIRST_RUN_DELAY_MS);
-    // nosemgrep: luke-detached-work -- scheduler tick: its run claims through withSchedulerLock, and the timer stops onClose
+    // nosemgrep: luke-detached-work -- scheduler tick: its run claims through withSchedulerLock, and the timer stops at preClose
     timer = setInterval(() => void run(), TICK_INTERVAL_MS);
   });
 
-  fastify.addHook('onClose', async () => {
+  fastify.addHook('preClose', async () => {
     if (firstRun !== null) clearTimeout(firstRun);
     if (timer !== null) clearInterval(timer);
     firstRun = null;

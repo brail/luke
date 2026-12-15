@@ -265,7 +265,7 @@ async function reconcileTick(prisma: PrismaClient, logger: FastifyInstance['log'
 }
 
 /**
- * Registers the periodic reconciliation tick as a Fastify plugin (`onReady`/`onClose`),
+ * Registers the periodic reconciliation tick as a Fastify plugin (`onReady`/`preClose`),
  * same pattern as the other tick-based schedulers (`retentionScheduler`, `feedbackSyncScheduler`).
  */
 export function registerDerivativeScheduler(fastify: FastifyInstance, prisma: PrismaClient): void {
@@ -279,11 +279,11 @@ export function registerDerivativeScheduler(fastify: FastifyInstance, prisma: Pr
 
   fastify.addHook('onReady', async () => {
     fastify.log.info('Asset derivative reconcile: started (tick every 5 min)');
-    // nosemgrep: luke-detached-work -- scheduler tick: its run claims through withSchedulerLock, and the timer stops onClose
+    // nosemgrep: luke-detached-work -- scheduler tick: its run claims through withSchedulerLock, and the timer stops at preClose
     timer = setInterval(() => void run(), RECONCILE_INTERVAL_MS);
   });
 
-  fastify.addHook('onClose', async () => {
+  fastify.addHook('preClose', async () => {
     if (timer !== null) {
       clearInterval(timer);
       timer = null;

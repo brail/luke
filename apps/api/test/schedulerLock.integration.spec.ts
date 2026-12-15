@@ -6,8 +6,12 @@
  * mutual exclusion actually works — hence the integration tier, not unit.
  */
 
+import Fastify from 'fastify';
+import pino from 'pino';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 
+import { closeAll, resetShutdownForTests } from '../src/lib/gracefulShutdown';
+import { rootLogger } from '../src/lib/logger';
 import { LOCK_RENEW_EVERY_MS, withSchedulerLock } from '../src/lib/schedulerLock';
 
 import { setupTestDb } from './helpers';
@@ -166,5 +170,50 @@ describe('withSchedulerLock', () => {
 
     expect(result).toBe('done');
     expect(tick).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('withSchedulerLock at shutdown and on a skip (#347)', () => {
+  let testPrisma: Awaited<ReturnType<typeof setupTestDb>>;
+
+  beforeEach(async () => {
+    testPrisma = await setupTestDb();
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+    resetShutdownForTests();
+  });
+
+  it('the shutdown waits for a run still going', async () => {
+    let finish!: () => void;
+    const running = withSchedulerLock(testPrisma, 'kimo-sync', () => new Promise<void>(resolve => { finish = resolve; }))();
+    await vi.waitFor(() => expect(finish).toBeDefined());
+
+    const started = Date.now();
+    const closing = closeAll({ fastify: Fastify({ logger: false }), shutdownTelemetry: async () => {} });
+    setTimeout(() => finish(), 300);
+
+    await expect(closing).resolves.toBe(true);
+    expect(Date.now() - started).toBeGreaterThanOrEqual(250);
+    await running;
+  });
+
+  it('logs a tick skipped for a lock another instance holds, once per name, with the holder', async () => {
+    // Every module logs through a child of the root logger, which shares its destination.
+    const destination = (rootLogger as unknown as Record<symbol, { write: (line: string) => void }>)[pino.symbols.streamSym]; // pino keeps it under this symbol
+    const write = vi.spyOn(destination, 'write');
+    await testPrisma.schedulerLock.create({
+      data: { name: 'retention-sweep', heldBy: 'other-instance', expiresAt: new Date(Date.now() + 60_000) },
+    });
+
+    await withSchedulerLock(testPrisma, 'retention-sweep', vi.fn(async () => 'done'))();
+    await withSchedulerLock(testPrisma, 'retention-sweep', vi.fn(async () => 'done'))();
+
+    const skips = write.mock.calls
+      .map(([line]) => JSON.parse(line) as { level: number; name?: string; heldBy?: string })
+      .filter(line => line.name === 'retention-sweep');
+    expect(skips).toHaveLength(1);
+    expect(skips[0]).toMatchObject({ level: pino.levels.values.warn, heldBy: 'other-instance' });
   });
 });

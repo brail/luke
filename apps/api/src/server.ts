@@ -45,7 +45,7 @@ import { registerGoogleSyncScheduler } from './lib/googleSyncScheduler';
 import { setupGracefulShutdown } from './lib/gracefulShutdown';
 import { buildHelmetConfig } from './lib/helmet';
 import { idempotencyStore } from './lib/idempotency';
-import { countRawWrites } from './lib/inFlightWrites';
+import { countRawWrites, countRequests } from './lib/inFlightWrites';
 import { initInstance } from './lib/instanceRole';
 import { registerKimoSyncScheduler } from './lib/kimoSyncScheduler';
 import { rootLogger } from './lib/logger';
@@ -393,7 +393,7 @@ function setupTempFileCleanup() {
   setImmediate(cleanupTempFiles);
   const cleanupTimer = setInterval(cleanupTempFiles, cleanupInterval);
 
-  fastify.addHook('onClose', async () => {
+  fastify.addHook('preClose', async () => {
     clearInterval(cleanupTimer);
   });
 
@@ -435,6 +435,7 @@ const start = async () => {
     });
 
     // Register plugins and routes in the correct order
+    countRequests(fastify); // First: the shutdown waits for every request, one held by the rate limiter included (#347)
     const corsAllowedOrigins = await registerSecurityPlugins(); // CORS must be registered before tRPC
     countRawWrites(fastify); // Before any route: raw non-GET routes count as writes in flight (#311)
     await registerTRPCPlugin();
@@ -454,13 +455,13 @@ const start = async () => {
     // Configure temp file cleanup
     setupTempFileCleanup();
 
-    // Register NAV sync scheduler (onReady + onClose)
+    // Register NAV sync scheduler (onReady + preClose)
     registerNavSyncScheduler(fastify, prisma);
 
-    // Register NAV portfolio sync scheduler → PG (onReady + onClose)
+    // Register NAV portfolio sync scheduler → PG (onReady + preClose)
     registerPortafoglioSyncScheduler(fastify, prisma);
 
-    // Register KIMO-FASHION table sync scheduler NAV → PG (onReady + onClose)
+    // Register KIMO-FASHION table sync scheduler NAV → PG (onReady + preClose)
     registerKimoSyncScheduler(fastify, prisma);
 
     // Register milestone deadline notification scheduler (tick every hour)
@@ -504,7 +505,6 @@ const start = async () => {
     // Configure graceful shutdown
     setupGracefulShutdown({
       fastify,
-      prisma,
       stopStores: () => {
         rateLimitStore.stop();
         idempotencyStore.stop();

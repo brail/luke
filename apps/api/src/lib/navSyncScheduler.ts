@@ -2,7 +2,7 @@
  * Scheduler for periodic NAV → local DB synchronization.
  *
  * Start: Fastify `onReady` hook (after the server is listening).
- * Stop: Fastify `onClose` hook (stops the timer and closes the mssql pool).
+ * Stop: Fastify `preClose` hook (stops the timer; the mssql pool stays open until the exit, #347).
  *
  * Design:
  * - Global tick every minute.
@@ -20,7 +20,7 @@
 
 import { NAV_MASTER_DATA_ENTITIES, NAV_SYNC_DEFAULT_INTERVAL_MINUTES, type NavMasterDataEntity } from '@luke/core';
 import type { PrismaClient } from '@luke/db';
-import { closePool, runNavSync } from '@luke/nav';
+import { runNavSync } from '@luke/nav';
 
 import { getConfig, getStoredConfigOrDefault, InvalidStoredConfigError } from './configManager';
 import { toErrorMessage } from './error';
@@ -45,7 +45,7 @@ const isRunning: Partial<Record<Entity, boolean>> = {};
  * Registers the NAV sync scheduler as a Fastify plugin.
  * Starts a global 60-second tick on `onReady`; each tick re-reads per-entity
  * `NavSyncFilter` settings from the database so interval/enable changes take
- * effect within one minute without a restart. Closes the mssql pool on `onClose`.
+ * effect within one minute without a restart. Stops the tick on `preClose`; the pool is left open.
  */
 export function registerNavSyncScheduler(
   fastify: FastifyInstance,
@@ -129,14 +129,14 @@ export function registerNavSyncScheduler(
         // fire-and-forget from here, so the tick itself returns almost instantly — the gate and the
         // lock must span the actual sync work. A run the gate, the lock or a restore keeps out
         // records nothing, so it runs at the next tick.
-        // nosemgrep: luke-detached-work -- the tick's run, claimed by withSchedulerLock (a restore waits for it); the timer stops onClose
+        // nosemgrep: luke-detached-work -- the tick's run, claimed by withSchedulerLock (a restore waits for it); the timer stops at preClose
         runOnNavPool(withSchedulerLock(prisma, `nav-sync:${entity}`, () => syncEntity(entity)))
           .catch(err => fastify.log.error({ err, entity }, 'NAV sync scheduler: sync could not start'));
       }
     }
   };
 
-  const guardedTick = guardMaintenance(prisma, tick);
+  const guardedTick = guardMaintenance(prisma, 'nav-sync', tick);
   // A tick that fails (the database is down, say) is logged: left unhandled, the rejection would
   // stop the process.
   const run = () => guardedTick().catch(err => fastify.log.error({ err }, 'NAV sync scheduler: tick failed'));
@@ -145,18 +145,18 @@ export function registerNavSyncScheduler(
     fastify.log.info('NAV sync scheduler: started (tick every 60s, per-entity intervals)');
 
     // First run right after ready
-    // nosemgrep: luke-detached-work -- scheduler tick: its run claims through withSchedulerLock, and the timer stops onClose
+    // nosemgrep: luke-detached-work -- scheduler tick: its run claims through withSchedulerLock, and the timer stops at preClose
     void run();
 
     timer = setInterval(run, TICK_INTERVAL_MS);
   });
 
-  fastify.addHook('onClose', async () => {
+  fastify.addHook('preClose', async () => {
     if (timer !== null) {
       clearInterval(timer);
       timer = null;
     }
-    await closePool();
-    fastify.log.info('NAV sync scheduler: stopped, mssql pool closed');
+    // The pool stays open: a run still going uses it, and the exit ends its connections (#347).
+    fastify.log.info('NAV sync scheduler: stopped');
   });
 }

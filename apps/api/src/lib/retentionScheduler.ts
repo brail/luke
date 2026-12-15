@@ -164,7 +164,7 @@ async function runTick(prisma: PrismaClient, log: FastifyInstance['log']): Promi
 }
 
 /**
- * Registers the retention scheduler as a Fastify plugin (`onReady`/`onClose`), same pattern as
+ * Registers the retention scheduler as a Fastify plugin (`onReady`/`preClose`), same pattern as
  * the other tick-based schedulers (`backupScheduler`, `calendarDigestScheduler`, ...).
  */
 export function registerRetentionScheduler(fastify: FastifyInstance, prisma: PrismaClient): void {
@@ -178,11 +178,11 @@ export function registerRetentionScheduler(fastify: FastifyInstance, prisma: Pri
 
   fastify.addHook('onReady', async () => {
     fastify.log.info('Retention sweep: started (tick every 24h, audit log + notifications + dedup keys + digest deliveries)');
-    // nosemgrep: luke-detached-work -- scheduler tick: its run claims through withSchedulerLock, and the timer stops onClose
+    // nosemgrep: luke-detached-work -- scheduler tick: its run claims through withSchedulerLock, and the timer stops at preClose
     timer = setInterval(() => void run(), TICK_INTERVAL_MS);
   });
 
-  fastify.addHook('onClose', async () => {
+  fastify.addHook('preClose', async () => {
     if (timer !== null) {
       clearInterval(timer);
       timer = null;

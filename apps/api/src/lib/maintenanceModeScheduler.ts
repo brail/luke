@@ -20,7 +20,7 @@
 import { getMaintenanceUrgencyTier } from '@luke/core';
 import type { PrismaClient } from '@luke/db';
 
-import { restoreRefusal } from './backup/exclusion';
+import { restoreRefusal, tryClaimWork } from './backup/exclusion';
 import { forceLogoutNonAdmins, getMaintenanceState, markActivated, recordWarningsSent } from './maintenanceMode';
 import { notifyAllUsers } from './notifications';
 import { withSchedulerLock } from './schedulerLock';
@@ -39,9 +39,21 @@ const TIER_DELAY_MS = {
 
 /**
  * Runs one tick and returns the delay to wait before the next one. Exported for its tests, which
- * drive one tick against a stale cache.
+ * drive one tick against a stale cache. The whole tick, its first read included, holds a claim as
+ * `maintenance-mode`: a restore and the shutdown wait for it (#347).
  */
 export async function runTick(prisma: PrismaClient, log: FastifyInstance['log']): Promise<number> {
+  const claim = tryClaimWork('maintenance-mode');
+  // A restore keeps the tick out: look again soon, the countdown may be imminent and the restore refused (#311).
+  if (typeof claim === 'string') return TIER_DELAY_MS.imminent;
+  try {
+    return await runClaimedTick(prisma, log);
+  } finally {
+    claim();
+  }
+}
+
+async function runClaimedTick(prisma: PrismaClient, log: FastifyInstance['log']): Promise<number> {
   const state = await getMaintenanceState(prisma);
   if (state.status !== 'SCHEDULED' || !state.scheduledAt) return IDLE_DELAY_MS;
 
@@ -100,7 +112,7 @@ export async function runTick(prisma: PrismaClient, log: FastifyInstance['log'])
 }
 
 /**
- * Registers the maintenance-mode scheduler as a Fastify plugin (`onReady`/`onClose`).
+ * Registers the maintenance-mode scheduler as a Fastify plugin (`onReady`/`preClose`).
  * Unlike the other tick-based schedulers (fixed-interval), this one self-reschedules with a
  * dynamic delay — see module docstring.
  */
@@ -115,17 +127,17 @@ export function registerMaintenanceModeScheduler(fastify: FastifyInstance, prism
     } catch (err) {
       fastify.log.error({ err }, 'Maintenance mode scheduler: unhandled error');
     }
-    // nosemgrep: luke-detached-work -- scheduler tick: its run claims through withSchedulerLock, and the timer stops onClose
+    // nosemgrep: luke-detached-work -- scheduler tick: its run claims through withSchedulerLock, and the timer stops at preClose
     if (!stopped) timer = setTimeout(() => void tick(), delay);
   };
 
   fastify.addHook('onReady', async () => {
     fastify.log.info('Maintenance mode scheduler: started (dynamic tick, 10s-10min depending on the countdown)');
-    // nosemgrep: luke-detached-work -- scheduler tick: its run claims through withSchedulerLock, and the timer stops onClose
+    // nosemgrep: luke-detached-work -- scheduler tick: its run claims through withSchedulerLock, and the timer stops at preClose
     void tick();
   });
 
-  fastify.addHook('onClose', async () => {
+  fastify.addHook('preClose', async () => {
     stopped = true;
     if (timer !== null) {
       clearTimeout(timer);

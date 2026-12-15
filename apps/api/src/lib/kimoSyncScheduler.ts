@@ -101,7 +101,7 @@ export function isKimoSyncRunning(): boolean {
 
 /**
  * Registers the KIMO sync scheduler as a Fastify plugin.
- * Starts the tick interval on `onReady` and clears it on `onClose`.
+ * Starts the tick interval on `onReady` and clears it on `preClose`.
  */
 export function registerKimoSyncScheduler(
   fastify: FastifyInstance,
@@ -128,12 +128,12 @@ export function registerKimoSyncScheduler(
 
     // Gate, then lock, around _runSync (not the outer tick): _runSync is fire-and-forget from here,
     // so the tick returns almost instantly — the gate and the lock must span the actual sync work.
-    // nosemgrep: luke-detached-work -- the tick's run, claimed by withSchedulerLock (a restore waits for it); the timer stops onClose
+    // nosemgrep: luke-detached-work -- the tick's run, claimed by withSchedulerLock (a restore waits for it); the timer stops at preClose
     runOnNavPool(withSchedulerLock(prisma, 'kimo-sync', _runSync))
       .catch(err => fastify.log.error({ err }, 'Kimo sync scheduler: sync could not start'));
   };
 
-  const guardedTick = guardMaintenance(prisma, tick);
+  const guardedTick = guardMaintenance(prisma, 'kimo-sync', tick);
   // A tick that fails (the database is down, say) is logged: left unhandled, the rejection would
   // stop the process.
   const run = () => guardedTick().catch(err => fastify.log.error({ err }, 'Kimo sync scheduler: tick failed'));
@@ -141,13 +141,13 @@ export function registerKimoSyncScheduler(
   fastify.addHook('onReady', async () => {
     fastify.log.info('Kimo sync scheduler: started (tick every minute, configurable interval)');
 
-    // nosemgrep: luke-detached-work -- scheduler tick: its run claims through withSchedulerLock, and the timer stops onClose
+    // nosemgrep: luke-detached-work -- scheduler tick: its run claims through withSchedulerLock, and the timer stops at preClose
     void run();
 
     timer = setInterval(run, TICK_INTERVAL_MS);
   });
 
-  fastify.addHook('onClose', async () => {
+  fastify.addHook('preClose', async () => {
     if (timer !== null) {
       clearInterval(timer);
       timer = null;

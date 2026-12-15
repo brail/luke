@@ -14,6 +14,7 @@
 import { hasPermission, MaintenanceModeStateSchema, Roles, type AppConfigKey, type MaintenanceModeState, type Role } from '@luke/core';
 import type { Prisma, PrismaClient } from '@luke/db';
 
+import { tryClaimWork } from './backup/exclusion';
 import {
   UnreadableStoredConfigError,
   acquireAppConfigWriteLock,
@@ -25,6 +26,7 @@ import { ServiceUnavailableError } from './error';
 import { revokingTransaction } from './sessionRevocation';
 import { sseStore } from './sseStore';
 
+import type { SchedulerName } from './schedulerLock';
 import type { FastifyBaseLogger } from 'fastify';
 
 export type { MaintenanceModeState, MaintenanceModeStatus } from '@luke/core';
@@ -71,6 +73,8 @@ async function readStoredState(prisma: Prisma.TransactionClient): Promise<Mainte
  */
 let restoreLockdown: { state: MaintenanceModeState; writeBackPending: boolean } | null = null;
 let writeBackRetry: ReturnType<typeof setTimeout> | null = null;
+/** Whether a retry the timer started is still running: the shutdown waits for it (#347). */
+let writeBackRetrying = false;
 
 /** How long a failed write-back waits before the next attempt. */
 export const WRITE_BACK_RETRY_MS = 30_000;
@@ -121,15 +125,31 @@ export async function writeBackRestoreLockdown(prisma: PrismaClient, log: Pick<F
   } catch (err) {
     lockdown.writeBackPending = true;
     log.error({ err }, 'Restore: could not write the maintenance state back; the instance stays closed, retrying');
-    // nosemgrep: luke-detached-work -- a restore's write-back retry, unref'd: a shutdown does not wait for it
-    writeBackRetry = setTimeout(() => void writeBackRestoreLockdown(prisma, log), WRITE_BACK_RETRY_MS);
-    // A process that is shutting down does not wait for the retry.
+    writeBackRetry = setTimeout(() => {
+      writeBackRetrying = true;
+      // nosemgrep: luke-detached-work -- a restore's write-back retry: tracked by `writeBackRetrying`, which the shutdown waits for
+      void writeBackRestoreLockdown(prisma, log).finally(() => {
+        writeBackRetrying = false;
+      });
+    }, WRITE_BACK_RETRY_MS);
+    // A retry not yet started keeps nothing alive; the shutdown clears it (`stopWriteBackRetry`).
     writeBackRetry.unref();
     return false;
   }
   if (lockdown.writeBackPending) log.info('Restore: maintenance state written back; the lockdown ends');
   if (restoreLockdown === lockdown) restoreLockdown = null;
   return true;
+}
+
+/** Clears a write-back retry not yet started, at shutdown: the next start closes the instance again (#311). */
+export function stopWriteBackRetry(): void {
+  if (writeBackRetry) clearTimeout(writeBackRetry);
+  writeBackRetry = null;
+}
+
+/** Whether a write-back retry is running now. */
+export function writeBackRetryRunning(): boolean {
+  return writeBackRetrying;
 }
 
 /**
@@ -306,10 +326,19 @@ export async function forceLogoutNonAdmins(prisma: PrismaClient): Promise<void> 
  * calendar digest) applies this at its `setInterval` call site — a future scheduler that does
  * the same is protected by construction, instead of each one independently re-deriving the same
  * `isMaintenanceActive` check inline.
+ *
+ * The whole tick, its maintenance read included, holds a claim as `name` (`exclusion.ts`): a
+ * restore and the shutdown wait for it (#347), and a tick a restore keeps out does not run.
  */
-export function guardMaintenance(prisma: PrismaClient, tick: () => Promise<void>): () => Promise<void> {
+export function guardMaintenance(prisma: PrismaClient, name: SchedulerName, tick: () => Promise<void>): () => Promise<void> {
   return async () => {
-    if (await isMaintenanceActive(prisma)) return;
-    await tick();
+    const claim = tryClaimWork(name);
+    if (typeof claim === 'string') return;
+    try {
+      if (await isMaintenanceActive(prisma)) return;
+      await tick();
+    } finally {
+      claim();
+    }
   };
 }

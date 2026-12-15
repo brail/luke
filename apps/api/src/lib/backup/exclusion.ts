@@ -17,6 +17,10 @@
  * Detached work a request starts claims too, reads included (a change notice resolves its audience):
  * one asked while a restore keeps work out is dropped, logged (#345).
  *
+ * Shutdown (#347): from `beginShutdownRefusals()` backup work and restores are refused; other claims
+ * are still taken (work started by running work is waited for), and the shutdown reads them all
+ * (`claimsSnapshot`) until they end or its budget runs out.
+ *
  * In memory, not in the database: the restored database replaces any lock kept in it, and
  * production runs one API replica (ADR-011). A restart ends the guarded work together with its guard.
  * Check-and-set is synchronous, so two claims on the one event loop never both succeed.
@@ -45,6 +49,12 @@ export const RESTORE_ALREADY_RUNNING = 'Un ripristino è già in corso';
 /** A restore refused because backup work runs. */
 export const BACKUP_WORK_RUNNING = "Un'operazione sui backup è in corso: riprova il ripristino quando è terminata";
 
+/** Backup work refused because the server is shutting down. */
+export const BACKUP_SHUTTING_DOWN = 'Il server si sta arrestando: riprova quando è ripartito';
+
+/** A restore refused because the server is shutting down. */
+export const RESTORE_SHUTTING_DOWN = 'Il server si sta arrestando: riprova il ripristino quando è ripartito';
+
 /** How long a restore waits for the work already running before it is refused. */
 const RESTORE_ADMISSION_WAIT_MS = 60_000;
 
@@ -66,6 +76,8 @@ export type WorkKind =
   | 'verification-email';
 
 let restoring = false;
+/** Set once the shutdown begins: backup work and restores are refused from then on. */
+let shuttingDown = false;
 /** The backup work holding a claim: a restore is refused at once while any runs. */
 let backupWork = 0;
 /** The other work holding a claim, as claims per kind: a restore waits for it. */
@@ -107,12 +119,13 @@ export function tryClaimWork(kind: WorkKind): Release | string {
 
 /**
  * Takes a share of backup work, or answers why not: a restore waits, runs or is still closing the
- * instance. With `key`, also takes that key alone (two migration bridges of one backup share its
+ * instance, or the server shuts down. With `key`, also takes that key alone (two migration bridges of one backup share its
  * temporary database), or answers `key.busy` while it is held. A restore asked while it is held is
  * refused at once.
  */
 export function tryClaimBackupWork(key?: { id: string; busy: string }): Release | string {
-  const refusal = restoreRefusal() ?? (key && keys.has(key.id) ? key.busy : null);
+  const refusal =
+    restoreRefusal() ?? (shuttingDown ? BACKUP_SHUTTING_DOWN : null) ?? (key && keys.has(key.id) ? key.busy : null);
   if (refusal !== null) return refusal;
   backupWork++;
   if (key) keys.add(key.id);
@@ -135,15 +148,31 @@ export function assertNoRestore(): void {
   if (refusal) throw new TRPCError({ code: 'CONFLICT', message: refusal });
 }
 
+/** From now on backup work and restores are refused (`BACKUP_SHUTTING_DOWN`, `RESTORE_SHUTTING_DOWN`). */
+export function beginShutdownRefusals(): void {
+  shuttingDown = true;
+}
+
+/** Admits backup work and restores again, after a test's shutdown. */
+export function resetShutdownRefusalsForTests(): void {
+  shuttingDown = false;
+}
+
+/** The claims held now, read in one synchronous turn: per kind, and the backup work. */
+export function claimsSnapshot(): { running: [WorkKind, number][]; backupWork: number } {
+  return { running: [...running], backupWork };
+}
+
 /**
- * Takes the restore alone: refused with `CONFLICT` while another restore waits, runs or is still
- * closing the instance, and at once while backup work runs. Otherwise stops new work at once and
+ * Takes the restore alone: refused with `CONFLICT` while the server shuts down, while another
+ * restore waits, runs or is still closing the instance, and at once while backup work runs. Otherwise stops new work at once and
  * waits for the work already running; refused, and released, when it still runs after
  * `RESTORE_ADMISSION_WAIT_MS`.
  */
 export async function claimRestore(): Promise<Release> {
   const refusal =
-    restoreWriteBackPending() ? RESTORE_CLOSING
+    shuttingDown ? RESTORE_SHUTTING_DOWN
+    : restoreWriteBackPending() ? RESTORE_CLOSING
     : restoring ? RESTORE_ALREADY_RUNNING
     : backupWork > 0 ? BACKUP_WORK_RUNNING
     : null;
