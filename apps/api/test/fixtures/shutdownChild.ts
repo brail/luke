@@ -9,6 +9,8 @@
 
 import Fastify from 'fastify';
 
+import type { PrismaClient } from '@luke/db';
+
 import { shutdownTelemetry } from '../../src/instrument';
 import { tryClaimWork } from '../../src/lib/backup/exclusion';
 import { setupGracefulShutdown } from '../../src/lib/gracefulShutdown';
@@ -17,7 +19,9 @@ const fastify = Fastify();
 fastify.addHook('onClose', async () => {
   process.stdout.write('onClose ran\n');
 });
-setupGracefulShutdown({ fastify, stopStores: () => {}, shutdownTelemetry });
+// No notice is buffered here: the shutdown's notice flush never reaches the client.
+const prisma = {} as unknown as PrismaClient;
+setupGracefulShutdown({ fastify, prisma, stopStores: () => {}, shutdownTelemetry });
 
 // nosemgrep: luke-no-direct-env -- test fixture switch, set by the spawning test
 if (process.env.SHUTDOWN_CHILD_FATAL_DURING_DRAIN) {

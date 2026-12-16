@@ -369,7 +369,7 @@ describe('the SSE stream at shutdown (#347)', () => {
       await reachedRead;
 
       // The whole shutdown: it also closes the connection the refusal goes out on (keep-alive).
-      const closing = closeAll({ fastify: server, shutdownTelemetry: async () => {} });
+      const closing = closeAll({ fastify: server, prisma, shutdownTelemetry: async () => {} });
       await tick();
       release();
       const stream = await opening;

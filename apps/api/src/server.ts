@@ -505,6 +505,7 @@ const start = async () => {
     // Configure graceful shutdown
     setupGracefulShutdown({
       fastify,
+      prisma,
       stopStores: () => {
         rateLimitStore.stop();
         idempotencyStore.stop();

@@ -17,7 +17,9 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { PrismaClient } from '@luke/db';
 import * as nav from '@luke/nav';
 
+import { runInBackground } from '../src/lib/backgroundWork';
 import { claimRestore, tryClaimBackupWork, tryClaimWork } from '../src/lib/backup/exclusion';
+import { registerCalendarNotificationBuffer } from '../src/lib/calendarNotificationBuffer';
 import { beginShutdown, closeAll, resetShutdownForTests, stillRunning } from '../src/lib/gracefulShutdown';
 import { countRequests } from '../src/lib/inFlightWrites';
 import {
@@ -29,15 +31,19 @@ import {
 } from '../src/lib/maintenanceMode';
 import { runOnNavPool } from '../src/lib/navPoolGate';
 import { registerNavSyncScheduler } from '../src/lib/navSyncScheduler';
+import { dropCalendarNotificationBuffer } from '../src/lib/notifications';
 import { registerRetentionScheduler } from '../src/lib/retentionScheduler';
 import { settledWithin } from '../src/lib/settledWithin';
 
 import { heldApp, holdPoints, logTo, send } from './helpers/heldRequests';
 import { createSilentLogger } from './helpers/logger';
+import { noticePrisma, notify } from './helpers/noticePrisma';
 
 const API_DIR = join(__dirname, '..');
 /** The drain budget from the start of the shutdown; past it, the deadline exit. */
 const DRAIN_MS = 3_500;
+/** The notice flush's end, from the start of the shutdown. */
+const FLUSH_MS = 4_500;
 /** What a drained exit takes at most here: well before the deadline. */
 const DRAINED_WELL_BEFORE_MS = 2_000;
 
@@ -46,11 +52,14 @@ const apps: FastifyInstance[] = [];
 const releases: (() => void)[] = [];
 
 /**
- * The shutdown's dependencies, with a Prisma whose `$disconnect` is watched: the shutdown must
- * never call it.
+ * The shutdown's dependencies, by default with a Prisma whose `$disconnect` is watched: the shutdown
+ * must never call it.
  */
-function deps(fastify: FastifyInstance) {
-  return { fastify, shutdownTelemetry: async () => {}, prisma: { $disconnect: disconnect } };
+function deps(
+  fastify: FastifyInstance,
+  prisma = { $disconnect: disconnect } as unknown as PrismaClient // only `$disconnect` is watched
+) {
+  return { fastify, shutdownTelemetry: async () => {}, prisma };
 }
 
 /** A bare server, closed after the test if the test did not. */
@@ -81,6 +90,7 @@ afterEach(async () => {
   releases.splice(0).forEach(release => release());
   await Promise.all(apps.splice(0).map(app => app.close()));
   disconnect.mockClear();
+  dropCalendarNotificationBuffer();
   resetShutdownForTests();
 });
 
@@ -437,5 +447,54 @@ describe('closeAll: requests (real HTTP)', () => {
     expect(stillRunning()).not.toEqual([]);
     download.abort();
     endStreams();
+  });
+});
+
+describe('closeAll: calendar notices', () => {
+  it('sends a notice produced during the drain', async () => {
+    const { prisma, sent } = noticePrisma();
+    const app = bareApp();
+    registerCalendarNotificationBuffer(app, prisma);
+    runInBackground('calendar-notifications', async () => {
+      await delay(100);
+      await notify(prisma, 'cal-late');
+    });
+
+    const clean = await closeAll(deps(app, prisma));
+
+    expect(clean).toBe(true);
+    expect(sent).toEqual(['cal-late']);
+  });
+
+  it('a send held past the flush deadline ends the shutdown unclean, named in flight in one warn', async () => {
+    const logLines: string[] = [];
+    const { prisma, hold } = noticePrisma();
+    const app = bareApp(logLines);
+    registerCalendarNotificationBuffer(app, prisma);
+    await notify(prisma, 'cal-held');
+    hold('cal-held');
+    const started = Date.now();
+
+    const clean = await closeAll(deps(app, prisma));
+
+    expect(clean).toBe(false);
+    expect(Date.now() - started).toBeLessThan(FLUSH_MS + 1_000);
+    const named = logLines.filter(line => line.includes('cal-held'));
+    expect(named).toHaveLength(1);
+    expect(named[0]).toContain('"inFlight":["cal-held"]');
+  }, 10_000);
+
+  it('sends nothing while a restore runs, and names the buffer unsent', async () => {
+    const logLines: string[] = [];
+    const { prisma, sent } = noticePrisma();
+    const app = bareApp(logLines);
+    await notify(prisma, 'cal-restored');
+    releases.push(await claimRestore());
+
+    const clean = await closeAll(deps(app, prisma));
+
+    expect(clean).toBe(false);
+    expect(sent).toEqual([]);
+    expect(logLines.filter(line => line.includes('"buffered":["cal-restored"]'))).toHaveLength(1);
   });
 });

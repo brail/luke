@@ -9,8 +9,10 @@
  *    Fastify's own close waits for the connections; requests drain;
  * 3. what still runs (`stillRunning`) is polled until nothing runs or `T0 + 3.5 s`;
  * 4. drained — the close resolved and nothing runs — or the deadline, logged once with what was left;
- *    then telemetry within 2 s, and the exit: 0 after a drained signal shutdown, 1 otherwise.
- * 5.5 s in all, inside the 10 s `docker stop` waits before it kills.
+ *    then the calendar notices still buffered are sent until `T0 + 4.5 s`, what was not confirmed sent
+ *    logged once (owner decision on #347: not persisted); then telemetry within 2 s, and the exit: 0
+ *    after a drained signal shutdown whose notice flush ended in time, 1 otherwise.
+ * 6.5 s in all, inside the 10 s `docker stop` waits before it kills.
  *
  * It never disconnects Prisma nor closes the NAV pool: work still running at the deadline is cut by
  * the exit like a hard stop, and Postgres rolls back what it left open, while no work can meet a
@@ -21,22 +23,29 @@
 
 import { setTimeout as delay } from 'timers/promises';
 
+import type { PrismaClient } from '@luke/db';
+
 import { sseChecksRunning } from '../routes/sse';
 
-import { beginShutdownRefusals, claimsSnapshot, resetShutdownRefusalsForTests } from './backup/exclusion';
+import { beginShutdownRefusals, claimsSnapshot, resetShutdownRefusalsForTests, tryClaimWork } from './backup/exclusion';
 import { closeConnectionsAfterResponses, inFlight, resetConnectionClosingForTests } from './inFlightWrites';
 import { stopWriteBackRetry, writeBackRetryRunning } from './maintenanceMode';
 import { navPoolUsers } from './navPoolGate';
+import { flushAllCalendarNotifications } from './notifications';
 
 import type { FastifyInstance } from 'fastify';
 
 /** How long the shutdown waits, from its start, for the server close and the work still running. */
 const DRAIN_MS = 3_500;
+/** Until when, from the start of the shutdown, the buffered calendar notices are sent. */
+const FLUSH_MS = 4_500;
 const POLL_MS = 25;
 const TELEMETRY_TIMEOUT_MS = 2_000;
 
 export interface GracefulShutdownDeps {
   fastify: FastifyInstance;
+  /** The client the buffered calendar notices are sent with; never disconnected here. */
+  prisma: PrismaClient;
   /** Stops the in-memory stores' cleanup intervals before the server closes. */
   stopStores: () => void;
   /** Flushes telemetry; must not throw. */
@@ -78,8 +87,9 @@ export function stillRunning(): string[] {
   return counts.filter(([, count]) => count > 0).map(([what, count]) => `${what} ×${count}`);
 }
 
-async function runShutdown({ fastify, shutdownTelemetry }: Omit<GracefulShutdownDeps, 'stopStores'>): Promise<boolean> {
-  const drainUntil = Date.now() + DRAIN_MS;
+async function runShutdown({ fastify, prisma, shutdownTelemetry }: Omit<GracefulShutdownDeps, 'stopStores'>): Promise<boolean> {
+  const started = Date.now();
+  const drainUntil = started + DRAIN_MS;
   beginShutdown();
   let closed = false;
   let closeFailed = false;
@@ -101,14 +111,24 @@ async function runShutdown({ fastify, shutdownTelemetry }: Omit<GracefulShutdown
       'Shutdown deadline reached: what still runs is cut by the exit'
     );
   }
+  // A notice still being produced at the deadline is named by the warn above (`calendar-notifications`).
+  // Refused while a restore runs: its database is not written, and the buffer is reported unsent (#311).
+  const claim = tryClaimWork('calendar-notifications');
+  const refused = typeof claim === 'string';
+  const notices = await flushAllCalendarNotifications(prisma, fastify.log, refused ? 0 : started + FLUSH_MS);
+  if (!refused) claim();
+  const flushCut = notices.buffered.length + notices.inFlight.length > 0;
+  if (flushCut || notices.failed.length > 0) {
+    fastify.log.warn({ notices }, 'Shutdown: calendar notices not confirmed sent');
+  }
   await Promise.race([shutdownTelemetry(), timeout(TELEMETRY_TIMEOUT_MS, 'telemetry shutdown')])
     .catch(err => fastify.log.error({ err }, 'Error during telemetry shutdown'));
-  return drained && !fatalSeen;
+  return drained && !flushCut && !fatalSeen;
 }
 
 /**
  * Runs the shutdown once (a second call joins the first), then telemetry; true if it drained in time
- * with no failed close and no fatal error.
+ * with no failed close, its notice flush ended in time, and no fatal error.
  */
 export function closeAll(deps: Omit<GracefulShutdownDeps, 'stopStores'>): Promise<boolean> {
   shutdown ??= runShutdown(deps);

@@ -191,7 +191,7 @@ describe('withSchedulerLock at shutdown and on a skip (#347)', () => {
     await vi.waitFor(() => expect(finish).toBeDefined());
 
     const started = Date.now();
-    const closing = closeAll({ fastify: Fastify({ logger: false }), shutdownTelemetry: async () => {} });
+    const closing = closeAll({ fastify: Fastify({ logger: false }), prisma: testPrisma, shutdownTelemetry: async () => {} });
     setTimeout(() => finish(), 300);
 
     await expect(closing).resolves.toBe(true);

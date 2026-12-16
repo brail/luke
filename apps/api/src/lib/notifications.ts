@@ -1,4 +1,6 @@
 
+import { setTimeout as delay } from 'timers/promises';
+
 import { CATEGORY_LEVEL_EVENT_KEY, calendarLink, fullName, type CalendarChangeKey, type CalendarEventKey } from '@luke/core';
 import type { PrismaClient, NotificationCategory, Prisma } from '@luke/db';
 
@@ -148,7 +150,8 @@ export async function writeNotifications(
 
 // ─── Aggregation buffer for calendar notifications ─────────────────────────────
 
-const CALENDAR_BUFFER_WINDOW_MS = 3 * 60 * 1000;
+/** How long an entry collects changes before the periodic flush sends it. */
+export const CALENDAR_BUFFER_WINDOW_MS = 3 * 60 * 1000;
 
 /** One `notifyCalendarChange` call held in a buffer entry. */
 interface BufferedChange {
@@ -315,43 +318,90 @@ async function flushCalendarEntry(prisma: PrismaClient, entry: CalendarBufferEnt
 
 type Logger = { error: (obj: unknown, msg?: string) => void };
 
-async function drainCalendarEntries(prisma: PrismaClient, entries: CalendarBufferEntry[], log: Logger, context = ''): Promise<void> {
-  for (const entry of entries) {
-    try {
-      await flushCalendarEntry(prisma, entry);
-    } catch (err) {
-      log.error({ err }, `Failed to flush aggregated calendar notification${context}`);
+/**
+ * Entries out of the buffer whose send has not settled. With the buffer, it makes each entry owned
+ * once: in the buffer, or by the one sender that took it out (`takeEntry`) until its send settles.
+ */
+const calendarInFlight = new Set<CalendarBufferEntry>();
+
+/** How often the shutdown flush checks on sends it does not own. */
+const FLUSH_POLL_MS = 25;
+
+/** The calendar an entry is reported by. */
+function calendarOf(entry: CalendarBufferEntry): string {
+  return entry.calendarId ?? 'none';
+}
+
+/** Takes the first entry `pick` accepts out of the buffer: the caller owns it from now on. */
+function takeEntry(pick: (entry: CalendarBufferEntry) => boolean): CalendarBufferEntry | undefined {
+  for (const [key, entry] of calendarBuffer) {
+    if (pick(entry)) {
+      calendarBuffer.delete(key);
+      return entry;
     }
+  }
+  return undefined;
+}
+
+/** Sends an entry taken out of the buffer; a failure is logged with its calendar and added to `failed`. */
+async function sendEntry(prisma: PrismaClient, entry: CalendarBufferEntry, log: Logger, failed?: string[]): Promise<void> {
+  calendarInFlight.add(entry);
+  try {
+    await flushCalendarEntry(prisma, entry);
+  } catch (err) {
+    log.error({ err, calendarId: entry.calendarId }, 'Failed to flush aggregated calendar notification');
+    failed?.push(calendarOf(entry));
+  } finally {
+    calendarInFlight.delete(entry);
   }
 }
 
 /**
- * Flushes all buffered calendar-notification entries whose buffer window has elapsed.
- * Each due entry is removed from the buffer *before* it is sent, so a new call for the
- * same (actorId, calendarId) pair arriving mid-flush starts a fresh entry/window instead
- * of being merged into one that is already being sent.
+ * Flushes, one at a time, the buffered entries whose window has elapsed. Each is taken out of the
+ * buffer when its own send starts, so a call for the same (actorId, calendarId) arriving meanwhile
+ * opens a fresh entry and window, and the shutdown flush can still take those not yet started.
  */
 export async function flushDueCalendarNotifications(prisma: PrismaClient, log: Logger): Promise<void> {
-  const now = Date.now();
-  const due: CalendarBufferEntry[] = [];
-  for (const [key, entry] of calendarBuffer) {
-    if (now - entry.firstCallAt >= CALENDAR_BUFFER_WINDOW_MS) {
-      calendarBuffer.delete(key);
-      due.push(entry);
-    }
-  }
-  await drainCalendarEntries(prisma, due, log);
+  const due = (entry: CalendarBufferEntry) => Date.now() - entry.firstCallAt >= CALENDAR_BUFFER_WINDOW_MS;
+  for (let entry = takeEntry(due); entry; entry = takeEntry(due)) await sendEntry(prisma, entry, log);
+}
+
+/** What the shutdown flush could not confirm sent, by calendar. */
+interface CalendarFlushReport {
+  /** Still in the buffer: never sent. */
+  buffered: string[];
+  /** Sending when the flush ended, by it or by the periodic flush: maybe written. */
+  inFlight: string[];
+  /** Sends of this flush that failed. */
+  failed: string[];
 }
 
 /**
- * Forces an immediate flush of the entire calendar-notification buffer, regardless of
- * window elapsed. Used on graceful shutdown (`onClose`) to avoid losing buffered
- * notifications that haven't reached their normal flush time yet.
+ * The shutdown's flush: sends every buffered entry, whatever its window, one at a time, and waits
+ * for sends the periodic flush started, until `until` (by default, until all have settled). Answers
+ * what it could not confirm sent at its end.
  */
-export async function flushAllCalendarNotifications(prisma: PrismaClient, log: Logger): Promise<void> {
-  const entries = [...calendarBuffer.values()];
-  calendarBuffer.clear();
-  await drainCalendarEntries(prisma, entries, log, ' on shutdown');
+export async function flushAllCalendarNotifications(
+  prisma: PrismaClient,
+  log: Logger,
+  until = Infinity
+): Promise<CalendarFlushReport> {
+  const failed: string[] = [];
+  let own: Promise<void> | null = null;
+  while (Date.now() < until) {
+    if (!own) {
+      const entry = takeEntry(() => true);
+      if (entry) own = sendEntry(prisma, entry, log, failed).finally(() => (own = null));
+      else if (calendarInFlight.size === 0) break;
+    }
+    const tick = delay(FLUSH_POLL_MS, undefined, { ref: false });
+    await (own ? Promise.race([own, tick]) : tick);
+  }
+  return {
+    buffered: [...calendarBuffer.values()].map(calendarOf),
+    inFlight: [...calendarInFlight].map(calendarOf),
+    failed,
+  };
 }
 
 // ─── Dedup helper for periodic scheduler notifications ────────────────────────
