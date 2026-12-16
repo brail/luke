@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { closePool, getPool, navConnectionChanged } from '../client.js';
+import { closePool, getPool, navConnectionChanged, testNavConnection } from '../client.js';
 
 import type { NavDbConfig } from '../config.js';
 
@@ -51,6 +51,21 @@ describe('getPool', () => {
     expect(pools).toHaveLength(2);
     expect(pools[0]!.close).toHaveBeenCalled();
     expect(pools[1]!.options).toMatchObject({ options: expect.objectContaining({ readOnlyIntent: false }) });
+  });
+});
+
+describe('the connection settings', () => {
+  beforeEach(async () => {
+    await closePool();
+    pools.length = 0;
+  });
+
+  it('ask for an encrypted connection, for the sync pool and the connection test alike', async () => {
+    await getPool(config);
+    await testNavConnection(config);
+
+    expect(pools).toHaveLength(2);
+    for (const pool of pools) expect(pool.options).toMatchObject({ options: expect.objectContaining({ encrypt: true }) });
   });
 });
 

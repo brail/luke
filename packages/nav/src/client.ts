@@ -38,7 +38,7 @@ async function openPool(
     password: config.password,
     ...extra,
     options: {
-      encrypt: false,
+      encrypt: true,
       trustServerCertificate: true,
       readOnlyIntent: config.readOnly,
       ...options,
