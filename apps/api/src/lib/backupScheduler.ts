@@ -15,7 +15,8 @@
  * Every tick — independently of whether scheduling is enabled — also:
  * - Reaps backups stuck in `RUNNING`/`PENDING` (the process that ran them crashed mid-job):
  *   marks them `FAILED` after `STUCK_JOB_THRESHOLD_MS` with no progress, so they don't linger
- *   forever and are picked up by the pruning pass below on a later tick.
+ *   forever and are picked up by the pruning pass below on a later tick. The start marks every
+ *   such record `FAILED` at once (`failInterruptedBackups` in `server.ts`); this is the backstop.
  * - Prunes retention: deletes `COMPLETED` backups (blob + sidecar + record) past their
  *   `expiresAt`, always keeping at least `backup.retentionMinCount` of the most recent ones —
  *   the one category with genuine safety-net value, hence the floor. `FAILED` backups past
@@ -98,23 +99,36 @@ async function skipScheduledBackup(
   })).catch(e => log.error({ err: e }, 'Failed to notify admins of a skipped scheduled backup'));
 }
 
-/** Marks backups abandoned in RUNNING/PENDING as FAILED, so a crashed job doesn't linger forever. */
-async function reapStuckBackups(prisma: PrismaClient, log: FastifyInstance['log']): Promise<void> {
-  const cutoff = new Date(Date.now() - STUCK_JOB_THRESHOLD_MS);
-  const { count } = await prisma.backupRecord.updateMany({
-    where: { status: { in: ['RUNNING', 'PENDING'] }, startedAt: { lt: cutoff } },
-    data: {
-      status: 'FAILED',
-      errorMessage: 'Job abbandonato: nessun aggiornamento di stato da oltre 2 ore (processo probabilmente terminato in modo anomalo)',
-    },
-  });
-  if (count > 0) log.warn({ count }, 'Backup retention: stuck jobs marked as failed');
+/**
+ * Marks the backup records left in `RUNNING`/`PENDING` as `FAILED`: those started before
+ * `startedBefore` when given (the tick's reaper), every one otherwise (the start: one API replica,
+ * ADR-011, so none of them still runs). Never throws: a failure is logged, and the next tick tries again.
+ */
+export async function failInterruptedBackups(
+  prisma: PrismaClient,
+  log: FastifyInstance['log'],
+  startedBefore?: Date
+): Promise<void> {
+  try {
+    const { count } = await prisma.backupRecord.updateMany({
+      where: { status: { in: ['RUNNING', 'PENDING'] }, startedAt: startedBefore ? { lt: startedBefore } : undefined },
+      data: {
+        status: 'FAILED',
+        errorMessage: startedBefore
+          ? 'Job abbandonato: nessun aggiornamento di stato da oltre 2 ore (processo probabilmente terminato in modo anomalo)'
+          : 'Job interrotto da un riavvio del server',
+      },
+    });
+    if (count > 0) log.warn({ count, atStart: !startedBefore }, 'Backup records: interrupted jobs marked as failed');
+  } catch (err) {
+    log.error({ err }, 'Backup records: interrupted jobs not marked as failed');
+  }
 }
 
 /**
  * Retention floor per terminal `BackupStatus` — how many of the most recent expired-eligible
  * backups of that status to always keep; `null` means the status isn't eligible for this
- * expiry-based pruning at all. `PENDING`/`RUNNING` are transient, not terminal — `reapStuckBackups`
+ * expiry-based pruning at all. `PENDING`/`RUNNING` are transient, not terminal — `failInterruptedBackups`
  * handles those. A `Record` over the *full* enum, not just the statuses handled today, so a future
  * `BackupStatus` addition fails to typecheck here until it's given an explicit floor — it can't
  * silently fall through unreaped.
@@ -129,9 +143,8 @@ function retentionFloorByStatus(retentionMinCount: number): Record<BackupStatus,
 }
 
 /**
- * Deletes backups past their `expiresAt`, per-status floor from `retentionFloorByStatus`. Blob+
- * sidecar deletion is skipped for records with no `filename` (FAILED ones never reach COMPLETED,
- * so nothing was ever uploaded).
+ * Deletes backups past their `expiresAt`, per-status floor from `retentionFloorByStatus`, each with
+ * its blob and sidecar: a `FAILED` one too, since the upload precedes the final status write.
  */
 async function pruneExpiredBackups(
   prisma: PrismaClient,
@@ -146,7 +159,7 @@ async function pruneExpiredBackups(
       prisma.backupRecord.findMany({
         where: { status, expiresAt: { lt: new Date() } },
         orderBy: { createdAt: 'desc' },
-        select: { id: true, filename: true },
+        select: { id: true },
         skip: floors[status]!,
       })
     )
@@ -159,7 +172,7 @@ async function pruneExpiredBackups(
   const results = await Promise.allSettled(toDelete.map(async backup => {
     // Storage delete failures abort this one record (not caught here) — the row survives
     // for a retry next tick, rather than silently orphaning its blob in storage forever.
-    if (backup.filename) await deleteBackupBlob(provider, backup.id);
+    await deleteBackupBlob(provider, backup.id);
     await prisma.backupRecord.delete({ where: { id: backup.id } });
   }));
 
@@ -191,7 +204,7 @@ export async function runTick(prisma: PrismaClient, log: FastifyInstance['log'])
       else await runScheduledBackup(prisma, log, config.scope, config.notifyOnFailure);
     }
   }
-  await reapStuckBackups(prisma, log);
+  await failInterruptedBackups(prisma, log, new Date(Date.now() - STUCK_JOB_THRESHOLD_MS));
   await pruneExpiredBackups(prisma, log, config.retentionMinCount);
 }
 

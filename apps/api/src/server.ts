@@ -31,7 +31,7 @@ import { registerDerivativeScheduler } from './lib/assets/derivativeWorker';
 import { sweepBackupLeftovers } from './lib/backup/backupLeftovers';
 import { tryClaimWork } from './lib/backup/exclusion';
 import { recoverInterruptedRestore } from './lib/backup/restoreRecovery';
-import { registerBackupScheduler } from './lib/backupScheduler';
+import { failInterruptedBackups, registerBackupScheduler } from './lib/backupScheduler';
 import { registerCalendarDigestScheduler } from './lib/calendarDigestScheduler';
 import { registerCalendarNotificationBuffer } from './lib/calendarNotificationBuffer';
 import { getConfig, validateCriticalConfig } from './lib/configManager';
@@ -422,6 +422,9 @@ const start = async () => {
     await recoverInterruptedRestore(prisma, fastify.log);
     // Then what interrupted backup work left on disk and in temporary databases (#311).
     await sweepBackupLeftovers(fastify.log);
+    // And the backup records it left running, the recovered inventory's included (#347): before the
+    // schedulers start any.
+    await failInterruptedBackups(prisma, fastify.log);
     // The instant the last restore ended every session at, after a pending tail completed above.
     await loadSessionsNotBefore(prisma, fastify.log);
 

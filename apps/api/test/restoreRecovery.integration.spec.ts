@@ -11,6 +11,7 @@
 import { randomUUID } from 'crypto';
 import { access, chmod, mkdir, readFile, writeFile } from 'fs/promises';
 import { dirname, join } from 'path';
+import { Readable } from 'stream';
 
 import Fastify from 'fastify';
 import pino from 'pino';
@@ -21,6 +22,7 @@ import type { PrismaClient } from '@luke/db';
 
 import { AUDIT_STAGE_PREFIX, newAuditStageSchema } from '../src/lib/backup/auditStage';
 import { sweepBackupLeftovers } from '../src/lib/backup/backupLeftovers';
+import { backupBlobKey, backupMetaKey } from '../src/lib/backup/dumpPipeline';
 import { bridgeDatabaseName } from '../src/lib/backup/migrationBridge';
 import { RESTORE_STAGING_DATABASE } from '../src/lib/backup/nonProductionRestore';
 import * as pgConnection from '../src/lib/backup/pgConnection';
@@ -37,14 +39,17 @@ import {
 import { dropAuditStage, stashPreservedTables } from '../src/lib/backup/restorePipeline';
 import { recoverInterruptedRestore } from '../src/lib/backup/restoreRecovery';
 import { lukeDataDir, TEMP_ROOTS, tempRoot } from '../src/lib/backup/workDirs';
+import { failInterruptedBackups, runTick } from '../src/lib/backupScheduler';
 import { getConfig } from '../src/lib/configManager';
 import { DEFAULT_STATE, getMaintenanceState, restoreLockdownHeld, writeBackRestoreLockdown, writeMaintenanceState } from '../src/lib/maintenanceMode';
 import * as notifications from '../src/lib/notifications';
 import { storagePlugin } from '../src/plugins/storageUpload';
-import { getStorageProvider } from '../src/storage';
+import { getStorageProvider, resetStorageProvider } from '../src/storage';
 
 import { createCallerAs, createCallerWithSession, createTestUser, setupTestDb, signedInAfterRestore } from './helpers';
+import { createSilentLogger } from './helpers/logger';
 import { databaseExists } from './helpers/pgTools';
+import { seedLocalStorageConfig } from './helpers/storageTestHelper';
 
 const log = pino({ level: 'silent' });
 let prisma: PrismaClient;
@@ -362,5 +367,90 @@ describe('start sweep of what interrupted backup work left', () => {
     const drop = spyDrops('none');
     await sweepBackupLeftovers(log);
     expect(drop).not.toHaveBeenCalled();
+  });
+});
+
+describe('start sweep of interrupted backup records (#347)', () => {
+  /** A backup record in `status`, started now. */
+  const record = (status: 'PENDING' | 'RUNNING' | 'COMPLETED' | 'FAILED', trigger: 'MANUAL' | 'SCHEDULED' | 'MIGRATED' | 'PRE_MIGRATION_SAFETY', errorMessage?: string) =>
+    prisma.backupRecord.create({ data: { filename: `${randomUUID()}.lukebak`, scope: 'DB', trigger, status, errorMessage } });
+  const read = (id: string) => prisma.backupRecord.findUniqueOrThrow({ where: { id } });
+
+  it('fails every PENDING and RUNNING record, whatever its age and trigger, and leaves the finished ones', async () => {
+    const left = await Promise.all([
+      record('PENDING', 'MANUAL'),
+      record('RUNNING', 'SCHEDULED'),
+      record('RUNNING', 'MIGRATED'),
+      record('PENDING', 'PRE_MIGRATION_SAFETY'),
+    ]);
+    const completed = await record('COMPLETED', 'MANUAL');
+    const failed = await record('FAILED', 'MANUAL', 'earlier failure');
+
+    await failInterruptedBackups(prisma, log);
+
+    for (const { id } of left) {
+      expect(await read(id)).toMatchObject({ status: 'FAILED', errorMessage: expect.stringContaining('riavvio') });
+    }
+    expect(await read(completed.id)).toMatchObject({ status: 'COMPLETED', errorMessage: null });
+    expect(await read(failed.id)).toMatchObject({ status: 'FAILED', errorMessage: 'earlier failure' });
+  });
+
+  it('fails a RUNNING record the recovered inventory brings back, run after the recovery as the start does', async () => {
+    const running = await record('RUNNING', 'MANUAL');
+    await tailPending(); // the stash holds the running record
+    await prisma.backupRecord.delete({ where: { id: running.id } }); // the snapshot did not
+    await restart();
+    expect(await read(running.id)).toMatchObject({ status: 'RUNNING' });
+
+    await failInterruptedBackups(prisma, log);
+
+    expect(await read(running.id)).toMatchObject({ status: 'FAILED' });
+  });
+
+  it('logs a failed sweep and lets the start go on', async () => {
+    const error = vi.fn();
+    const broken = { backupRecord: { updateMany: vi.fn(async () => { throw new Error('database unreachable'); }) } } as unknown as PrismaClient; // the sweep calls only this
+    const logger = { ...createSilentLogger(), error };
+
+    await expect(failInterruptedBackups(broken, logger)).resolves.toBeUndefined();
+    expect(error).toHaveBeenCalledWith(expect.objectContaining({ err: expect.any(Error) }), expect.any(String));
+  });
+
+  describe('the file an interrupted job may have uploaded goes with its record', () => {
+    /** A record an interruption failed, expired, with its blob and sidecar already in storage. */
+    async function interruptedWithFile() {
+      await seedLocalStorageConfig(prisma, join(lukeDataDir(), 'storage'));
+      const { id } = await prisma.backupRecord.create({
+        data: { filename: '', scope: 'DB', trigger: 'MANUAL', status: 'FAILED', expiresAt: new Date(Date.now() - 60_000) },
+      });
+      const provider = await getStorageProvider(prisma);
+      for (const key of [backupBlobKey(id), backupMetaKey(id)]) {
+        const data = Buffer.from('backup data');
+        await provider.put({ bucket: 'backups', key, originalName: key, contentType: 'application/octet-stream', size: data.length, stream: Readable.from(data), bypassSizeLimit: true });
+      }
+      const keys = async () => (await provider.list({ bucket: 'backups' })).items.map(item => item.key).filter(key => key.includes(id));
+      expect(await keys()).toHaveLength(2);
+      return { id, keys };
+    }
+
+    afterEach(() => resetStorageProvider());
+
+    it('by retention', async () => {
+      const { id, keys } = await interruptedWithFile();
+
+      await runTick(prisma, log);
+
+      expect(await prisma.backupRecord.count({ where: { id } })).toBe(0);
+      expect(await keys()).toEqual([]);
+    });
+
+    it('by an administrator deleting it', async () => {
+      const { id, keys } = await interruptedWithFile();
+
+      await (await createCallerAs('admin')).maintenance.backup.delete({ id });
+
+      expect(await prisma.backupRecord.count({ where: { id } })).toBe(0);
+      expect(await keys()).toEqual([]);
+    });
   });
 });

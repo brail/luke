@@ -535,13 +535,12 @@ export const backupRouter = router({
         const record = await ctx.prisma.backupRecord.findUnique({ where: { id: input.id } });
         if (!record) throw new TRPCError({ code: 'NOT_FOUND', message: 'Backup non trovato' });
 
-        if (record.filename) {
-          const provider = await getStorageProvider(ctx.prisma);
-          await deleteBackupBlob(provider, record.id).catch((err: unknown) => {
-            // Best-effort: the row goes anyway; the file stays in storage, unlisted.
-            ctx.logger.warn({ err, backupId: record.id }, 'Backup delete: file not removed from storage');
-          });
-        }
+        // By id, whatever `filename` says: a job cut before it completed may have uploaded its file.
+        const provider = await getStorageProvider(ctx.prisma);
+        await deleteBackupBlob(provider, record.id).catch((err: unknown) => {
+          // Best-effort: the row goes anyway; the file stays in storage, unlisted.
+          ctx.logger.warn({ err, backupId: record.id }, 'Backup delete: file not removed from storage');
+        });
         await ctx.prisma.backupRecord.delete({ where: { id: input.id } });
 
         await logAudit(ctx, {
