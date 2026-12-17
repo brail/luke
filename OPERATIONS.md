@@ -540,11 +540,16 @@ complete (`luke_bridge_…`) and a non-production restore's staging database (`l
 A removal that fails is logged with what to remove by hand.
 
 It then marks `FAILED` every backup record still `PENDING` or `RUNNING`, whatever its age: with one
-API replica none of them still runs (#347). The scheduler's two-hour reaper stays as the backstop. A
-`FAILED` record does not prove there is no file: the upload and its sidecar come before the final
-status write. Such a file goes with its record, when the retention deletes an expired one or an
-administrator deletes it (`Manutenzione` → `Backup & Restore`); safety snapshots never expire, so
-theirs stays until deleted there.
+API replica none of them still runs (#347). While the API runs, the hourly backup tick does the same
+for a record no backup work in the process owns any more, and never touches one still running
+however long it takes; a `COMPLETED` or `FAILED` record keeps that state (#349). A scheduled run
+that failed or was interrupted is tried again at the next tick, up to three attempts per daily slot,
+and is reported like any other scheduled failure when `Notifica admin su fallimento` is on
+(`Backup automatici`). A backup still running cannot be deleted. A `FAILED` record does not prove
+there is no file: the upload and its sidecar come before the final status write. Such a file goes
+with its record, when the retention deletes an expired one or an administrator deletes it
+(`Manutenzione` → `Backup & Restore`); safety snapshots never expire, so theirs stays until deleted
+there.
 
 ---
 

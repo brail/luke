@@ -57,11 +57,11 @@ async function encryptedArchive() {
   return { bytes: await bytes, ivHex: iv.toString('hex'), authTagHex: cipher.getAuthTag().toString('hex') };
 }
 
-/** A client whose `backupRecord.update` only records its calls. */
+/** A client whose `backupRecord.updateMany` only records its calls, each touching the record. */
 function prismaRecordingUpdates() {
-  const update = vi.fn(async () => ({}));
+  const updateMany = vi.fn(async () => ({ count: 1 }));
   // Only the call the backup job makes; the rest of the client is never touched.
-  return { prisma: { backupRecord: { update } } as unknown as PrismaClient, update };
+  return { prisma: { backupRecord: { updateMany } } as unknown as PrismaClient, updateMany };
 }
 
 describe('stageBackupArchive', () => {
@@ -86,7 +86,7 @@ describe('stageBackupArchive', () => {
 
 describe('runBackupJob', () => {
   it('fails the job when the upload breaks while a tar entry is being written', async () => {
-    const { prisma, update } = prismaRecordingUpdates();
+    const { prisma, updateMany } = prismaRecordingUpdates();
     vi.mocked(getStorageProvider).mockResolvedValue(partialProvider({
       put: async ({ stream }: { stream: Readable }) => {
         for await (const _chunk of stream) stream.destroy(new Error('upload failed'));
@@ -95,11 +95,11 @@ describe('runBackupJob', () => {
 
     await runBackupJob({ prisma, backupId: `test-${randomBytes(4).toString('hex')}`, scope: 'DB', logger, sourceConnection: SOURCE });
 
-    expect(update).toHaveBeenLastCalledWith(expect.objectContaining({ data: expect.objectContaining({ status: 'FAILED' }) }));
+    expect(updateMany).toHaveBeenLastCalledWith(expect.objectContaining({ data: expect.objectContaining({ status: 'FAILED' }) }));
   });
 
   it('fails the job and closes the upload when a storage file cannot be read', async () => {
-    const { prisma, update } = prismaRecordingUpdates();
+    const { prisma, updateMany } = prismaRecordingUpdates();
     let uploaded: Readable | undefined;
     vi.mocked(getStorageProvider).mockResolvedValue(partialProvider({
       put: async ({ stream }: { stream: Readable }) => {
@@ -113,7 +113,7 @@ describe('runBackupJob', () => {
 
     await runBackupJob({ prisma, backupId: `test-${randomBytes(4).toString('hex')}`, scope: 'DB_AND_FILES', logger, sourceConnection: SOURCE });
 
-    expect(update).toHaveBeenLastCalledWith(expect.objectContaining({ data: expect.objectContaining({ status: 'FAILED' }) }));
+    expect(updateMany).toHaveBeenLastCalledWith(expect.objectContaining({ data: expect.objectContaining({ status: 'FAILED' }) }));
     expect(uploaded?.destroyed).toBe(true);
   });
 });

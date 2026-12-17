@@ -30,7 +30,7 @@ import { APPROVED_ADMIN_WHERE } from '../lib/approvedUsers';
 import { logAudit, type AuditParams } from '../lib/auditLog';
 import { newAuditStageSchema } from '../lib/backup/auditStage';
 import { unwrapDek, wrapDekWithPassphrase } from '../lib/backup/crypto';
-import { createPendingBackupRecord, deleteBackupBlob, runBackupJob } from '../lib/backup/dumpPipeline';
+import { createPendingBackupRecord, deleteBackupBlob, runBackupJob, UNFINISHED_BACKUP_STATUSES } from '../lib/backup/dumpPipeline';
 import { claimBackupWork, claimRestore } from '../lib/backup/exclusion';
 import { classifySchemaCompatibility, runMigrationBridgeJob } from '../lib/backup/migrationBridge';
 import { neutralizeStagedRestore, type NeutralizationReport } from '../lib/backup/nonProductionRestore';
@@ -400,10 +400,10 @@ export const backupRouter = router({
           trigger: 'MANUAL',
           createdById: ctx.session.user.id,
           label: input.label,
-        });
+        }, release);
 
         // Fire-and-forget: runBackupJob never throws, it captures every error in the record itself.
-        // nosemgrep: luke-detached-work -- backup work: claimed by claimBackupWork until it settles (a restore is refused meanwhile); backupScheduler reaps a stale record
+        // nosemgrep: luke-detached-work -- backup work: claimed by claimBackupWork until it settles (a restore is refused meanwhile), which owns its records
         void runBackupJob({
           prisma: ctx.prisma,
           backupId: record.id,
@@ -478,10 +478,10 @@ export const backupRouter = router({
           trigger: 'MIGRATED',
           createdById: ctx.session.user.id,
           sourceBackupId: target.id,
-        });
+        }, release);
 
         // Fire-and-forget: runMigrationBridgeJob never throws, it captures every error in the record itself.
-        // nosemgrep: luke-detached-work -- backup work: claimed by claimBackupWork until it settles (a restore is refused meanwhile); backupScheduler reaps a stale record
+        // nosemgrep: luke-detached-work -- backup work: claimed by claimBackupWork until it settles (a restore is refused meanwhile), which owns its records
         void runMigrationBridgeJob({
           prisma: ctx.prisma,
           migratedBackupId: migrated.id,
@@ -497,6 +497,7 @@ export const backupRouter = router({
           currentSchemaMigrationName: compat.currentSchemaMigrationName,
           createdById: ctx.session.user.id,
           logger: ctx.logger,
+          owner: release,
         })
           .finally(release)
           // The job records its own errors; a rejection left is one that could not be recorded.
@@ -534,6 +535,12 @@ export const backupRouter = router({
       try {
         const record = await ctx.prisma.backupRecord.findUnique({ where: { id: input.id } });
         if (!record) throw new TRPCError({ code: 'NOT_FOUND', message: 'Backup non trovato' });
+
+        // Only a record that has ended (#349): a running job would upload its file after the row is gone.
+        // `COMPLETED` and `FAILED` are final, so what was read holds to the end.
+        if (UNFINISHED_BACKUP_STATUSES.includes(record.status)) {
+          throw new TRPCError({ code: 'CONFLICT', message: 'Il backup è ancora in corso: riprova quando è terminato' });
+        }
 
         // By id, whatever `filename` says: a job cut before it completed may have uploaded its file.
         const provider = await getStorageProvider(ctx.prisma);
@@ -784,11 +791,12 @@ export const backupRouter = router({
 
             // Mandatory safety snapshot, taken closed: no other role's write reaches it or follows it
             // (maintenance roles' own writes are an accepted residual, #311).
+            // No owner: created and finished inside the restore, while the backup tick, its reaper, is refused.
             const safety = await createPendingBackupRecord(ctx.prisma, {
               scope: 'DB',
               trigger: 'PRE_RESTORE_SAFETY',
               createdById: ctx.session.user.id,
-            });
+            }, null);
             safetySnapshotId = safety.id;
             await runBackupJob({ prisma: ctx.prisma, backupId: safety.id, scope: 'DB', logger: ctx.logger });
             const safetyResult = await ctx.prisma.backupRecord.findUnique({

@@ -21,6 +21,10 @@
  * are still taken (work started by running work is waited for), and the shutdown reads them all
  * (`claimsSnapshot`) until they end or its budget runs out.
  *
+ * Backup records (#349): a backup-work claim owns the records its work creates (`BackupWorkClaim.own`),
+ * from before each row exists until the claim is released; the backup tick's reaper fails only the
+ * unfinished records no claim owns (`liveBackupRecords`).
+ *
  * In memory, not in the database: the restored database replaces any lock kept in it, and
  * production runs one API replica (ADR-011). A restart ends the guarded work together with its guard.
  * Check-and-set is synchronous, so two claims on the one event loop never both succeed.
@@ -36,6 +40,12 @@ import type { SchedulerName } from '../schedulerLock';
 
 /** Ends a claim; calling it again does nothing. */
 type Release = () => void;
+
+/**
+ * A share of backup work. `own(id)` makes a backup record live until the claim is released: the tick's
+ * reaper never fails a live record (#349). Call it before the record's row exists.
+ */
+export type BackupWorkClaim = Release & { own(id: string): void };
 
 /** Backup work refused because a restore runs. */
 export const RESTORE_RUNNING = 'Un ripristino è in corso: riprova quando è terminato';
@@ -85,6 +95,8 @@ const running = new Map<WorkKind, number>();
 /** Wakes a waiting restore once the last claim on other work ends. */
 let allWorkEnded: (() => void) | null = null;
 const keys = new Set<string>();
+/** The backup records the backup work holding a claim owns (`BackupWorkClaim.own`). */
+const liveRecords = new Set<string>();
 
 function once(release: () => void): Release {
   let released = false;
@@ -123,20 +135,37 @@ export function tryClaimWork(kind: WorkKind): Release | string {
  * temporary database), or answers `key.busy` while it is held. A restore asked while it is held is
  * refused at once.
  */
-export function tryClaimBackupWork(key?: { id: string; busy: string }): Release | string {
+export function tryClaimBackupWork(key?: { id: string; busy: string }): BackupWorkClaim | string {
   const refusal =
     restoreRefusal() ?? (shuttingDown ? BACKUP_SHUTTING_DOWN : null) ?? (key && keys.has(key.id) ? key.busy : null);
   if (refusal !== null) return refusal;
   backupWork++;
   if (key) keys.add(key.id);
-  return once(() => {
+  /** `null` once released. */
+  let owned: string[] | null = [];
+  const release = once(() => {
     backupWork--;
     if (key) keys.delete(key.id);
+    for (const id of owned ?? []) liveRecords.delete(id);
+    owned = null;
+  });
+  return Object.assign(release, {
+    own(id: string) {
+      // A released claim would keep the record live, never reaped, until the process ends.
+      if (owned === null) throw new Error('A released backup-work claim cannot own a record');
+      owned.push(id);
+      liveRecords.add(id);
+    },
   });
 }
 
+/** The backup records owned by backup work still running in this process (`BackupWorkClaim.own`). */
+export function liveBackupRecords(): ReadonlySet<string> {
+  return liveRecords;
+}
+
 /** `tryClaimBackupWork` for a procedure: refuses with `CONFLICT`, saying why. */
-export function claimBackupWork(key?: { id: string; busy: string }): Release {
+export function claimBackupWork(key?: { id: string; busy: string }): BackupWorkClaim {
   const claim = tryClaimBackupWork(key);
   if (typeof claim === 'string') throw new TRPCError({ code: 'CONFLICT', message: claim });
   return claim;

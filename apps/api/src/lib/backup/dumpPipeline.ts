@@ -16,7 +16,7 @@ import { pipeline } from 'stream/promises';
 import { createGzip } from 'zlib';
 
 import { APP_STORAGE_BUCKETS, type IStorageProvider } from '@luke/core';
-import type { BackupScope, BackupTrigger, PrismaClient } from '@luke/db';
+import type { BackupScope, BackupStatus, BackupTrigger, PrismaClient } from '@luke/db';
 
 import { getStorageProvider } from '../../storage';
 import { releaseIdentity } from '../appVersion';
@@ -29,11 +29,15 @@ import { createBackupCipher, generateDek, wrapDek } from './crypto';
 import { parseDatabaseUrl, runPgBinary } from './pgConnection';
 import { removeWorkDir, tempRoot } from './workDirs';
 
+import type { BackupWorkClaim } from './exclusion';
 import type { PgConnectionParts } from './pgConnection';
 import type { FastifyBaseLogger } from 'fastify';
 
 /** Matches both `ctx.logger` (router callers) and `fastify.log` (scheduler callers). */
 export type BackupLogger = FastifyBaseLogger;
+
+/** The states a backup record leaves; `COMPLETED` and `FAILED` are final: no write changes them (#349). */
+export const UNFINISHED_BACKUP_STATUSES: BackupStatus[] = ['PENDING', 'RUNNING'];
 
 /** Storage key of a backup's encrypted blob — the writer (here) and the deleter (router) must agree on this. */
 export function backupBlobKey(backupId: string): string {
@@ -168,6 +172,10 @@ export function computeBackupExpiresAt(retentionDays: number): Date {
  * (a restore, or a migration bridge run), not a routine backup — if an admin lowers
  * `backup.retentionDays` for cost/space reasons, that shouldn't silently shorten the window in
  * which the operation can still be undone. They're only ever removed by an explicit manual delete.
+ *
+ * `owner` is the backup work that runs the record: it owns the id before the row exists, so the tick's
+ * reaper never fails it while that work runs (#349). `null` only for the restore's safety snapshot,
+ * created and finished inside the restore, while the backup tick is refused.
  */
 export async function createPendingBackupRecord(
   prisma: PrismaClient,
@@ -178,15 +186,18 @@ export async function createPendingBackupRecord(
     label?: string;
     /** Set only by the migration bridge — the original backup this one was derived from. */
     sourceBackupId?: string;
-  }
+  },
+  owner: BackupWorkClaim | null
 ): Promise<{ id: string }> {
   const expiresAt = params.trigger === 'PRE_RESTORE_SAFETY' || params.trigger === 'PRE_MIGRATION_SAFETY'
     ? null
     : computeBackupExpiresAt(await getBackupRetentionDays(prisma));
 
+  const id = randomUUID();
+  owner?.own(id);
   return prisma.backupRecord.create({
     data: {
-      id: randomUUID(),
+      id,
       filename: '', // popolato da runBackupJob al completamento
       scope: params.scope,
       trigger: params.trigger,
@@ -215,16 +226,18 @@ export interface RunBackupJobParams {
 }
 
 /**
- * Records a job's failure on its row. Never throws: the row itself may be the source of the failure,
- * and the log is then the only record (#311).
+ * Records a job's failure on its row, if the row is not already `COMPLETED` or `FAILED`: those states
+ * are final (#349). Never throws: the row itself may be the source of the failure, and the log is
+ * then the only record (#311).
  */
 export async function markBackupFailed(prisma: PrismaClient, backupId: string, message: string, logger: BackupLogger): Promise<void> {
-  await prisma.backupRecord.update({
-    where: { id: backupId },
+  await prisma.backupRecord.updateMany({
+    where: { id: backupId, status: { in: UNFINISHED_BACKUP_STATUSES } },
     data: { status: 'FAILED', errorMessage: message.slice(0, 2000) },
-  }).catch((err: unknown) => {
-    logger.error({ backupId, err }, 'Backup: the failure could not be recorded on its row');
-  });
+  }).then(
+    ({ count }) => { if (count === 0) logger.warn({ backupId }, 'Backup: failure not recorded, the record had already ended'); },
+    (err: unknown) => { logger.error({ backupId, err }, 'Backup: the failure could not be recorded on its row'); },
+  );
 }
 
 /**
@@ -237,7 +250,15 @@ export async function runBackupJob(params: RunBackupJobParams): Promise<void> {
   const workDir = join(tempRoot('backup-tmp'), backupId);
 
   try {
-    await prisma.backupRecord.update({ where: { id: backupId }, data: { status: 'RUNNING' } });
+    // From `PENDING`, or `RUNNING` as the migration bridge hands its record over; never from a final state.
+    const { count } = await prisma.backupRecord.updateMany({
+      where: { id: backupId, status: { in: UNFINISHED_BACKUP_STATUSES } },
+      data: { status: 'RUNNING' },
+    });
+    if (count === 0) {
+      logger.warn({ backupId }, 'Backup: not run, the record had already ended');
+      return;
+    }
     await mkdir(workDir, { recursive: true, mode: 0o700 });
 
     const dumpPath = join(workDir, 'db.dump');
@@ -314,8 +335,9 @@ export async function runBackupJob(params: RunBackupJobParams): Promise<void> {
       stream: Readable.from(sidecarBuffer),
     });
 
-    await prisma.backupRecord.update({
-      where: { id: backupId },
+    // Only from `RUNNING`: a record failed meanwhile stays failed, and its file goes with it (#349).
+    const completed = await prisma.backupRecord.updateMany({
+      where: { id: backupId, status: 'RUNNING' },
       data: {
         status: 'COMPLETED',
         filename: blobKey,
@@ -330,6 +352,10 @@ export async function runBackupJob(params: RunBackupJobParams): Promise<void> {
         completedAt: new Date(),
       },
     });
+    if (completed.count === 0) {
+      logger.warn({ backupId }, 'Backup: finished, but the record had already ended: left as it was');
+      return;
+    }
 
     logger.info({ backupId, fileCount, sizeBytes: uploadResult.size }, 'Backup: completed');
   } catch (err) {

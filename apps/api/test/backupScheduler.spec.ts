@@ -10,6 +10,7 @@ import type { PrismaClient } from '@luke/db';
 
 import { latestBackupSlot, runTick } from '../src/lib/backupScheduler';
 
+import type { BackupWorkClaim } from '../src/lib/backup/exclusion';
 import type { FastifyInstance } from 'fastify';
 
 const m = vi.hoisted(() => ({
@@ -32,6 +33,7 @@ vi.mock('../src/lib/backup/dumpPipeline', () => ({
   createPendingBackupRecord: m.createPendingBackupRecord,
   runBackupJob: vi.fn(async () => undefined),
   deleteBackupBlob: vi.fn(),
+  UNFINISHED_BACKUP_STATUSES: ['PENDING', 'RUNNING'],
 }));
 vi.mock('../src/storage', () => ({ getStorageProvider: vi.fn() }));
 
@@ -73,15 +75,15 @@ describe('latestBackupSlot', () => {
  */
 describe('runTick with an invalid stored scope', () => {
   const backupRecord = {
-    findFirst: vi.fn(async () => null),
     findUnique: vi.fn(async () => ({ status: 'COMPLETED', errorMessage: null })),
-    updateMany: vi.fn(async () => ({ count: 0 })),
     findMany: vi.fn(async () => []),
   };
   // Only the table the tick touches: the scheduler's other reads are mocked above.
   const prisma = { backupRecord } as unknown as PrismaClient;
   // A logger whose calls the test can read.
   const log = { info: vi.fn(), warn: vi.fn(), error: vi.fn() } as unknown as FastifyInstance['log'];
+  // The tick's backup work, owning the record it creates.
+  const owner: BackupWorkClaim = Object.assign(() => {}, { own: vi.fn() });
   const settings = (scope: string | null, notifyOnFailure = true) => ({
     enabled: true, dailyTime: '03:00', retentionDays: 30, retentionMinCount: 3, notifyOnFailure,
     scope,
@@ -93,19 +95,20 @@ describe('runTick with an invalid stored scope', () => {
 
   it('skips the scheduled backup, warns the admins, and still reaps and prunes', async () => {
     m.settings = settings(null);
-    await runTick(prisma, log);
+    await runTick(prisma, log, owner);
 
     expect(m.createPendingBackupRecord).not.toHaveBeenCalled();
     expect(m.notifyAdmins).toHaveBeenCalledWith(prisma, expect.objectContaining({ title: 'Backup pianificato non eseguito' }));
     // Not the failure's key: a real failure right after the fix must still be reported.
     expect(m.notifyDeduped).toHaveBeenCalledWith(prisma, 'backup-schedule:invalid-scope', expect.any(Number), expect.any(Function));
-    expect(backupRecord.updateMany).toHaveBeenCalled();
-    expect(backupRecord.findMany).toHaveBeenCalled();
+    // Reaping reads the unfinished records, pruning the expired ones.
+    expect(backupRecord.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: { status: { in: ['PENDING', 'RUNNING'] } } }));
+    expect(backupRecord.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: expect.objectContaining({ expiresAt: expect.anything() }) }));
   });
 
   it('only logs when failure notices are off', async () => {
     m.settings = settings(null, false);
-    await runTick(prisma, log);
+    await runTick(prisma, log, owner);
 
     expect(m.notifyAdmins).not.toHaveBeenCalled();
     expect(log.error).toHaveBeenCalled();
@@ -113,8 +116,8 @@ describe('runTick with an invalid stored scope', () => {
 
   it('runs the backup with a valid scope', async () => {
     m.settings = settings('DB_AND_FILES');
-    await runTick(prisma, log);
+    await runTick(prisma, log, owner);
 
-    expect(m.createPendingBackupRecord).toHaveBeenCalledWith(prisma, { scope: 'DB_AND_FILES', trigger: 'SCHEDULED' });
+    expect(m.createPendingBackupRecord).toHaveBeenCalledWith(prisma, { scope: 'DB_AND_FILES', trigger: 'SCHEDULED' }, owner);
   });
 });

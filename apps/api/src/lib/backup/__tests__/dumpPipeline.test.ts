@@ -25,12 +25,12 @@ function errno(message: string, code: string): Error {
 }
 
 /** A job's collaborators, as far as runBackupJob reaches before its storage step fails. */
-function job(update = vi.fn().mockResolvedValue({})) {
+function job(updateMany = vi.fn().mockResolvedValue({ count: 1 })) {
   const error = vi.fn();
   // Only the members runBackupJob touches before the storage step fails.
-  const prisma = { backupRecord: { update } } as unknown as PrismaClient;
+  const prisma = { backupRecord: { updateMany } } as unknown as PrismaClient;
   const logger = { info: vi.fn(), warn: vi.fn(), error } as unknown as BackupLogger;
-  return { update, error, params: { prisma, backupId: `test-${crypto.randomUUID()}`, scope: 'DB' as const, logger } };
+  return { updateMany, error, params: { prisma, backupId: `test-${crypto.randomUUID()}`, scope: 'DB' as const, logger } };
 }
 
 describe('runBackupJob failure', () => {
@@ -40,11 +40,11 @@ describe('runBackupJob failure', () => {
       '',
     );
     vi.mocked(getStorageProvider).mockRejectedValue(refused);
-    const { update, error, params } = job();
+    const { updateMany, error, params } = job();
 
     await runBackupJob(params);
 
-    expect(update).toHaveBeenLastCalledWith(expect.objectContaining({
+    expect(updateMany).toHaveBeenLastCalledWith(expect.objectContaining({
       data: { status: 'FAILED', errorMessage: expect.stringContaining('connect ECONNREFUSED ::1:8333') },
     }));
     expect(error).toHaveBeenCalledWith(expect.objectContaining({ err: refused }), 'Backup: failed');
@@ -75,7 +75,7 @@ describe('runBackupJob failure', () => {
   it('logs a failure it cannot record on the backup row', async () => {
     vi.mocked(getStorageProvider).mockRejectedValue(new Error('storage down'));
     const rowError = new Error('the database is gone');
-    const { error, params } = job(vi.fn().mockResolvedValueOnce({}).mockRejectedValueOnce(rowError));
+    const { error, params } = job(vi.fn().mockResolvedValueOnce({ count: 1 }).mockRejectedValueOnce(rowError));
 
     await runBackupJob(params);
 

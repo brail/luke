@@ -39,7 +39,7 @@ import {
 import { dropAuditStage, stashPreservedTables } from '../src/lib/backup/restorePipeline';
 import { recoverInterruptedRestore } from '../src/lib/backup/restoreRecovery';
 import { lukeDataDir, TEMP_ROOTS, tempRoot } from '../src/lib/backup/workDirs';
-import { failInterruptedBackups, runTick } from '../src/lib/backupScheduler';
+import { failInterruptedBackups, runBackupSchedulerTick } from '../src/lib/backupScheduler';
 import { getConfig } from '../src/lib/configManager';
 import { DEFAULT_STATE, getMaintenanceState, restoreLockdownHeld, writeBackRestoreLockdown, writeMaintenanceState } from '../src/lib/maintenanceMode';
 import * as notifications from '../src/lib/notifications';
@@ -438,7 +438,7 @@ describe('start sweep of interrupted backup records (#347)', () => {
     it('by retention', async () => {
       const { id, keys } = await interruptedWithFile();
 
-      await runTick(prisma, log);
+      await runBackupSchedulerTick(prisma, log);
 
       expect(await prisma.backupRecord.count({ where: { id } })).toBe(0);
       expect(await keys()).toEqual([]);

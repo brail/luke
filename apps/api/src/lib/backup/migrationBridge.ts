@@ -36,6 +36,7 @@ import { bundledMigrationNames } from './restoreMarker';
 import { openBackupArchiveStream, restoreDatabaseFromFile } from './restorePipeline';
 import { removeWorkDir, tempRoot } from './workDirs';
 
+import type { BackupWorkClaim } from './exclusion';
 import type { PgConnectionParts } from './pgConnection';
 
 /** The temporary database a bridge of this source backup restores into, dropped when it ends or at the next start. */
@@ -165,10 +166,12 @@ export interface RunMigrationBridgeJobParams {
   /** The admin who requested the bridge — attributed to the PRE_MIGRATION_SAFETY snapshot, same as `PRE_RESTORE_SAFETY` attributes to the admin who requested the restore. */
   createdById: string;
   logger: BackupLogger;
+  /** The caller's backup work: it owns the `MIGRATED` record and, here, the pre-migration snapshot (#349). */
+  owner: BackupWorkClaim;
 }
 
 export async function runMigrationBridgeJob(params: RunMigrationBridgeJobParams): Promise<void> {
-  const { prisma, migratedBackupId, sourceBackup, pendingMigrations, currentSchemaMigrationName, createdById, logger } = params;
+  const { prisma, migratedBackupId, sourceBackup, pendingMigrations, currentSchemaMigrationName, createdById, logger, owner } = params;
 
   if (pendingMigrations.length === 0) {
     // Defensive: shouldn't happen (migration names = unique timestamps, OLDER always implies
@@ -186,7 +189,15 @@ export async function runMigrationBridgeJob(params: RunMigrationBridgeJobParams)
   const dumpPath = join(stagingDir, 'db.dump');
 
   try {
-    await prisma.backupRecord.update({ where: { id: migratedBackupId }, data: { status: 'RUNNING' } });
+    // Only from `PENDING`: a record that already ended (#349) is left as it is, and nothing runs.
+    const { count } = await prisma.backupRecord.updateMany({
+      where: { id: migratedBackupId, status: 'PENDING' },
+      data: { status: 'RUNNING' },
+    });
+    if (count === 0) {
+      logger.warn({ migratedBackupId }, 'Migration bridge: not run, the record had already ended');
+      return;
+    }
 
     logger.info({ migratedBackupId, sourceBackupId: sourceBackup.id }, 'Migration bridge: preparo DB temporaneo e stage backup');
     // The work directory first: a start after a crash reads the temp DB to drop from it (#311).
@@ -209,7 +220,7 @@ export async function runMigrationBridgeJob(params: RunMigrationBridgeJobParams)
     logger.info({ migratedBackupId }, 'Migration bridge: snapshot pre-migrazione');
     const preMigSafety = await createPendingBackupRecord(prisma, {
       scope: 'DB', trigger: 'PRE_MIGRATION_SAFETY', sourceBackupId: sourceBackup.id, createdById,
-    });
+    }, owner);
     await runBackupJob({
       prisma, backupId: preMigSafety.id, scope: 'DB', logger,
       sourceConnection: tempDb, schemaMigrationNameOverride: sourceBackup.schemaMigrationName,
