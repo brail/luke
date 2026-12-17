@@ -1,9 +1,12 @@
 /**
- * Three deletes whose check for dependents must hold (#343, CLAUDE.md Development Patterns rule 3): a
- * planning group with events or rows, a user who authored a layout revision, a vendor used by a row.
+ * Deletes whose check for dependents must hold (#343, CLAUDE.md Development Patterns rule 3): a
+ * planning group with events or rows, a user who authored a layout revision, a vendor used by a row,
+ * and a vendor's NAV unlink, which deactivates it (#348).
  * A dependent that arrives while the delete runs gets the check's answer, never a 500 and never a lost
  * reference; a delete that commits first makes the late reference fail on its foreign key, leaving no
- * orphan. Each race holds the other side's transaction open and waits until the database blocks on it.
+ * orphan. An unlink deletes nothing: a row that takes the vendor after it commits keeps the inactive
+ * vendor, as any later assignment does (accepted in #348). Each race holds the other side's
+ * transaction open and waits until the database blocks on it.
  */
 
 import { beforeEach, describe, expect, it } from 'vitest';
@@ -142,14 +145,15 @@ describe('users.hardDelete', () => {
   });
 });
 
+const vendor = (navVendorId?: string) =>
+  prisma.vendor.create({ data: { name: `Fornitore ${crypto.randomUUID().slice(0, 8)}`, navVendorId } });
+/** A NAV vendor a local one can link to; returns its number. */
+const navVendor = async () =>
+  (await prisma.navVendor.create({ data: { navNo: `V${crypto.randomUUID().slice(0, 8)}`, name: 'NAV', syncedAt: new Date() } })).navNo;
+
 describe('vendors.hardDelete', () => {
   const hardDelete = async (id: string) =>
     (await createCallerAs('admin')).vendors.hardDelete({ id, confirmPhrase: HARD_DELETE_CONFIRM_PHRASE });
-  const vendor = (navVendorId?: string) =>
-    prisma.vendor.create({ data: { name: `Fornitore ${crypto.randomUUID().slice(0, 8)}`, navVendorId } });
-  /** A NAV vendor a local one can link to; returns its number. */
-  const navVendor = async () =>
-    (await prisma.navVendor.create({ data: { navNo: `V${crypto.randomUUID().slice(0, 8)}`, name: 'NAV', syncedAt: new Date() } })).navNo;
   const failureAudits = (id: string) =>
     prisma.auditLog.findMany({ where: { action: 'VENDOR_HARD_DELETE', targetId: id, result: 'FAILURE' } });
 
@@ -224,5 +228,70 @@ describe('vendors.hardDelete', () => {
 
     expect(outcome).toMatchObject({ status: 'rejected', reason: { code: 'P2003' } });
     expect((await prisma.collectionLayoutRow.findUniqueOrThrow({ where: { id: row.id } })).vendorId).toBeNull();
+  });
+});
+
+describe('vendors.unlink', () => {
+  const unlink = async (id: string) => (await createCallerAs('admin')).vendors.unlink({ id });
+  const audits = (id: string, result: 'SUCCESS' | 'FAILURE') =>
+    prisma.auditLog.findMany({ where: { action: 'VENDOR_NAV_UNLINK', targetId: id, result } });
+  const VENDOR_LINKED_ROWS = 'Impossibile scollegare: il fornitore è usato in 1 righe di collection';
+
+  it('clears the link, deactivates the vendor and audits the success', async () => {
+    const target = await vendor(await navVendor());
+
+    await expect(unlink(target.id)).resolves.toEqual({ success: true });
+
+    expect(await prisma.vendor.findUniqueOrThrow({ where: { id: target.id } })).toMatchObject({ navVendorId: null, isActive: false });
+    expect(await audits(target.id, 'SUCCESS')).toMatchObject([
+      { metadata: { name: target.name, previousNavVendorId: target.navVendorId } },
+    ]);
+  });
+
+  // #348: the vendor is locked before the rows are counted, so a row taking it meanwhile is counted.
+  it('refuses when a row takes the vendor during the unlink, and the vendor stays linked and active', async () => {
+    const f = await createCalendarFixture(prisma, { prefix: 'DVU' });
+    const [target, row] = await Promise.all([navVendor().then(vendor), rowIn(f)]);
+
+    const outcome = await whileHeld(
+      holder => holder.query('UPDATE collection_layout_rows SET "vendorId" = $1 WHERE id = $2', [target.id, row.id]),
+      () => unlink(target.id)
+    );
+
+    expect(outcome).toMatchObject({ status: 'rejected', reason: { code: 'PRECONDITION_FAILED', message: VENDOR_LINKED_ROWS } });
+    expect(await prisma.vendor.findUniqueOrThrow({ where: { id: target.id } })).toMatchObject({
+      navVendorId: target.navVendorId, isActive: true,
+    });
+    expect(await audits(target.id, 'FAILURE')).toMatchObject([{ metadata: { errorCode: 'PRECONDITION_FAILED' } }]);
+  });
+
+  it('a second unlink waiting on the first answers that the vendor is no longer linked', async () => {
+    const target = await vendor(await navVendor());
+
+    const outcome = await whileHeld(
+      holder => holder.query('UPDATE vendors SET "navVendorId" = NULL, "isActive" = false WHERE id = $1', [target.id]),
+      () => unlink(target.id)
+    );
+
+    expect(outcome).toMatchObject({ status: 'rejected', reason: { code: 'BAD_REQUEST' } });
+    expect(await audits(target.id, 'SUCCESS')).toEqual([]);
+  });
+
+  // #348: every refusal leaves its FAILURE row, as the vendor's hard delete does.
+  it.each([
+    ['not found', async () => crypto.randomUUID(), 'NOT_FOUND'],
+    ['not linked to NAV', async () => (await vendor()).id, 'BAD_REQUEST'],
+    ['used by a row', async () => {
+      const target = await vendor(await navVendor());
+      const row = await rowIn(await createCalendarFixture(prisma, { prefix: 'DVR' }));
+      await prisma.collectionLayoutRow.update({ where: { id: row.id }, data: { vendorId: target.id } });
+      return target.id;
+    }, 'PRECONDITION_FAILED'],
+  ])('a refusal (%s) is audited as a FAILURE with its code', async (_case, given, code) => {
+    const id = await given();
+
+    await expect(unlink(id)).rejects.toMatchObject({ code });
+
+    expect(await audits(id, 'FAILURE')).toMatchObject([{ metadata: { errorCode: code } }]);
   });
 });

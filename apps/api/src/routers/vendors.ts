@@ -18,7 +18,7 @@ import {
   VendorListInputSchema,
   VendorUpdateInputSchema,
 } from '@luke/core';
-import type { Prisma, PrismaClient } from '@luke/db';
+import { Prisma, type PrismaClient, type Vendor } from '@luke/db';
 
 import { logAudit } from '../lib/auditLog';
 import { FOREIGN_KEYS, isForeignKeyViolation, isRecordNotFound, toErrorCode, toErrorMessage } from '../lib/error';
@@ -67,6 +67,20 @@ async function hardDeleteRefusal(prisma: PrismaClient, id: string, err: unknown,
     code: 'PRECONDITION_FAILED',
     message: `Impossibile eliminare: il fornitore è usato in ${rowCount > 0 ? `${rowCount} ` : ''}righe di collection`,
   });
+}
+
+/**
+ * Locks the vendor row for the rest of the transaction and returns what the NAV unlink checks, or
+ * `null` for no such vendor. FOR UPDATE, which the ORM cannot express (CLAUDE.md, "Raw SQL": a row
+ * lock inside an interactive transaction): it conflicts with the key-share lock a row's foreign-key
+ * check takes, so a row taking the vendor either commits before the rows are counted or waits for
+ * the unlink to finish (#348).
+ */
+async function lockVendor(tx: Prisma.TransactionClient, id: string): Promise<Pick<Vendor, 'name' | 'navVendorId'> | null> {
+  const [vendor] = await tx.$queryRaw<Pick<Vendor, 'name' | 'navVendorId'>[]>(Prisma.sql`
+    SELECT name, "navVendorId" FROM vendors WHERE id = ${id} FOR UPDATE
+  `);
+  return vendor ?? null;
 }
 
 export const vendorsRouter = router({
@@ -237,6 +251,8 @@ export const vendorsRouter = router({
 
   /**
    * Unlinks a vendor from NAV (clears navVendorId) and soft-deletes it; blocked if vendor is referenced in any CollectionLayoutRow.
+   * The vendor row is locked before the rows are counted, so the count holds until the write (#348).
+   * Every refusal is audited as a FAILURE with its code, as the hard delete is.
    *
    * @auth {vendors:delete}
    * @input {VendorIdSchema}
@@ -247,33 +263,47 @@ export const vendorsRouter = router({
     .use(withRateLimit('configMutations'))
     .input(VendorIdSchema)
     .mutation(async ({ input, ctx }) => {
-      const vendor = await ctx.prisma.vendor.findUnique({ where: { id: input.id } });
+      let name: string | undefined;
+      let previousNavVendorId: string;
+      try {
+        previousNavVendorId = await ctx.prisma.$transaction(async (tx) => {
+          const vendor = await lockVendor(tx, input.id);
 
-      if (!vendor) {
-        throw new TRPCError({ code: 'NOT_FOUND', message: 'Fornitore non trovato' });
-      }
+          if (!vendor) {
+            throw new TRPCError({ code: 'NOT_FOUND', message: 'Fornitore non trovato' });
+          }
+          name = vendor.name;
 
-      if (vendor.navVendorId === null) {
-        throw new TRPCError({ code: 'BAD_REQUEST', message: 'Il fornitore non è collegato a NAV' });
-      }
+          if (vendor.navVendorId === null) {
+            throw new TRPCError({ code: 'BAD_REQUEST', message: 'Il fornitore non è collegato a NAV' });
+          }
 
-      const rowCount = await ctx.prisma.collectionLayoutRow.count({
-        where: { vendorId: input.id },
-      });
+          const rowCount = await tx.collectionLayoutRow.count({
+            where: { vendorId: input.id },
+          });
 
-      if (rowCount > 0) {
-        throw new TRPCError({
-          code: 'PRECONDITION_FAILED',
-          message: `Impossibile scollegare: il fornitore è usato in ${rowCount} righe di collection`,
+          if (rowCount > 0) {
+            throw new TRPCError({
+              code: 'PRECONDITION_FAILED',
+              message: `Impossibile scollegare: il fornitore è usato in ${rowCount} righe di collection`,
+            });
+          }
+
+          await tx.vendor.update({
+            where: { id: input.id },
+            data: { navVendorId: null, isActive: false, updatedAt: new Date() },
+          });
+          return vendor.navVendorId;
         });
+      } catch (err) {
+        await logAudit(ctx, {
+          action: 'VENDOR_NAV_UNLINK', targetType: 'Vendor', targetId: input.id, result: 'FAILURE',
+          metadata: { name, errorCode: toErrorCode(err), errorMessage: toErrorMessage(err).substring(0, 100) },
+        });
+        throw err;
       }
 
-      await ctx.prisma.vendor.update({
-        where: { id: input.id },
-        data: { navVendorId: null, isActive: false, updatedAt: new Date() },
-      });
-
-      await logAudit(ctx, { action: 'VENDOR_NAV_UNLINK', targetType: 'Vendor', targetId: input.id, result: 'SUCCESS', metadata: { name: vendor.name, previousNavVendorId: vendor.navVendorId } });
+      await logAudit(ctx, { action: 'VENDOR_NAV_UNLINK', targetType: 'Vendor', targetId: input.id, result: 'SUCCESS', metadata: { name, previousNavVendorId } });
       return { success: true };
     }),
 
