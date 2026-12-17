@@ -65,6 +65,11 @@ function StatusBadge({ status }: { status: BackupRecord['status'] }) {
   }
 }
 
+/** A backup still queued or running: the server refuses to delete it (CONFLICT). */
+function isUnfinished(status: BackupRecord['status']): boolean {
+  return status === 'PENDING' || status === 'RUNNING';
+}
+
 function formatSize(bytes: string | null): string {
   if (!bytes) return '—';
   const n = Number(bytes);
@@ -124,7 +129,7 @@ export default function MaintenanceBackupPage() {
   const { data, isLoading } = trpc.maintenance.backup.list.useQuery(undefined, {
     refetchInterval: query => {
       const items = query.state.data?.items ?? [];
-      const hasActive = items.some(i => i.status === 'PENDING' || i.status === 'RUNNING');
+      const hasActive = items.some(i => isUnfinished(i.status));
       return hasActive ? 3000 : false;
     },
   });
@@ -326,8 +331,12 @@ export default function MaintenanceBackupPage() {
                       <RotateCcw className="h-4 w-4" />
                     </PermissionButton>
                     <PermissionButton
-                      hasPermission={canDelete}
-                      tooltip="Non hai i permessi per eliminare un backup"
+                      hasPermission={canDelete && !isUnfinished(backup.status)}
+                      tooltip={
+                        !canDelete
+                          ? 'Non hai i permessi per eliminare un backup'
+                          : 'Il backup è ancora in corso'
+                      }
                       variant="ghost"
                       size="icon"
                       onClick={() => setDeleteTarget(backup)}
