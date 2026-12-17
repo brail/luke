@@ -2,7 +2,8 @@
  * Deterministic gate for the Luke platform: the invariants that hold the
  * approved technology stack together, plus the Prisma relation invariants of
  * CLAUDE.md rules 6 and 8 (P13), the Turbo own-build rule for emitting watch
- * tasks (P14), and the pnpm override hygiene of luke-deps §6 (P15).
+ * tasks (P14), the pnpm override hygiene of luke-deps §6 (P15), and one module cache per vitest config
+ * (P16).
  *
  * ## Why it exists
  *
@@ -29,7 +30,7 @@
 
 import { execFileSync } from 'child_process';
 import { existsSync, readFileSync } from 'fs';
-import { join } from 'path';
+import { join, posix } from 'path';
 
 import { valid, validRange } from 'semver';
 
@@ -1028,6 +1029,59 @@ function checkEmittingWatchTasks(root: string, all: Manifest[], problems: Proble
 }
 
 /**
+ * P16 — every vitest config keeps its own module cache (#350). vitest 5 stores transformed modules in
+ * `node_modules/.vitest-cache` at the workspace root by default, shared by every package, and each
+ * process clears it when the lockfile hash changes: parallel test tasks then race on its removal
+ * (`ENOTEMPTY`). Each tracked vitest config sets `fsModuleCachePath`, on a line of its own, to
+ * `fileURLToPath(new URL('./node_modules/.vitest-cache/<name>', import.meta.url))`: a directory of
+ * its own package, never nested in another config's nor the root's, and no two configs of one package
+ * share a name.
+ */
+const VITEST_CACHE_PATH =
+  /^\s*fsModuleCachePath:\s*fileURLToPath\(\s*new URL\(\s*'\.\/node_modules\/\.vitest-cache\/([a-z0-9-]+)'\s*,\s*import\.meta\.url\s*\)\s*\)/m;
+
+function checkVitestModuleCaches(root: string, problems: Problem[]): void {
+  const configs = tracked(root, '*vitest*.config.*');
+  if (configs.length === 0) {
+    problems.push({
+      file: '.',
+      line: 1,
+      message:
+        'No tracked vitest config (`vitest*.config.*`) was found: either they were renamed or the ' +
+        'match stopped finding them, and P16 would pass without having read anything.',
+    });
+    return;
+  }
+  const owners = new Map<string, string>();
+  for (const file of configs) {
+    const text = read(root, file) ?? '';
+    const match = VITEST_CACHE_PATH.exec(text);
+    if (!match) {
+      problems.push({
+        file,
+        line: 1,
+        message:
+          `${file} does not set its own \`fsModuleCachePath\`, on a line of its own, as ` +
+          "`fileURLToPath(new URL('./node_modules/.vitest-cache/<name>', import.meta.url))`: it would " +
+          "share the workspace root's module cache, which parallel test tasks clear at the same time.",
+      });
+      continue;
+    }
+    const directory = posix.join(posix.dirname(file), 'node_modules/.vitest-cache', match[1]);
+    const owner = owners.get(directory);
+    if (owner !== undefined) {
+      problems.push({
+        file,
+        line: text.slice(0, match.index).split('\n').length,
+        message: `${file} shares its module cache (\`${directory}\`) with ${owner}: give each config its own directory.`,
+      });
+    } else {
+      owners.set(directory, file);
+    }
+  }
+}
+
+/**
  * A dependency required by an emitted declaration graph must stay declared.
  *
  * See `DECLARATION_GRAPH_DEPENDENCIES`. Fail-closed on the manifest too: a
@@ -1802,6 +1856,7 @@ export function checkPlatformIntegrity(root: string, now: Date = new Date()): Pr
   checkEmittingWatchTasks(root, all, problems);
   checkDeclarationGraphDependencies(all, problems);
   checkWorkspaceDependencyDirection(all, problems);
+  checkVitestModuleCaches(root, problems);
 
   return problems;
 }

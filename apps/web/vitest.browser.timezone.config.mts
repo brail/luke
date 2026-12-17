@@ -1,3 +1,5 @@
+import { fileURLToPath } from 'url';
+
 import { playwright } from '@vitest/browser-playwright';
 import { defineConfig } from 'vitest/config';
 
@@ -63,6 +65,10 @@ export default defineConfig({
     jsx: { runtime: 'automatic' },
   },
   test: {
+    // Its own module cache: the shared default is cleared by every test task at once (#350).
+    fsModuleCachePath: fileURLToPath(
+      new URL('./node_modules/.vitest-cache/browser-timezone', import.meta.url)
+    ),
     include: ['src/**/*.timezone.browser.test.tsx'],
     browser: {
       enabled: true,

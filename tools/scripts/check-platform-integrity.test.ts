@@ -38,6 +38,7 @@ import {
   PRISMA_SCHEMA,
   TURBO_JSON,
   VALID_REPO,
+  vitestConfig,
   withApiManifest,
   withCoreManifest,
   withFile,
@@ -1464,4 +1465,53 @@ test('P15 refuses a form it does not read instead of seeing fewer overrides', ()
     withOverrides("  # GHSA-ggr8-5vv4-36mx\n  '@s/p@<2': '>=2'\n  # GHSA-ggr8-5vv4-36mx\n  '@s/p': '>=3'"),
     /overrides `@s\/p` again/
   );
+});
+
+// ---------------------------------------------------------------------------
+// P16 — every vitest config keeps its own module cache (#350): vitest clears a
+// shared one in each process when the lockfile changes, and parallel test
+// tasks then race on its removal (`ENOTEMPTY`).
+// ---------------------------------------------------------------------------
+
+test('P16 fails when a vitest config keeps the shared module cache', () => {
+  expectFailure(
+    withFile('packages/core/vitest.config.mts', "import { defineConfig } from 'vitest/config';\n\nexport default defineConfig({ test: {} });\n"),
+    /packages\/core\/vitest\.config\.mts does not set its own `fsModuleCachePath`/
+  );
+});
+
+test('P16 fails when two vitest configs share one module cache', () => {
+  expectFailure(
+    withFile('apps/api/vitest.integration.config.mts', vitestConfig('unit')),
+    /apps\/api\/vitest\.integration\.config\.mts shares its module cache .* apps\/api\/vitest\.config\.mts/
+  );
+});
+
+test('P16 leaves the same cache name in two packages alone', () => {
+  // A third `unit`, in `packages/nav`: three directories, no collision.
+  expectClean(withFile('packages/nav/vitest.config.mts', vitestConfig('unit')));
+});
+
+test('P16 refuses a commented-out cache path, and a path outside the config\'s own cache directory', () => {
+  expectFailure(
+    withFile('packages/core/vitest.config.mts', `// ${vitestConfig('unit')}`.replace(/\n/g, '\n// ')),
+    /packages\/core\/vitest\.config\.mts does not set its own `fsModuleCachePath`/
+  );
+  expectFailure(
+    withFile('packages/core/vitest.config.mts', vitestConfig('unit').replace('./node_modules/.vitest-cache/unit', '../../node_modules/.vitest-cache')),
+    /packages\/core\/vitest\.config\.mts does not set its own `fsModuleCachePath`/
+  );
+});
+
+test('P16 also reads a vitest config written in TypeScript', () => {
+  expectFailure(
+    withFile('packages/calendar/vitest.config.ts', "export default {};\n"),
+    /packages\/calendar\/vitest\.config\.ts does not set its own `fsModuleCachePath`/
+  );
+});
+
+test('P16 zero-discovery: no tracked vitest config reports it rather than passing', () => {
+  const files = { ...VALID_REPO };
+  for (const path of Object.keys(files)) if (/vitest(\.[a-z-]+)?\.config\.mts$/.test(path)) delete files[path];
+  expectFailure(files, /No tracked vitest config/);
 });

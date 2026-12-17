@@ -200,8 +200,30 @@ model Single {
 }
 `;
 
+/** A vitest config in the form P16 reads: its own module cache, `name` under its package. */
+export function vitestConfig(name: string): string {
+  return [
+    "import { fileURLToPath } from 'node:url';",
+    '',
+    "import { defineConfig } from 'vitest/config';",
+    '',
+    'export default defineConfig({',
+    '  test: {',
+    '    fsModuleCachePath: fileURLToPath(',
+    `      new URL('./node_modules/.vitest-cache/${name}', import.meta.url)`,
+    '    ),',
+    '  },',
+    '});',
+    '',
+  ].join('\n');
+}
+
 /** The healthy baseline. Every negative case is a mutation of exactly one file. */
 export const VALID_REPO: RepoFiles = {
+  // P16: each its own module cache; the same name in two packages is two directories.
+  'packages/core/vitest.config.mts': vitestConfig('unit'),
+  'apps/api/vitest.config.mts': vitestConfig('unit'),
+  'apps/api/vitest.integration.config.mts': vitestConfig('integration'),
   'packages/db/prisma/fixture.prisma': PRISMA_SCHEMA,
   'turbo.json': JSON.stringify(TURBO_JSON, null, 2),
   'package.json': JSON.stringify(ROOT_PACKAGE_JSON, null, 2),
