@@ -52,11 +52,12 @@ export function buildHelmetConfig(env: string): HelmetConfig {
           },
         },
 
-    // HSTS: production only
+    // HSTS: production only. No subdomains: the RC is served on a subdomain of production and may
+    // stay on HTTP. The web sends the same value (`apps/web/next.config.js`).
     hsts: isProduction
       ? {
           maxAge: 15552000, // 180 days
-          includeSubDomains: true,
+          includeSubDomains: false,
           preload: false, // Do not force preload
         }
       : false,

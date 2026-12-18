@@ -28,7 +28,6 @@ import type { FastifyBaseLogger } from 'fastify';
  *   NEXTAUTH_SECRET, NEXTAUTH_URL — NextAuth framework constraint
  *   INTERNAL_API_URL              — Next.js rewrites, resolved at build time
  *   NEXT_PUBLIC_*                 — baked into the client bundle, impossible from DB
- *   COOKIE_SECURE                 — HTTP vs HTTPS deploy setting
  */
 const FORBIDDEN_ENV_PATTERNS: RegExp[] = [
   /^SMTP_/i,

@@ -26,8 +26,8 @@
 #   S3_ROOT_USER           — S3 storage admin username
 #   S3_ROOT_PASSWORD       — S3 storage admin password (strong, 32+ chars)
 # Optional:
-#   PUBLIC_SCHEME          — "https" when served over HTTPS (NEXTAUTH_URL); default "http"
-#   COOKIE_SECURE          — "true" if behind HTTPS; default "false"
+#   PUBLIC_SCHEME          — "https" when served over HTTPS (NEXTAUTH_URL; the session cookie is then
+#                            Secure); default "http"
 #   LUKE_EDGE_SUBNET       — subnet of the `edge` network; default 10.254.10.0/24
 #   LOG_LEVEL              — API log level; default "warn" ("info" adds logins and sent emails)
 #
@@ -115,8 +115,6 @@ services:
       # NextAuth
       NEXTAUTH_URL: ${PUBLIC_SCHEME:-http}://${PUBLIC_HOSTNAME:?PUBLIC_HOSTNAME not set}
       NEXTAUTH_SECRET: ${NEXTAUTH_SECRET:?NEXTAUTH_SECRET not set}
-      # Set to "true" when serving over HTTPS, "false" for plain HTTP
-      COOKIE_SECURE: ${COOKIE_SECURE:-false}
     networks:
       - edge
       - proxy

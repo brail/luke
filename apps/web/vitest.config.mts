@@ -5,8 +5,8 @@ import { defineConfig } from 'vitest/config';
 /**
  * Unit tier of `apps/web`, deliberately restricted to **pure** modules under `src/lib/`:
  * formatting, style calculations, error mapping — plus the server-start hook `src/instrumentation.ts`,
- * which runs in Node by definition, and the headers `next.config.js` declares. They run in `node`,
- * without jsdom.
+ * which runs in Node by definition, the headers `next.config.js` declares, and the session cookie
+ * Auth.js sets (`src/lib/__tests__/authCookies.test.ts`). They run in `node`, without jsdom.
  *
  * Components and hooks are tested elsewhere: in a real Chromium by the browser tier
  * (`vitest.browser.config.mts`, `*.browser.test.tsx`), and end to end by the Playwright smoke
@@ -25,5 +25,8 @@ export default defineConfig({
     globals: true,
     environment: 'node',
     include: ['src/lib/**/*.test.ts', 'src/instrumentation.test.ts', 'src/nextConfig.test.ts'],
+    // next-auth imports `next/server` without an extension, which Node's ESM loader refuses; inlined,
+    // Vite resolves it as Next's own bundler does.
+    server: { deps: { inline: ['next-auth'] } },
   },
 });

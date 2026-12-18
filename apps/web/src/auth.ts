@@ -72,10 +72,8 @@ export const config = {
       name: 'next-auth.session-token',
       options: {
         httpOnly: true,
-        // COOKIE_SECURE=false in .env when using HTTP (NPM without SSL)
-        secure:
-          process.env.NODE_ENV === 'production' &&
-          process.env.COOKIE_SECURE !== 'false',
+        // No `secure` here: Auth.js sets it from the public URL's scheme (`NEXTAUTH_URL`; `AUTH_URL`,
+        // which it reads first, is never set), so https alone makes the cookie Secure.
         sameSite: 'lax', // 'strict' for same domain without cross-origin
         path: '/',
         // domain: '.example.com' if Web and API are on different subdomains

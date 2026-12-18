@@ -611,9 +611,10 @@ No public hostname or scheme is baked: the browser calls the API on the page's
 own origin. The rewrites forward `/trpc`, `/download` and `/api/sse` to the
 API, and a route handler streams `/upload` to it on the runtime
 `INTERNAL_API_URL`. A new hostname, or the switch to HTTPS, needs no new
-image: set the stack's `PUBLIC_HOSTNAME` (`RC_PUBLIC_HOSTNAME`), `PUBLIC_SCHEME`
-and `COOKIE_SECURE`, the application base URL in the mail settings
-(`app.baseUrl`, the origin of the links in emails), and, with Google connected,
+image: set the stack's `PUBLIC_HOSTNAME` (`RC_PUBLIC_HOSTNAME`) and
+`PUBLIC_SCHEME` (its `https` also makes the session cookie `Secure`), the
+application base URL in the mail settings (`app.baseUrl`, the origin of the
+links in emails), and, with Google connected,
 register the new redirect URI (`docs/google-calendar-setup.md`). The repository
 variables `PUBLIC_HOSTNAME` and `RC_PUBLIC_HOSTNAME` are no longer read; keep them until 3.1.0 is
 on `main`, whose 3.0 workflow still reads them for a hotfix.

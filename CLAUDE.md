@@ -555,8 +555,7 @@ instance, refuses API startup at the same point (same file); the allowance is ne
 AppConfig or restored from a backup.
 
 **Allowed in Web `.env`** (framework exceptions): `INTERNAL_API_URL`, `NEXT_PUBLIC_FRONTEND_URL`,
-`NEXTAUTH_URL`, `NEXTAUTH_SECRET`, `COOKIE_SECURE`, `NEXT_PUBLIC_APP_VERSION`,
-`NEXT_PUBLIC_LUKE_DEBUG_UI`.
+`NEXTAUTH_URL`, `NEXTAUTH_SECRET`, `NEXT_PUBLIC_APP_VERSION`, `NEXT_PUBLIC_LUKE_DEBUG_UI`.
 
 `APP_VERSION` and `NEXT_PUBLIC_APP_VERSION` are build-time metadata injected as a Docker `ARG`/`ENV`
 from the git tag in CI — never read from AppConfig.

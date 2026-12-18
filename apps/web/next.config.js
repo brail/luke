@@ -27,14 +27,22 @@ const nextConfig = {
    * values (helmet, `apps/api/src/lib/helmet.ts`: `X-Frame-Options` always, the CSP outside
    * development). Only this directive: a full CSP is a design of its own. Nothing here relies on
    * the reverse proxy, which this repository does not own.
+   *
+   * A production build also sends HSTS, as the API does: browsers ignore it over plain HTTP
+   * (RFC 6797 §8.1), so it takes effect when the public URL switches to https. 180 days, without
+   * `includeSubDomains`: the RC is served on a subdomain of production and may stay on HTTP.
    */
   async headers() {
+    const hsts = process.env.NODE_ENV === 'production'
+      ? [{ key: 'Strict-Transport-Security', value: 'max-age=15552000' }]
+      : [];
     return [
       {
         source: '/:path*',
         headers: [
           { key: 'Content-Security-Policy', value: "frame-ancestors 'none'" },
           { key: 'X-Frame-Options', value: 'DENY' },
+          ...hsts,
         ],
       },
     ];

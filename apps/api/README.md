@@ -414,7 +414,7 @@ anything else `test`).
 | `X-DNS-Prefetch-Control` | `off` | ✅ | ✅ | ✅ |
 | `X-Frame-Options` | `DENY` | ✅ | ✅ | ✅ |
 | `Content-Security-Policy` | `default-src 'none'; frame-ancestors 'none'; base-uri 'none'` | ❌ | ✅ | ✅ |
-| `Strict-Transport-Security` | `max-age=15552000; includeSubDomains` (180 days) | ❌ | ❌ | ✅ |
+| `Strict-Transport-Security` | `max-age=15552000` (180 days, no subdomains: the RC is served on one of production's) | ❌ | ❌ | ✅ |
 
 The CSP is the minimal one for a JSON-only API. `test/security.headers.spec.ts`
 pins the test-environment set — the base headers, the CSP, no HSTS — and a

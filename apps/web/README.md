@@ -88,9 +88,8 @@ Every other API path (`/trpc`, `/download`, `/api/sse`) is proxied to `apps/api`
 |----------|-------------|----------|
 | `INTERNAL_API_URL` | API base URL on the internal network (e.g. `http://api:3001`): the target of the `next.config.js` rewrites, generated at build time, and the base that SSR section guards and route handlers call directly. Unset, it is the local development API, `http://localhost:3001` | In containers, at build and run time |
 | `NEXT_PUBLIC_FRONTEND_URL` | Initial value of the application base URL field (`app.baseUrl`) on the mail settings page, kept after load when none is stored or the read fails; a stored value replaces it, and one stored encrypted leaves the field empty, which keeps it on save. Nothing else reads it | No |
-| `NEXTAUTH_URL` | Canonical frontend URL used by NextAuth for callbacks | In containers |
+| `NEXTAUTH_URL` | Canonical frontend URL used by NextAuth for callbacks. Its scheme also decides the session cookie: `Secure` over `https`, not over `http` | In containers |
 | `NEXTAUTH_SECRET` | NextAuth signing secret. `src/auth.ts` refuses to start in production without it; in development it is derived from the master key `~/.luke/secret.key` | In production |
-| `COOKIE_SECURE` | In production, set to `false` when serving plain HTTP; any other value keeps the session cookie `Secure`. Outside production the cookie is never `Secure` | No |
 | `NEXT_PUBLIC_APP_VERSION` | Build-time version metadata injected from the git tag; absent under `pnpm dev`, where the UI shows a development marker instead | No |
 | `NEXT_PUBLIC_LUKE_DEBUG_UI` | Build-time flag: `true` turns on `debugLog`/`debugWarn`/`debugError` output (`src/lib/debug.ts`) in a production build; outside production they always log | No |
 
@@ -103,8 +102,10 @@ In production the server refuses to start (exit 1) when `NODE_TLS_REJECT_UNAUTHO
 
 Every path Next serves — pages, route handlers and the paths it proxies to the API — carries
 `Content-Security-Policy: frame-ancestors 'none'` and `X-Frame-Options: DENY`: no other site may show
-Luke inside a frame. They come from `headers()` in `next.config.js`, checked by
-`src/nextConfig.test.ts`; the reverse proxy does not need to add them. The API's own headers are in
+Luke inside a frame. A production build also sends `Strict-Transport-Security: max-age=15552000`
+(180 days, no subdomains), which browsers apply once the public URL is `https`. They come from
+`headers()` in `next.config.js`, checked by `src/nextConfig.test.ts`; the reverse proxy does not need
+to add them. The API's own headers are in
 [apps/api/README.md](../api/README.md).
 
 ## Local Development
