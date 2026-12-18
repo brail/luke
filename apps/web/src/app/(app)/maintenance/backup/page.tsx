@@ -4,7 +4,7 @@ import { PackageOpen, RotateCcw, Trash2, Upload } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { toast } from 'sonner';
 
-import { buildBackupExportDownloadUrl, type BackupRecord, type RestoreOutcome } from '@luke/core';
+import { buildBackupExportDownloadUrl, isUnfinishedBackup, type BackupRecord, type RestoreOutcome } from '@luke/core';
 
 import { ConfirmDialog } from '../../../../components/ConfirmDialog';
 import { CreateActionButton } from '../../../../components/CreateActionButton';
@@ -63,11 +63,6 @@ function StatusBadge({ status }: { status: BackupRecord['status'] }) {
     case 'FAILED':
       return <Badge variant="destructive">Fallito</Badge>;
   }
-}
-
-/** A backup still queued or running: the server refuses to delete it (CONFLICT). */
-function isUnfinished(status: BackupRecord['status']): boolean {
-  return status === 'PENDING' || status === 'RUNNING';
 }
 
 function formatSize(bytes: string | null): string {
@@ -129,7 +124,7 @@ export default function MaintenanceBackupPage() {
   const { data, isLoading } = trpc.maintenance.backup.list.useQuery(undefined, {
     refetchInterval: query => {
       const items = query.state.data?.items ?? [];
-      const hasActive = items.some(i => isUnfinished(i.status));
+      const hasActive = items.some(i => isUnfinishedBackup(i.status));
       return hasActive ? 3000 : false;
     },
   });
@@ -331,7 +326,7 @@ export default function MaintenanceBackupPage() {
                       <RotateCcw className="h-4 w-4" />
                     </PermissionButton>
                     <PermissionButton
-                      hasPermission={canDelete && !isUnfinished(backup.status)}
+                      hasPermission={canDelete && !isUnfinishedBackup(backup.status)}
                       tooltip={
                         !canDelete
                           ? 'Non hai i permessi per eliminare un backup'

@@ -129,13 +129,38 @@ export const BackupExportHeaderSchema = z.object({
   createdAt: z.string(),
 });
 
+/** Every status of a backup record; equal to the Prisma `BackupStatus` enum (parity test in apps/api). */
+export const BACKUP_STATUSES = ['PENDING', 'RUNNING', 'COMPLETED', 'FAILED'] as const;
+export type BackupRecordStatus = (typeof BACKUP_STATUSES)[number];
+
+/**
+ * Whether each status is final: `COMPLETED` and `FAILED` are, and no write changes them (#349). A new
+ * status does not compile here until it is classified, so the unfinished set below cannot miss it.
+ */
+const BACKUP_STATUS_IS_FINAL: Record<BackupRecordStatus, boolean> = {
+  PENDING: false,
+  RUNNING: false,
+  COMPLETED: true,
+  FAILED: true,
+};
+
+/** The statuses a backup record still leaves. The server refuses to delete such a record (CONFLICT). */
+export const UNFINISHED_BACKUP_STATUSES: readonly BackupRecordStatus[] = BACKUP_STATUSES.filter(
+  status => !BACKUP_STATUS_IS_FINAL[status]
+);
+
+/** Whether a backup with this status is still queued or running. */
+export function isUnfinishedBackup(status: BackupRecordStatus): boolean {
+  return !BACKUP_STATUS_IS_FINAL[status];
+}
+
 /** Full backup record as returned by the API. */
 export const BackupRecordSchema = z.object({
   id: z.uuid(),
   filename: z.string(),
   scope: BackupScopeSchema,
   trigger: z.enum(['MANUAL', 'SCHEDULED', 'PRE_RESTORE_SAFETY', 'IMPORTED', 'PRE_MIGRATION_SAFETY', 'MIGRATED']),
-  status: z.enum(['PENDING', 'RUNNING', 'COMPLETED', 'FAILED']),
+  status: z.enum(BACKUP_STATUSES),
   label: z.string().nullable(),
   sourceBackupId: z.string().nullable(),
   sizeBytesEncrypted: z.string().nullable(), // BigInt serialized as string over the wire

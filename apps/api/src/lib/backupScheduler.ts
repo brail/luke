@@ -27,12 +27,12 @@
  *   dumpPipeline.ts, their `expiresAt` is always `null`.
  */
 
-import { addCalendarDays, calendarDateIn, instantAt } from '@luke/core';
+import { addCalendarDays, calendarDateIn, instantAt, UNFINISHED_BACKUP_STATUSES } from '@luke/core';
 import type { BackupScope, BackupStatus, PrismaClient } from '@luke/db';
 
 import { getStorageProvider } from '../storage';
 
-import { createPendingBackupRecord, deleteBackupBlob, runBackupJob, UNFINISHED_BACKUP_STATUSES } from './backup/dumpPipeline';
+import { createPendingBackupRecord, deleteBackupBlob, runBackupJob } from './backup/dumpPipeline';
 import { liveBackupRecords, tryClaimBackupWork, type BackupWorkClaim } from './backup/exclusion';
 import { getBackupScheduleSettings, getConfigOrDefault } from './configManager';
 import { notifyAdmins, notifyDeduped, SYSTEM_FAILURE_DEDUP_MS } from './notifications';
@@ -126,14 +126,14 @@ export async function failInterruptedBackups(
   let scheduled: { id: string; errorMessage: string | null } | undefined;
   try {
     const candidates = await prisma.backupRecord.findMany({
-      where: { status: { in: UNFINISHED_BACKUP_STATUSES } },
+      where: { status: { in: [...UNFINISHED_BACKUP_STATUSES] } },
       select: { id: true },
     });
     const live = liveBackupRecords();
     const unowned = candidates.map(({ id }) => id).filter(id => !live.has(id));
     if (unowned.length === 0) return;
     const failed = await prisma.backupRecord.updateManyAndReturn({
-      where: { id: { in: unowned }, status: { in: UNFINISHED_BACKUP_STATUSES } },
+      where: { id: { in: unowned }, status: { in: [...UNFINISHED_BACKUP_STATUSES] } },
       data: {
         status: 'FAILED',
         errorMessage: when === 'start'

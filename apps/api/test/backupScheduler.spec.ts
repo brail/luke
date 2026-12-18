@@ -6,6 +6,7 @@
 
 import { beforeEach, describe, it, expect, vi } from 'vitest';
 
+import { UNFINISHED_BACKUP_STATUSES } from '@luke/core';
 import type { PrismaClient } from '@luke/db';
 
 import { latestBackupSlot, runTick } from '../src/lib/backupScheduler';
@@ -33,7 +34,6 @@ vi.mock('../src/lib/backup/dumpPipeline', () => ({
   createPendingBackupRecord: m.createPendingBackupRecord,
   runBackupJob: vi.fn(async () => undefined),
   deleteBackupBlob: vi.fn(),
-  UNFINISHED_BACKUP_STATUSES: ['PENDING', 'RUNNING'],
 }));
 vi.mock('../src/storage', () => ({ getStorageProvider: vi.fn() }));
 
@@ -102,7 +102,7 @@ describe('runTick with an invalid stored scope', () => {
     // Not the failure's key: a real failure right after the fix must still be reported.
     expect(m.notifyDeduped).toHaveBeenCalledWith(prisma, 'backup-schedule:invalid-scope', expect.any(Number), expect.any(Function));
     // Reaping reads the unfinished records, pruning the expired ones.
-    expect(backupRecord.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: { status: { in: ['PENDING', 'RUNNING'] } } }));
+    expect(backupRecord.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: { status: { in: [...UNFINISHED_BACKUP_STATUSES] } } }));
     expect(backupRecord.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: expect.objectContaining({ expiresAt: expect.anything() }) }));
   });
 

@@ -50,7 +50,7 @@ import {
   utcMidnightOf,
   type CalendarDate,
 } from '@luke/core';
-import type { Prisma, PrismaClient } from '@luke/db';
+import type { CalendarDigestDeliveryStatus, Prisma, PrismaClient } from '@luke/db';
 
 import { hasBrandAccess, resolveBrandAccess, resolveEventAudience } from '../services/calendarAudience.service';
 
@@ -600,9 +600,12 @@ function pairKey(userId: string, calendarId: string): string {
   return `${userId}|${calendarId}`;
 }
 
+/** Statuses of a delivery that may still be retried: failed, or claimed by a send that may have died. */
+const RETRIABLE_DIGEST_STATUSES = ['FAILED', 'SENDING'] as const satisfies readonly CalendarDigestDeliveryStatus[];
+
 /** Rows re-claimable at `at`: attempts left, send day not over, no live claim and no pending backoff. */
 function reclaimable(at: Date): Prisma.CalendarDigestDeliveryWhereInput {
-  return { status: { in: ['FAILED', 'SENDING'] }, leaseUntil: { lt: at }, attempts: { lt: MAX_ATTEMPTS }, expiresAt: { gt: at } };
+  return { status: { in: [...RETRIABLE_DIGEST_STATUSES] }, leaseUntil: { lt: at }, attempts: { lt: MAX_ATTEMPTS }, expiresAt: { gt: at } };
 }
 
 /**
@@ -690,7 +693,7 @@ async function retryDeliveries(prisma: PrismaClient, log: FastifyInstance['log']
           const task = taskByPair.get(pairKey(row.userId, row.calendarId));
           if (!task) {
             const { count } = await prisma.calendarDigestDelivery.updateMany({
-              where: { ...key, status: { in: ['FAILED', 'SENDING'] }, leaseUntil: { lt: deps.clock() } },
+              where: { ...key, status: { in: [...RETRIABLE_DIGEST_STATUSES] }, leaseUntil: { lt: deps.clock() } },
               data: { status: 'ABANDONED' },
             });
             if (count === 1) log.warn({ userId: row.userId, calendarId: row.calendarId }, 'Calendar digest: delivery abandoned, the email is no longer produced');

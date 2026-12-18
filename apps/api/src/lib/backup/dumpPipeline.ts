@@ -15,8 +15,8 @@ import { Readable } from 'stream';
 import { pipeline } from 'stream/promises';
 import { createGzip } from 'zlib';
 
-import { APP_STORAGE_BUCKETS, type IStorageProvider } from '@luke/core';
-import type { BackupScope, BackupStatus, BackupTrigger, PrismaClient } from '@luke/db';
+import { APP_STORAGE_BUCKETS, type IStorageProvider, UNFINISHED_BACKUP_STATUSES } from '@luke/core';
+import type { BackupScope, BackupTrigger, PrismaClient } from '@luke/db';
 
 import { getStorageProvider } from '../../storage';
 import { releaseIdentity } from '../appVersion';
@@ -35,9 +35,6 @@ import type { FastifyBaseLogger } from 'fastify';
 
 /** Matches both `ctx.logger` (router callers) and `fastify.log` (scheduler callers). */
 export type BackupLogger = FastifyBaseLogger;
-
-/** The states a backup record leaves; `COMPLETED` and `FAILED` are final: no write changes them (#349). */
-export const UNFINISHED_BACKUP_STATUSES: BackupStatus[] = ['PENDING', 'RUNNING'];
 
 /** Storage key of a backup's encrypted blob — the writer (here) and the deleter (router) must agree on this. */
 export function backupBlobKey(backupId: string): string {
@@ -232,7 +229,7 @@ export interface RunBackupJobParams {
  */
 export async function markBackupFailed(prisma: PrismaClient, backupId: string, message: string, logger: BackupLogger): Promise<void> {
   await prisma.backupRecord.updateMany({
-    where: { id: backupId, status: { in: UNFINISHED_BACKUP_STATUSES } },
+    where: { id: backupId, status: { in: [...UNFINISHED_BACKUP_STATUSES] } },
     data: { status: 'FAILED', errorMessage: message.slice(0, 2000) },
   }).then(
     ({ count }) => { if (count === 0) logger.warn({ backupId }, 'Backup: failure not recorded, the record had already ended'); },
@@ -252,7 +249,7 @@ export async function runBackupJob(params: RunBackupJobParams): Promise<void> {
   try {
     // From `PENDING`, or `RUNNING` as the migration bridge hands its record over; never from a final state.
     const { count } = await prisma.backupRecord.updateMany({
-      where: { id: backupId, status: { in: UNFINISHED_BACKUP_STATUSES } },
+      where: { id: backupId, status: { in: [...UNFINISHED_BACKUP_STATUSES] } },
       data: { status: 'RUNNING' },
     });
     if (count === 0) {

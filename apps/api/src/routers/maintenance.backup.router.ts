@@ -19,6 +19,7 @@ import {
   BackupScheduleConfigSchema,
   DEFAULT_LOCALE,
   formatInstant,
+  isUnfinishedBackup,
   RunMigrationBridgeInputSchema,
   type BackupExportHeader,
   type MaintenanceModeState,
@@ -30,7 +31,7 @@ import { APPROVED_ADMIN_WHERE } from '../lib/approvedUsers';
 import { logAudit, type AuditParams } from '../lib/auditLog';
 import { newAuditStageSchema } from '../lib/backup/auditStage';
 import { unwrapDek, wrapDekWithPassphrase } from '../lib/backup/crypto';
-import { createPendingBackupRecord, deleteBackupBlob, runBackupJob, UNFINISHED_BACKUP_STATUSES } from '../lib/backup/dumpPipeline';
+import { createPendingBackupRecord, deleteBackupBlob, runBackupJob } from '../lib/backup/dumpPipeline';
 import { claimBackupWork, claimRestore } from '../lib/backup/exclusion';
 import { classifySchemaCompatibility, runMigrationBridgeJob } from '../lib/backup/migrationBridge';
 import { neutralizeStagedRestore, type NeutralizationReport } from '../lib/backup/nonProductionRestore';
@@ -538,7 +539,7 @@ export const backupRouter = router({
 
         // Only a record that has ended (#349): a running job would upload its file after the row is gone.
         // `COMPLETED` and `FAILED` are final, so what was read holds to the end.
-        if (UNFINISHED_BACKUP_STATUSES.includes(record.status)) {
+        if (isUnfinishedBackup(record.status)) {
           throw new TRPCError({ code: 'CONFLICT', message: 'Il backup è ancora in corso: riprova quando è terminato' });
         }
 
