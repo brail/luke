@@ -27,6 +27,8 @@ vi.mock('next/navigation', () => ({
 vi.mock('next-auth/react', () => ({
   useSession: () => ({ data: { user: { role: 'admin' }, accessToken: 't' } }),
 }));
+// The fullscreen overlay asks whether maintenance locks the page; nothing here is about maintenance.
+vi.mock('../../../../../hooks/useMaintenanceLocked', () => ({ useMaintenanceLocked: () => false }));
 vi.mock('../../../../../contexts/AppContextProvider', () => ({
   useAppContext: () => ({
     brand: { id: BRAND, name: 'Nike' },

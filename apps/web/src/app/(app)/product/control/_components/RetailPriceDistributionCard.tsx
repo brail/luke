@@ -19,6 +19,7 @@ import {
   type ChartConfig,
 } from '../../../../../components/ui/chart';
 import { useCatalog } from '../../../../../hooks/useCatalog';
+import { chartSeriesKeys } from '../../../../../lib/chartKeys';
 import { UNASSIGNED_POSITIONING_KEY, computeRowRetailPrice } from '../../_shared/pricingCalc';
 
 import type { CollectionStatsCardProps, CollectionStatsRow } from './CollectionStatistics';
@@ -59,10 +60,6 @@ function computeNiceBins(min: number, max: number, targetBinCount: number): { mi
   return { min: niceMin, step, count: Math.round((niceMax - niceMin) / step) };
 }
 
-function slugify(value: string): string {
-  return value.toLowerCase().replace(/[^a-z0-9]+/g, '_');
-}
-
 /**
  * Requirement 1: row distribution per retail price band, highlighting the
  * positioning (stacked by pricePositioning) and counting rows without a price.
@@ -94,9 +91,10 @@ export function RetailPriceDistributionCard({ rows, parameterSets }: CollectionS
     // Every positioning a row holds, inactive or with no item at all, so no row is dropped (#245). The
     // colour follows the catalog position, so a positioning keeps it across layouts; values no item has follow.
     const catalogValues = all('pricePositioning').map(i => i.value);
-    order('pricePositioning', rows.flatMap(r => (r.pricePositioning ? [r.pricePositioning] : []))).forEach((value, i) => {
+    const seriesKey = chartSeriesKeys(order('pricePositioning', rows.flatMap(r => (r.pricePositioning ? [r.pricePositioning] : []))));
+    [...seriesKey].forEach(([value, key], i) => {
       const slot = catalogValues.includes(value) ? catalogValues.indexOf(value) : catalogValues.length + i;
-      config[slugify(value)] = { label: label('pricePositioning', value), color: CHART_SLOT_COLORS[slot % CHART_SLOT_COLORS.length] };
+      config[key] = { label: label('pricePositioning', value), color: CHART_SLOT_COLORS[slot % CHART_SLOT_COLORS.length] };
     });
 
     if (inCurrency.length === 0) {
@@ -117,7 +115,7 @@ export function RetailPriceDistributionCard({ rows, parameterSets }: CollectionS
 
     for (const { row, retail } of inCurrency) {
       const idx = Math.min(count - 1, Math.max(0, Math.floor((retail.retailPrice - min) / step)));
-      const key = row.pricePositioning ? slugify(row.pricePositioning) : UNASSIGNED_POSITIONING_KEY;
+      const key = (row.pricePositioning && seriesKey.get(row.pricePositioning)) || UNASSIGNED_POSITIONING_KEY;
       const target = bins[idx];
       target[key] = ((target[key] as number) ?? 0) + 1;
     }

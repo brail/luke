@@ -54,8 +54,9 @@ import {
   TooltipTrigger,
 } from '../../../../../components/ui/tooltip';
 import { useCatalog } from '../../../../../hooks/useCatalog';
-import { isRowCatalogField, ROW_CATALOG_TYPE } from '../../../../../lib/catalogOptions';
+import { isRowCatalogField, ROW_CATALOG_TYPE, type RowCatalogField } from '../../../../../lib/catalogOptions';
 import { matchesCriticality } from '../../../../../lib/criticalityBands';
+import { compareSortValues, type SortValue } from '../../../../../lib/sortValues';
 import { trpc } from '../../../../../lib/trpc';
 import { getTrpcErrorMessage } from '../../../../../lib/trpcErrorMessages';
 import { cn } from '../../../../../lib/utils';
@@ -105,13 +106,22 @@ function RowPhoto({ src, alt }: { src: string; alt: string }) {
 
 interface FilterOption { value: string; label: string; }
 
+/** Sortable columns compared on the row field of the same name, as stored. */
+type FieldSortColumn = keyof Pick<CollectionRowData, 'line' | 'article' | 'designer' | 'gender' | 'skuForecast' | 'qtyForecast'>;
+
+/**
+ * Every column a header can sort by. A header whose key is neither a row field nor handled by the
+ * comparator fails `tsc`: "supplier" used to read a field the row does not have and sorted by '' (#111).
+ */
+type SortColumn = 'margin' | 'progress' | 'supplier' | RowCatalogField | FieldSortColumn;
+
 interface FilterableHeaderProps {
-  col: string;
+  col: SortColumn;
   label: string;
   type: 'enum' | 'text' | 'number';
-  sortCol: string | null;
+  sortCol: SortColumn | null;
   sortDir: 'asc' | 'desc';
-  onSort: (col: string) => void;
+  onSort: (col: SortColumn) => void;
   filterValue?: string;
   onFilter: (col: string, value: string | null) => void;
   options?: FilterOption[];
@@ -428,7 +438,7 @@ export function CollectionGroupSection({
   );
 
   // Per-group sort/filter state
-  const [sortCol, setSortCol] = useState<string | null>(null);
+  const [sortCol, setSortCol] = useState<SortColumn | null>(null);
   const [sortDir, setSortDir] = useState<'asc' | 'desc'>('asc');
   const [columnFilters, setColumnFilters] = useState<Record<string, string>>({});
   // The active phases, then the retired ones these rows hold, and the one the filter is set to: their
@@ -505,7 +515,7 @@ export function CollectionGroupSection({
     setColumnFilterOperators(prev => ({ ...prev, [col]: op }));
   };
 
-  const handleSort = (col: string) => {
+  const handleSort = (col: SortColumn) => {
     if (sortCol === col) {
       if (sortDir === 'asc') {
         setSortDir('desc');
@@ -582,8 +592,8 @@ export function CollectionGroupSection({
 
     if (sortCol) {
       rows = [...rows].sort((a, b) => {
-        let va: number | string;
-        let vb: number | string;
+        let va: SortValue;
+        let vb: SortValue;
         if (sortCol === 'margin') {
           va = computeRowMargin(a, parameterSets)?.margin ?? -Infinity;
           vb = computeRowMargin(b, parameterSets)?.margin ?? -Infinity;
@@ -592,18 +602,19 @@ export function CollectionGroupSection({
           // In season order (#159); a row with no phase first, as before.
           va = a.phaseId ? seasonRank(a.phaseId) : -1;
           vb = b.phaseId ? seasonRank(b.phaseId) : -1;
+        } else if (sortCol === 'supplier') {
+          va = resolveVendorName(a.vendor, '');
+          vb = resolveVendorName(b.vendor, '');
         } else if (isRowCatalogField(sortCol)) {
           // By the label shown, not the stored value (#245).
           const type = ROW_CATALOG_TYPE[sortCol];
           va = a[sortCol] ? catalogLabel(type, a[sortCol]) : '';
           vb = b[sortCol] ? catalogLabel(type, b[sortCol]) : '';
         } else {
-          va = (a as Record<string, unknown>)[sortCol] as number | string ?? '';
-          vb = (b as Record<string, unknown>)[sortCol] as number | string ?? '';
+          va = a[sortCol];
+          vb = b[sortCol];
         }
-        const cmp = typeof va === 'number'
-          ? (va as number) - (vb as number)
-          : String(va).localeCompare(String(vb), 'it');
+        const cmp = compareSortValues(va, vb);
         return sortDir === 'asc' ? cmp : -cmp;
       });
     }

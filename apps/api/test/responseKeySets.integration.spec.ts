@@ -145,10 +145,14 @@ describe('responses trimmed to what their screens read', () => {
     );
     const DETAIL = sorted(
       'id', 'collectionLayoutId', 'revisionNumber', 'revisionTypeValue', 'cause', 'milestoneId', 'notes', 'createdAt',
-      'createdBy', 'groups',
+      'createdBy', 'groups', 'collectionLayout',
     );
     expect(keysOf(created)).toEqual(DETAIL);
     expect(keysOf(detail)).toEqual(DETAIL);
+    // The revision page prices the snapshot with its own brand and season, not the header's (#111).
+    for (const revision of [created, detail]) {
+      expect(revision.collectionLayout).toEqual({ brandId: brand.id, seasonId: season.id });
+    }
     expect(keysOf(summary)).toEqual(SUMMARY);
     expect(keysOf(asOf.revision)).toEqual(SUMMARY);
     for (const revision of [created, detail, summary, asOf.revision]) {

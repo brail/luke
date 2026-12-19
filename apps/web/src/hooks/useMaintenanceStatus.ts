@@ -13,17 +13,22 @@ import { trpc } from '../lib/trpc';
  * `maintenance.mode.getStatus` needs a session (ADR-042 (superseded by ADR-049)), so without one nothing is asked and no
  * state is returned — a cached answer from before a logout included — and an SSE message is
  * ignored.
+ *
+ * `follow: false` only reads the answer the following instance (`MaintenanceGate`, mounted once)
+ * keeps fresh: no poll, no refetch on a push, none on mount.
  */
-export function useMaintenanceStatus() {
+export function useMaintenanceStatus({ follow = true }: { follow?: boolean } = {}) {
   const signedIn = useSession().status === 'authenticated';
+  const poll = useSseFallbackPoll();
   const statusQuery = trpc.maintenance.mode.getStatus.useQuery(undefined, {
     enabled: signedIn,
     // During a window a user who cannot bypass it gets no stream: this poll shows its end.
-    refetchInterval: useSseFallbackPoll(),
+    refetchInterval: follow ? poll : false,
+    staleTime: follow ? undefined : Infinity,
   });
 
   useSseMessage<{ type: string }>(data => {
-    if (signedIn && (data.type === 'maintenance-mode' || data.type === 'connected')) {
+    if (follow && signedIn && (data.type === 'maintenance-mode' || data.type === 'connected')) {
       void statusQuery.refetch();
     }
   });

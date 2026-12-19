@@ -3,13 +3,13 @@
 import { History } from 'lucide-react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { createPortal } from 'react-dom';
 import { toast } from 'sonner';
 
 import type { RouterOutputs } from '@luke/api';
 import type { CollectionGender, CollectionLayoutRowInput } from '@luke/core';
 
 import { CreateActionButton } from '../../../../components/CreateActionButton';
+import { FullscreenOverlay } from '../../../../components/FullscreenOverlay';
 import { PageHeader } from '../../../../components/PageHeader';
 import { PermissionButton } from '../../../../components/PermissionButton';
 import { SectionCard } from '../../../../components/SectionCard';
@@ -95,16 +95,6 @@ export default function CollectionLayoutPage() {
   // ─── UI state ───────────────────────────────────────────────────
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [showCreateRevision, setShowCreateRevision] = useState(false);
-
-  // Close fullscreen with Escape
-  useEffect(() => {
-    if (!isFullscreen) return;
-    const handler = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setIsFullscreen(false);
-    };
-    window.addEventListener('keydown', handler);
-    return () => window.removeEventListener('keydown', handler);
-  }, [isFullscreen]);
 
   const [groupDialog, setGroupDialog] = useState<{
     mode: 'create' | 'edit';
@@ -473,60 +463,55 @@ export default function CollectionLayoutPage() {
         </>
       )}
 
-      {/* Fullscreen overlay — rendered in the body to escape the SidebarProvider stacking context */}
-      {isFullscreen &&
-        layout &&
-        createPortal(
-          <div className="fixed inset-0 z-50 bg-background flex flex-col">
-            <div className="shrink-0 border-b px-6 py-3 flex items-center justify-between bg-card">
-              <div className="flex items-center gap-3">
-                <span className="font-semibold text-sm">Collection Layout</span>
-                {brand && season && (
-                  <span className="text-sm text-muted-foreground">
-                    {brand.name} — {season.code} {season.year}
-                  </span>
-                )}
-              </div>
-            </div>
-            <div className="flex-1 overflow-y-auto p-6">
-              <CollectionLayoutTable
-                layout={layout}
-                canUpdate={canUpdate}
-                parameterSets={parameterSets}
-                onAddGroup={() => setGroupDialog({ mode: 'create' })}
-                onAddRow={groupId =>
-                  openRowDrawer({ mode: 'create', defaultGroupId: groupId })
-                }
-                onEditRow={openEditRow}
-                onDuplicateRow={(rowId, includeQuotations) => submitDuplicateRow({ rowId, includeQuotations })}
-                onDeleteRow={rowId => deleteRowMutation.mutate({ rowId })}
-                onRenameGroup={group => setGroupDialog({ mode: 'edit', group })}
-                onDeleteGroup={groupId =>
-                  deleteGroupMutation.mutate({ groupId })
-                }
-                onUpdateSettings={settings =>
-                  updateSettingsMutation.mutate({
-                    collectionLayoutId: layout.id,
-                    ...settings,
-                  })
-                }
-                isDeletingRow={deleteRowMutation.isPending}
-                isDuplicatingRow={duplicateRowMutation.isPending}
-                isFullscreen
-                onToggleFullscreen={() => setIsFullscreen(false)}
-                onExportXlsx={rowIds =>
-                  exportXlsxMutation.mutate({ collectionLayoutId: layout.id, rowIds })
-                }
-                isExportingXlsx={exportXlsxMutation.isPending}
-                onExportPdf={rowIds =>
-                  exportPdfMutation.mutate({ collectionLayoutId: layout.id, rowIds })
-                }
-                isExportingPdf={exportPdfMutation.isPending}
-              />
-            </div>
-          </div>,
-          document.body
-        )}
+      {layout && (
+        <FullscreenOverlay
+          open={isFullscreen}
+          onOpenChange={setIsFullscreen}
+          title="Collection Layout"
+          meta={
+            brand && season && (
+              <span className="text-sm text-muted-foreground">
+                {brand.name} — {season.code} {season.year}
+              </span>
+            )
+          }
+        >
+          <CollectionLayoutTable
+            layout={layout}
+            canUpdate={canUpdate}
+            parameterSets={parameterSets}
+            onAddGroup={() => setGroupDialog({ mode: 'create' })}
+            onAddRow={groupId =>
+              openRowDrawer({ mode: 'create', defaultGroupId: groupId })
+            }
+            onEditRow={openEditRow}
+            onDuplicateRow={(rowId, includeQuotations) => submitDuplicateRow({ rowId, includeQuotations })}
+            onDeleteRow={rowId => deleteRowMutation.mutate({ rowId })}
+            onRenameGroup={group => setGroupDialog({ mode: 'edit', group })}
+            onDeleteGroup={groupId =>
+              deleteGroupMutation.mutate({ groupId })
+            }
+            onUpdateSettings={settings =>
+              updateSettingsMutation.mutate({
+                collectionLayoutId: layout.id,
+                ...settings,
+              })
+            }
+            isDeletingRow={deleteRowMutation.isPending}
+            isDuplicatingRow={duplicateRowMutation.isPending}
+            isFullscreen
+            onToggleFullscreen={() => setIsFullscreen(false)}
+            onExportXlsx={rowIds =>
+              exportXlsxMutation.mutate({ collectionLayoutId: layout.id, rowIds })
+            }
+            isExportingXlsx={exportXlsxMutation.isPending}
+            onExportPdf={rowIds =>
+              exportPdfMutation.mutate({ collectionLayoutId: layout.id, rowIds })
+            }
+            isExportingPdf={exportPdfMutation.isPending}
+          />
+        </FullscreenOverlay>
+      )}
 
       {/* Group create/edit dialog */}
       <CollectionGroupDialog

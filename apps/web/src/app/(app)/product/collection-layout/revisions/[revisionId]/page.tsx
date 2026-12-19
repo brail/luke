@@ -11,7 +11,6 @@ import { PageHeader } from '../../../../../../components/PageHeader';
 import { Badge } from '../../../../../../components/ui/badge';
 import { Button } from '../../../../../../components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '../../../../../../components/ui/card';
-import { useAppContext } from '../../../../../../contexts/AppContextProvider';
 import { useCatalog } from '../../../../../../hooks/useCatalog';
 import { useFormatDate } from '../../../../../../hooks/useFormatDate';
 import { usePermission } from '../../../../../../hooks/usePermission';
@@ -94,7 +93,6 @@ export default function RevisionDetailPage() {
   const fmt = useFormatDate();
   const { can } = usePermission();
   const { label } = useCatalog();
-  const { brand, season } = useAppContext();
   const canViewRevisions = can('collection_layout:view_revisions');
 
   const [viewRow, setViewRow] = useState<CollectionRow | null>(null);
@@ -113,9 +111,12 @@ export default function RevisionDetailPage() {
     { enabled: !!collectionLayoutId && canViewRevisions, staleTime: 5 * 60 * 1000 },
   );
 
+  // The revision's own brand and season, not the header's: its quotations name their parameter sets.
+  const brandId = meta?.collectionLayout.brandId;
+  const seasonId = meta?.collectionLayout.seasonId;
   const { data: parameterSets = [] } = trpc.pricing.parameterSets.list.useQuery(
-    { brandId: brand?.id ?? '', seasonId: season?.id ?? '' },
-    { enabled: !!brand?.id && !!season?.id },
+    { brandId: brandId ?? '', seasonId: seasonId ?? '' },
+    { enabled: !!brandId && !!seasonId },
   );
 
   const exportXlsxMutation = trpc.collectionLayoutRevision.export.xlsx.useMutation({
@@ -226,8 +227,8 @@ export default function RevisionDetailPage() {
           groups={mappedLayout.groups as any}
           parameterSets={parameterSets as any}
           availableGenders={[...COLLECTION_GENDER]}
-          brandId={brand?.id ?? ''}
-          seasonId={season?.id ?? ''}
+          brandId={meta.collectionLayout.brandId}
+          seasonId={meta.collectionLayout.seasonId}
           canUpdate={false}
           onSubmit={() => {}}
           // Read-only historic snapshot: `canUpdate={false}` disables completion control,

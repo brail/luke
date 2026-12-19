@@ -26,6 +26,24 @@ const REVISION_AUTHOR = {
 } as const;
 const REVISION_OMIT = { createdByUserId: true } as const;
 
+/**
+ * What a full revision carries: its author, its snapshot, and its layout's brand and season — the
+ * revision page prices the snapshot with those, not with the brand and season the header shows.
+ */
+const REVISION_DETAIL_INCLUDE = {
+  createdBy: REVISION_AUTHOR,
+  collectionLayout: { select: { brandId: true, seasonId: true } },
+  groups: {
+    include: {
+      rows: {
+        include: { quotationRevisions: { orderBy: { order: 'asc' } } },
+        orderBy: { order: 'asc' },
+      },
+    },
+    orderBy: { order: 'asc' },
+  },
+} as const;
+
 export type RevisionSummary = Pick<
   CollectionLayoutRevision,
   'id' | 'revisionNumber' | 'revisionTypeValue' | 'cause' | 'milestoneId' | 'notes' | 'createdAt'
@@ -56,6 +74,7 @@ export type GroupRevisionData = CollectionGroupRevision & {
 // Without `createdByUserId`: no reader takes the author's id from a revision response.
 export type RevisionDetail = Omit<CollectionLayoutRevision, 'createdByUserId'> & {
   createdBy: RevisionAuthor;
+  collectionLayout: { brandId: string; seasonId: string };
   groups: GroupRevisionData[];
 };
 
@@ -256,18 +275,7 @@ export async function createRevision(
     const revisionDetail = await tx.collectionLayoutRevision.findUniqueOrThrow({
       where: { id: revision.id },
       omit: REVISION_OMIT,
-      include: {
-        createdBy: REVISION_AUTHOR,
-        groups: {
-          include: {
-            rows: {
-              include: { quotationRevisions: { orderBy: { order: 'asc' } } },
-              orderBy: { order: 'asc' },
-            },
-          },
-          orderBy: { order: 'asc' },
-        },
-      },
+      include: REVISION_DETAIL_INCLUDE,
     });
     return { revision: revisionDetail, missingPhotoRowIds };
   });
@@ -320,18 +328,7 @@ export async function getRevisionDetail(
   return prisma.collectionLayoutRevision.findUniqueOrThrow({
     where: { id: revisionId },
     omit: REVISION_OMIT,
-    include: {
-      createdBy: REVISION_AUTHOR,
-      groups: {
-        include: {
-          rows: {
-            include: { quotationRevisions: { orderBy: { order: 'asc' } } },
-            orderBy: { order: 'asc' },
-          },
-        },
-        orderBy: { order: 'asc' },
-      },
-    },
+    include: REVISION_DETAIL_INCLUDE,
   }) as unknown as Promise<RevisionDetail>;
 }
 

@@ -17,6 +17,7 @@ import {
   markedLabel,
 } from '@luke/core';
 
+import { DecimalInput } from '../../../../../components/DecimalInput';
 import { PermissionButton } from '../../../../../components/PermissionButton';
 import { PhaseBadge } from '../../../../../components/PhaseBadge';
 import { PhaseSelect } from '../../../../../components/PhaseSelect';
@@ -100,11 +101,6 @@ export function SectionHeader({ title }: { title: string }) {
  * height can't drift between the fields.
  */
 const PLANNING_FIELD_LABEL = 'flex h-6 items-center';
-
-function parsePositiveFloat(value: string): number | null {
-  const parsed = parseFloat(value);
-  return value !== '' && !isNaN(parsed) && parsed > 0 ? parsed : null;
-}
 
 function parsePositiveInt(value: string): number | null {
   const parsed = parseInt(value, 10);
@@ -909,14 +905,11 @@ export function PricingFooterSection({
             <FormItem className="flex items-center gap-3 space-y-0 shrink-0">
               <FormLabel className="shrink-0 text-sm">Impianti (€)</FormLabel>
               <FormControl>
-                <Input
-                  type="number"
+                <DecimalInput
                   className="w-28"
                   placeholder="0.00"
-                  step={0.01}
-                  min={0}
-                  value={field.value ?? ''}
-                  onChange={e => field.onChange(parsePositiveFloat(e.target.value))}
+                  value={field.value}
+                  onValueChange={field.onChange}
                   disabled={!canUpdate}
                 />
               </FormControl>
@@ -1033,15 +1026,12 @@ export function PricingFooterSection({
                                 {sellSym}
                               </span>
                             )}
-                            <Input
-                              type="number"
+                            <DecimalInput
                               inputSize="sm"
                               className={cn('w-[88px]', sellSym && 'pl-5')} // 88px: price input width tuned for currency values; no exact scale match
                               placeholder="0.00"
-                              step={0.01}
-                              min={0}
-                              value={q.retailPrice ?? ''}
-                              onChange={e => onUpdateField(q.id, 'retailPrice', parsePositiveFloat(e.target.value))}
+                              value={q.retailPrice}
+                              onValueChange={v => onUpdateField(q.id, 'retailPrice', v)}
                               onKeyDown={handleQuotationEnter}
                               disabled={!canUpdate || !q.pricingParameterSetId}
                             />
@@ -1056,15 +1046,12 @@ export function PricingFooterSection({
                                 {buySym}
                               </span>
                             )}
-                            <Input
-                              type="number"
+                            <DecimalInput
                               inputSize="sm"
                               className={cn('w-[88px]', buySym && 'pl-5')} // 88px: price input width tuned for currency values; no exact scale match
                               placeholder="0.00"
-                              step={0.01}
-                              min={0}
-                              value={q.supplierQuotation ?? ''}
-                              onChange={e => onUpdateField(q.id, 'supplierQuotation', parsePositiveFloat(e.target.value))}
+                              value={q.supplierQuotation}
+                              onValueChange={v => onUpdateField(q.id, 'supplierQuotation', v)}
                               onKeyDown={handleQuotationEnter}
                               disabled={!canUpdate || !q.pricingParameterSetId}
                             />

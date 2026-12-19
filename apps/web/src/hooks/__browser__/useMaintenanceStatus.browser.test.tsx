@@ -15,7 +15,7 @@ const { query, session, sse } = vi.hoisted(() => ({
     data: undefined as { status: string } | undefined,
     isLoading: false,
     refetch: vi.fn(),
-    options: undefined as { enabled?: boolean; refetchInterval?: number | false } | undefined,
+    options: undefined as { enabled?: boolean; refetchInterval?: number | false; staleTime?: number } | undefined,
   },
   session: { status: 'authenticated' as 'authenticated' | 'unauthenticated' | 'loading' },
   sse: { handler: undefined as ((data: { type: string }) => void) | undefined, connected: false },
@@ -26,7 +26,7 @@ vi.mock('../../lib/trpc', () => ({
     maintenance: {
       mode: {
         getStatus: {
-          useQuery: (_input: unknown, options: { enabled?: boolean; refetchInterval?: number | false }) => {
+          useQuery: (_input: unknown, options: { enabled?: boolean; refetchInterval?: number | false; staleTime?: number }) => {
             query.options = options;
             return query;
           },
@@ -97,4 +97,14 @@ test('polls every 2 minutes only while the stream is down, and catches up when i
   expect(query.options?.refetchInterval).toBe(false);
   sse.handler?.({ type: 'connected' });
   expect(query.refetch).toHaveBeenCalledOnce();
+});
+
+test('a reader that does not follow returns the state the gate keeps fresh, and asks for nothing itself', async () => {
+  query.data = { status: 'ACTIVE' };
+  const { result } = await renderHook(() => useMaintenanceStatus({ follow: false }));
+
+  expect(result.current.state).toEqual({ status: 'ACTIVE' });
+  expect(query.options).toMatchObject({ enabled: true, refetchInterval: false, staleTime: Infinity });
+  sse.handler?.({ type: 'maintenance-mode' });
+  expect(query.refetch).not.toHaveBeenCalled();
 });

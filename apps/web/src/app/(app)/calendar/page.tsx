@@ -2,12 +2,12 @@
 
 import { Calendar, CalendarClock, CalendarPlus, RefreshCw, Copy, Plus, List, GanttChart, CalendarRange, CalendarDays, Maximize2, Minimize2, ChevronDown, Check, MoreHorizontal, Snowflake } from 'lucide-react';
 import { useState, useMemo, useEffect, useCallback } from 'react';
-import { createPortal } from 'react-dom';
 import { toast } from 'sonner';
 
 import type { CalendarDate } from '@luke/core';
 
 import { ConfirmDialog } from '../../../components/ConfirmDialog';
+import { FullscreenOverlay } from '../../../components/FullscreenOverlay';
 import { Badge } from '../../../components/ui/badge';
 import { Button } from '../../../components/ui/button';
 import { Card, CardContent } from '../../../components/ui/card';
@@ -72,13 +72,6 @@ export default function CalendarPage() {
   // unfreeze just confirms, but there's only ever one active target regardless of which.
   const [activeGroupAction, setActiveGroupAction] = useState<{ type: 'freeze' | 'unfreeze' | 'amend'; groupId: string } | null>(null);
   const [isFullscreen, setIsFullscreen] = useState(false);
-
-  useEffect(() => {
-    if (!isFullscreen) return;
-    const handler = (e: KeyboardEvent) => { if (e.key === 'Escape') setIsFullscreen(false); };
-    window.addEventListener('keydown', handler);
-    return () => window.removeEventListener('keydown', handler);
-  }, [isFullscreen]);
 
   const contextBrandId = brand?.id ?? null;
   const enabled = !!contextBrandId && !!season?.id;
@@ -651,23 +644,25 @@ export default function CalendarPage() {
 
       {!isFullscreen && calendarBody}
 
-      {isFullscreen && createPortal(
-        <div className="fixed inset-0 z-50 bg-background flex flex-col">
-          <div className="shrink-0 border-b px-6 py-3 flex items-center justify-between bg-card">
-            <div className="flex items-center gap-3">
-              <span className="font-semibold text-sm">Calendario Stagionale</span>
-              {seasonStateBadge}
-              {season && <span className="text-sm text-muted-foreground">{season.name}{season.year ? ` · ${season.year}` : ''}</span>}
-            </div>
-            <div className="flex gap-2 items-center">
-              {actionBar}
-              <Button variant="ghost" size="sm" onClick={() => setIsFullscreen(false)} title="Riduci"><Minimize2 size={14} /></Button>
-            </div>
-          </div>
-          <div className="flex-1 overflow-y-auto p-6">{calendarBody}</div>
-        </div>,
-        document.body
-      )}
+      <FullscreenOverlay
+        open={isFullscreen}
+        onOpenChange={setIsFullscreen}
+        title="Calendario Stagionale"
+        meta={
+          <>
+            {seasonStateBadge}
+            {season && <span className="text-sm text-muted-foreground">{season.name}{season.year ? ` · ${season.year}` : ''}</span>}
+          </>
+        }
+        actions={
+          <>
+            {actionBar}
+            <Button variant="ghost" size="sm" onClick={() => setIsFullscreen(false)} title="Riduci"><Minimize2 size={14} /></Button>
+          </>
+        }
+      >
+        {calendarBody}
+      </FullscreenOverlay>
 
       {/* Event detail / edit dialog */}
       {activeEvent && (

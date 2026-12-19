@@ -27,7 +27,9 @@ export default function RootLayout({
       <body className="bg-background text-foreground">
         <Providers>{children}</Providers>
         <ToastDismisser />
+        {/* Clickable above a modal, which turns pointer events off on everything outside it. */}
         <Toaster
+          className="pointer-events-auto"
           position="bottom-right"
           richColors
           duration={2000}
