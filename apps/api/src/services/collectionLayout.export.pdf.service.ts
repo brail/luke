@@ -1,12 +1,11 @@
 
 import {
-  DEFAULT_OPTIMAL_MARGIN,
   NUMERIC_DATE_TIME,
-  classifyMargin,
+  formatMarginPct,
   retailMargin,
-  skuWeightedAverage,
+  rowMargin,
 } from '@luke/core';
-import type { StorageBucket } from '@luke/core';
+import type { MarginStatus, StorageBucket } from '@luke/core';
 import type { PrismaClient,
   Brand,
   CollectionGroup,
@@ -17,6 +16,7 @@ import type { PrismaClient,
 
 import { imageFetchLimiter } from '../lib/export/concurrency';
 import { bufferToDataUri, EMBED_OVERSAMPLE_FACTOR, resizeForEmbed } from '../lib/export/image';
+import { MARGIN_STATUS_EXPORT_COLORS } from '../lib/export/marginColors';
 import { buildBrandPageHeader, buildPdfFooter, createPdfBuffer, formatExportInstant, fetchCompanyExportContext } from '../lib/export/pdf';
 
 import { readAssetBuffer, resolveLogoDataUri } from './asset.service';
@@ -81,12 +81,6 @@ const HEADER_FILL       = '#E8E0D5';
 const GROUP_HEADER_FILL = '#C8BFB3';
 const SUBTOTAL_FILL     = '#F2EDE8';
 const TOTAL_FILL        = '#C8BFB3';
-const MARGIN_COLOR_GOOD = '#15803D';
-const MARGIN_COLOR_WARN = '#D97706';
-const MARGIN_COLOR_BAD  = '#B91C1C';
-const MARGIN_FILL_GOOD  = '#DCFCE7';
-const MARGIN_FILL_WARN  = '#FEF3C7';
-const MARGIN_FILL_BAD   = '#FEE2E2';
 
 // ─── Cell margin helpers ──────────────────────────────────────────────────────
 
@@ -107,31 +101,26 @@ const IMAGE_WIDTH  = 44;
 const IMAGE_HEIGHT = 20;
 
 // ─── Margin computation ───────────────────────────────────────────────────────
-// Margin, status, SKU weighting and default target are all core's, as the web's `computeRowMargin`
+// Margin, status and SKU weighting are all core's (`rowMargin`), as the web's `computeRowMargin`
 // (apps/web/src/app/(app)/product/_shared/pricingCalc.ts) uses them: a row shows the same margin
 // and status on screen and in the PDF.
 
-/** SKU-weighted mean margin when any quotation has SKU > 0, arithmetic mean otherwise. */
+/**
+ * A row's margin and status (`rowMargin`), as the screen's `computeRowMargin` gives them: the
+ * SKU-weighted margin of its priced quotations, unrounded, and the worst of their statuses, each
+ * against its own parameter set's target.
+ */
 export function computeMarginResult(
   quotations: QuotationWithParamSet[],
-): { pct: number; isAboveTarget: boolean; isWarning: boolean } | null {
-  const margins: Array<{ value: number; sku: number | null }> = [];
-  let refOptimal = DEFAULT_OPTIMAL_MARGIN;
+): { margin: number; status: MarginStatus } | null {
+  const priced: Array<{ margin: number; optimalMargin: number; sku: number | null }> = [];
   for (const q of quotations) {
     const ps = q.pricingParameterSet;
     if (!ps || !q.supplierQuotation || !q.retailPrice) continue;
     if (q.supplierQuotation <= 0 || q.retailPrice <= 0) continue;
-    margins.push({ value: retailMargin(q.supplierQuotation, q.retailPrice, ps), sku: q.sku ?? null });
-    refOptimal = ps.optimalMargin;
+    priced.push({ margin: retailMargin(q.supplierQuotation, q.retailPrice, ps), optimalMargin: ps.optimalMargin, sku: q.sku ?? null });
   }
-  if (margins.length === 0) return null;
-  const avg = skuWeightedAverage(margins);
-  const status = classifyMargin(avg * 100, refOptimal);
-  return {
-    pct: Math.round(avg * 10000) / 100,
-    isAboveTarget: status === 'green',
-    isWarning: status === 'yellow',
-  };
+  return rowMargin(priced);
 }
 
 // ─── Table layout ─────────────────────────────────────────────────────────────
@@ -315,11 +304,11 @@ export async function buildCollectionLayoutPdf(
 
         const marginCell: Content = marginResult
           ? {
-              text: `${marginResult.pct.toFixed(2)}%`,
+              text: formatMarginPct(marginResult.margin),
               fontSize: 7,
               bold: true,
-              color: marginResult.isAboveTarget ? MARGIN_COLOR_GOOD : marginResult.isWarning ? MARGIN_COLOR_WARN : MARGIN_COLOR_BAD,
-              fillColor: marginResult.isAboveTarget ? MARGIN_FILL_GOOD : marginResult.isWarning ? MARGIN_FILL_WARN : MARGIN_FILL_BAD,
+              color: MARGIN_STATUS_EXPORT_COLORS[marginResult.status].text,
+              fillColor: MARGIN_STATUS_EXPORT_COLORS[marginResult.status].fill,
               alignment: 'center' as const,
               margin: CELL_MARGIN,
             }

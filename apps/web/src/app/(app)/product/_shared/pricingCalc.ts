@@ -2,9 +2,10 @@
 
 import type { RouterOutputs } from '@luke/api';
 import {
+  boundedWeightedMean,
   DEFAULT_OPTIMAL_MARGIN,
-  classifyMargin,
   retailMargin,
+  rowMargin,
   skuWeightedAverage,
   type MarginStatus,
 } from '@luke/core';
@@ -32,55 +33,43 @@ export function getReferenceOptimalMargin(parameterSets: PricingParameterSet[]):
 }
 
 /**
- * SKU-weighted average margin if any quotation has sku set; otherwise arithmetic average.
- * Unrounded, as every margin is until `formatMarginPct` shows it.
+ * A row's margin and status (`rowMargin`): the SKU-weighted margin of its priced quotations,
+ * unrounded as every margin is until `formatMarginPct` shows it, and the worst of their statuses,
+ * each against its own parameter set's target — the layout PDF uses the same function.
  */
 export function computeRowMargin(
   row: MarginComputeInput,
   parameterSets: PricingParameterSet[]
 ): { margin: number; isAboveTarget: boolean; marginStatus: MarginStatus } | null {
-  const computed: Array<{ value: number; sku: number | null }> = [];
-  let refOptimalMargin = DEFAULT_OPTIMAL_MARGIN;
-
+  const priced: Array<{ margin: number; optimalMargin: number; sku: number | null }> = [];
   for (const q of row.quotations ?? []) {
     if (!q?.pricingParameterSetId || !q?.supplierQuotation || !q?.retailPrice) continue;
     if (q.supplierQuotation <= 0 || q.retailPrice <= 0) continue;
     const ps = parameterSets.find(p => p.id === q.pricingParameterSetId);
     if (!ps) continue;
-
-    computed.push({ value: retailMargin(q.supplierQuotation, q.retailPrice, ps), sku: q.sku ?? null });
-    refOptimalMargin = ps.optimalMargin;
+    priced.push({ margin: retailMargin(q.supplierQuotation, q.retailPrice, ps), optimalMargin: ps.optimalMargin, sku: q.sku ?? null });
   }
 
-  if (computed.length === 0) return null;
-
-  const avg = skuWeightedAverage(computed);
-  const marginStatus = classifyMargin(avg * 100, refOptimalMargin);
-
-  return {
-    margin: avg,
-    isAboveTarget: marginStatus === 'green',
-    marginStatus,
-  };
+  const result = rowMargin(priced);
+  return result && { margin: result.margin, isAboveTarget: result.status === 'green', marginStatus: result.status };
 }
 
 /**
- * Quantity-weighted average margin across multiple collection rows, unrounded.
- * Returns null when no row has computable margin data.
+ * Quantity-weighted average margin across multiple collection rows, unrounded, bounded by the rows
+ * that carry a quantity (`boundedWeightedMean`). Returns null when no such row has a computable margin.
  */
 export function computeWeightedMargin(
   rows: MarginComputeInput[],
   parameterSets: PricingParameterSet[]
 ): number | null {
-  let totalQty = 0;
-  let weightedSum = 0;
+  const weighted: Array<{ value: number; weight: number }> = [];
   for (const row of rows) {
     const m = computeRowMargin(row, parameterSets);
-    if (!m) continue;
-    weightedSum += m.margin * (row.qtyForecast ?? 0);
-    totalQty += row.qtyForecast ?? 0;
+    const qty = row.qtyForecast ?? 0;
+    // A row with no quantity weighs nothing, and must not widen the mean's bound either.
+    if (m && qty > 0) weighted.push({ value: m.margin, weight: qty });
   }
-  return totalQty > 0 ? weightedSum / totalQty : null;
+  return weighted.length > 0 ? boundedWeightedMean(weighted) : null;
 }
 
 /**

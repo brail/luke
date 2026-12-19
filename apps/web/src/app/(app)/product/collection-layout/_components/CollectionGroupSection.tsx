@@ -20,6 +20,7 @@ import {
   formatMarginPct,
   type CollectionColumnKey,
   markedLabel,
+  roundMarginPct,
 } from '@luke/core';
 
 import { ConfirmDialog } from '../../../../../components/ConfirmDialog';
@@ -585,7 +586,9 @@ export function CollectionGroupSection({
         const threshold = Number(columnFilters.margin);
         const op = columnFilterOperators.margin ?? 'gte';
         if (!m || isNaN(threshold)) return false;
-        if (op === 'gte' ? m.margin * 100 < threshold : m.margin * 100 > threshold) return false;
+        // On the margin as the column shows it (`formatMarginPct`): a row reading 52.0% passes "≥ 52".
+        const shown = roundMarginPct(m.margin);
+        if (op === 'gte' ? shown < threshold : shown > threshold) return false;
       }
       return true;
     });

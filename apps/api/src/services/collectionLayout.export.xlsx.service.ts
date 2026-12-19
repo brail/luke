@@ -3,7 +3,7 @@ import ExcelJS from 'exceljs';
 
 
 import { classifyMargin, retailMargin } from '@luke/core';
-import type { StorageBucket } from '@luke/core';
+import type { MarginStatus, StorageBucket } from '@luke/core';
 import type { PrismaClient,
   CollectionLayout,
   CollectionGroup,
@@ -14,6 +14,7 @@ import type { PrismaClient,
 
 import { imageFetchLimiter } from '../lib/export/concurrency';
 import { EMBED_OVERSAMPLE_FACTOR, extensionForExcelJs, resizeForEmbed } from '../lib/export/image';
+import { excelColor, MARGIN_STATUS_EXPORT_COLORS, marginCellValue } from '../lib/export/marginColors';
 import { applyStreamingHeaderStyle } from '../lib/export/xlsxStreaming';
 
 import { readAssetBuffer } from './asset.service';
@@ -54,21 +55,17 @@ function addLabelValueRow(sheet: ExcelJS.Worksheet, label: string, value: string
 // ─── Margin computation per quotation ─────────────────────────────────────────
 
 type QuotationMarginResult = {
-  pct: number;
-  status: 'green' | 'yellow' | 'red';
-  fillColor: string;
+  /** The margin as a fraction, unrounded: classified as it is, rounded once where it is written. */
+  margin: number;
+  status: MarginStatus;
 };
 
 export function computeQuotationMargin(q: QuotationWithParamSet): QuotationMarginResult | null {
   if (!q.pricingParameterSet || !q.supplierQuotation || !q.retailPrice) return null;
   if (q.supplierQuotation <= 0 || q.retailPrice <= 0) return null;
   const ps = q.pricingParameterSet;
-  const margin = retailMargin(q.supplierQuotation, q.retailPrice, ps) * 100;
-  const pct    = Math.round(margin * 100) / 100;
-  // Classified unrounded, as on screen and in the PDF: the rounded figure is for display.
-  const status = classifyMargin(margin, ps.optimalMargin);
-  const fillColor = status === 'green' ? 'C8E6C9' : status === 'yellow' ? 'FFF9C4' : 'FFCDD2';
-  return { pct, status, fillColor };
+  const margin = retailMargin(q.supplierQuotation, q.retailPrice, ps);
+  return { margin, status: classifyMargin(margin, ps.optimalMargin) };
 }
 
 // ─── Constants ───────────────────────────────────────────────────────────────
@@ -244,7 +241,7 @@ export async function buildCollectionLayoutXlsx(
         quotValues.push(
           q?.retailPrice ?? null,
           q?.supplierQuotation ?? null,
-          marginResult?.pct ?? null,
+          marginResult ? marginCellValue(marginResult.margin) : null,
           q?.notes ?? null,
         );
       }
@@ -268,9 +265,9 @@ export async function buildCollectionLayoutXlsx(
         if (q?.supplierQuotation) dataRow.getCell(quotationCol).numFmt = '#,##0.00';
         const marginResult = quotMargins[i];
         if (marginResult !== null) {
-          dataRow.getCell(marginCol).numFmt = '0.00"%"';
+          dataRow.getCell(marginCol).numFmt = '0.0%';
           dataRow.getCell(marginCol).fill = {
-            type: 'pattern', pattern: 'solid', fgColor: { argb: marginResult!.fillColor },
+            type: 'pattern', pattern: 'solid', fgColor: { argb: excelColor(MARGIN_STATUS_EXPORT_COLORS[marginResult.status].fill) },
           };
         }
       }

@@ -44,7 +44,7 @@ const MARGIN_LABEL: Record<PricingMode, string> = {
  * percentage shown, so the two add up for a target with one decimal.
  */
 function getMarginLabel(margin: number, target: number): string {
-  const sign = classifyMargin(margin * 100, target) === 'green' ? '+' : '-';
+  const sign = classifyMargin(margin, target) === 'green' ? '+' : '-';
   const gap = Math.abs(roundMarginPct(margin) - target).toFixed(1);
   return `${formatMarginPct(margin)} (${sign}${gap}pp vs target ${target}%)`;
 }
@@ -148,7 +148,7 @@ export function PricingCalculator({ parameterSet }: PricingCalculatorProps) {
   const marginStatusClass =
     result && parameterSet
       ? MARGIN_STATUS_TEXT_CLASS[
-          classifyMargin(result.companyMargin * 100, parameterSet.optimalMargin)
+          classifyMargin(result.companyMargin, parameterSet.optimalMargin)
         ]
       : null;
 

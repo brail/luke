@@ -243,7 +243,7 @@ describe('Bootstrap & Seed', () => {
       expect(
         ((result.wholesalePrice - result.landedCost) / result.wholesalePrice) * 100
       ).toBeCloseTo(set.optimalMargin, 0);
-      expect(classifyMargin(result.companyMargin * 100, set.optimalMargin)).not.toBe('red');
+      expect(classifyMargin(result.companyMargin, set.optimalMargin)).not.toBe('red');
     });
   });
 });

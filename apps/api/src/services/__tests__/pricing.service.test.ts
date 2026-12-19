@@ -84,7 +84,7 @@ describe('calculateForward', () => {
       const r = calculateForward(purchase, PARAMS);
       expect(r.companyMargin).toBe(retailMargin(purchase, r.retailPrice, PARAMS));
       expect(r.companyMargin * 100).toBeGreaterThanOrEqual(PARAMS.optimalMargin);
-      expect(classifyMargin(r.companyMargin * 100, PARAMS.optimalMargin)).toBe('green');
+      expect(classifyMargin(r.companyMargin, PARAMS.optimalMargin)).toBe('green');
     }
   );
 
@@ -150,7 +150,7 @@ describe('calculateInverse', () => {
       const r = calculateInverse(retail, PARAMS);
       expect(r.companyMargin).toBe(retailMargin(r.purchasePrice, retail, PARAMS));
       expect(r.companyMargin * 100).toBeGreaterThanOrEqual(PARAMS.optimalMargin);
-      expect(classifyMargin(r.companyMargin * 100, PARAMS.optimalMargin)).toBe('green');
+      expect(classifyMargin(r.companyMargin, PARAMS.optimalMargin)).toBe('green');
     }
   );
 });
@@ -333,6 +333,6 @@ describe('the calculator and the collection layout row', () => {
     expect(inverse.purchasePrice).toBe(20.1);
     // Shown as every view shows it, classified unrounded as every view does.
     expect(formatMarginPct(inverse.companyMargin)).toBe('52.0%');
-    expect(classifyMargin(inverse.companyMargin * 100, CHINA_8.optimalMargin)).toBe('green');
+    expect(classifyMargin(inverse.companyMargin, CHINA_8.optimalMargin)).toBe('green');
   });
 });

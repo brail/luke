@@ -11,6 +11,7 @@ import {
   calcMaxSupplierCost,
   classifyMargin,
   currencySymbol,
+  formatMarginPct,
   landedCostBreakdown,
   NUMERIC_DATE_TIME,
   priceMargin,
@@ -23,6 +24,7 @@ import type { PrismaClient,
   Vendor } from '@luke/db';
 
 import { bufferToDataUri, EMBED_OVERSAMPLE_FACTOR, extensionForExcelJs, resizeForEmbed } from '../lib/export/image';
+import { excelColor, MARGIN_STATUS_EXPORT_COLORS, marginCellValue } from '../lib/export/marginColors';
 import { buildBrandPageHeader, buildPdfFooter, createPdfBuffer, formatExportInstant, fetchCompanyExportContext } from '../lib/export/pdf';
 import { applyStreamingHeaderStyle } from '../lib/export/xlsxStreaming';
 
@@ -51,7 +53,9 @@ type MarginResult = {
   bt: number | null;
   lc: number | null;
   ws: number | null;
+  /** A fraction, unrounded: classified as it is, rounded once where it is written. */
   margin: number | null;
+  /** The parameter set's target, a 0–100 percentage as stored. */
   targetMargin: number | null;
   status: MarginStatus | null;
 };
@@ -79,14 +83,14 @@ function computeQuotationMargin(q: QuotationWithParamSet): MarginResult {
 
   // One call: the landed cost and wholesale shown are the margin's own inputs.
   const m      = priceMargin(q.supplierQuotation, q.retailPrice, ps);
-  const margin = m.companyMargin * 100;
+  const margin = m.companyMargin;
   const status = classifyMargin(margin, ps.optimalMargin);
 
   return {
     bt,
     lc:          Math.round(m.landedCost * 100) / 100,
     ws:          Math.round(m.wholesalePrice * 100) / 100,
-    margin:      Math.round(margin * 100) / 100,
+    margin,
     targetMargin,
     status,
   };
@@ -98,10 +102,16 @@ function fmt(val: number | null, sym?: string): string {
   return `${s}${val.toLocaleString('it-IT', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 }
 
-function fmtPct(val: number | null): string {
-  if (val === null) return '—';
-  return `${val.toFixed(2)}%`;
+/** A margin fraction as the screen shows it (`formatMarginPct`, one decimal), or a dash. */
+function fmtMargin(margin: number | null): string {
+  return margin === null ? '—' : formatMarginPct(margin);
 }
+
+/** A target as stored (0–100, any decimals), written as the screen writes it: never rounded. */
+function fmtTarget(target: number | null): string {
+  return target === null ? '—' : `${target}%`;
+}
+
 
 // ─── PDF Builder ──────────────────────────────────────────────────────────────
 
@@ -209,7 +219,7 @@ export async function buildCollectionRowPdf(
     const sellSym = ps ? currencySymbol(ps.sellingCurrency) : '€';
     const buySym  = ps ? currencySymbol(ps.purchaseCurrency) : '$';
 
-    const marginColor = m.status === 'green' ? '#22c55e' : m.status === 'yellow' ? '#f59e0b' : m.status === 'red' ? '#ef4444' : '#555555';
+    const marginColor = m.status ? MARGIN_STATUS_EXPORT_COLORS[m.status].text : '#555555';
 
     return [
       { text: ps ? `${ps.name} (${ps.countryCode}/${ps.purchaseCurrency})` : '—', fontSize: 7 },
@@ -218,8 +228,8 @@ export async function buildCollectionRowPdf(
       { text: fmt(m.bt, buySym), fontSize: 7, alignment: 'right' as const, color: '#555555' },
       { text: fmt(m.lc, sellSym), fontSize: 7, alignment: 'right' as const, color: '#555555' },
       { text: fmt(m.ws, sellSym), fontSize: 7, alignment: 'right' as const, color: '#555555' },
-      { text: fmtPct(m.margin), fontSize: 7, alignment: 'right' as const, color: marginColor, bold: true },
-      { text: fmtPct(m.targetMargin), fontSize: 7, alignment: 'right' as const, color: '#555555' },
+      { text: fmtMargin(m.margin), fontSize: 7, alignment: 'right' as const, color: marginColor, bold: true },
+      { text: fmtTarget(m.targetMargin), fontSize: 7, alignment: 'right' as const, color: '#555555' },
       { text: q.notes ?? '—', fontSize: 7 },
     ];
   });
@@ -382,19 +392,18 @@ export async function buildCollectionRowXlsx(
       m.bt,
       m.lc,
       m.ws,
-      m.margin !== null ? m.margin / 100 : null,
-      m.targetMargin !== null ? m.targetMargin / 100 : null,
+      m.margin === null ? null : marginCellValue(m.margin),
+      m.targetMargin === null ? null : m.targetMargin / 100,
       q.notes ?? '',
     ]);
     // Format
     for (let col = 2; col <= 6; col++) r.getCell(col).numFmt = '#,##0.00';
-    r.getCell(7).numFmt = '0.00%';
-    r.getCell(8).numFmt = '0.00%';
+    r.getCell(7).numFmt = '0.0%';
+    // The target as stored: one decimal at least, a second one when it has it.
+    r.getCell(8).numFmt = '0.0#%';
 
-    // Color margin cell
     if (m.status) {
-      const fillColor = m.status === 'green' ? 'C8E6C9' : m.status === 'yellow' ? 'FFF9C4' : 'FFCDD2';
-      r.getCell(7).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: fillColor } };
+      r.getCell(7).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: excelColor(MARGIN_STATUS_EXPORT_COLORS[m.status].fill) } };
     }
   }
 

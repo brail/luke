@@ -14,6 +14,7 @@ import {
   priceInverse,
   priceMargin,
   retailMargin,
+  rowMargin,
   skuWeightedAverage,
   suggestRetailPrice,
   type InverseCalcParams,
@@ -164,7 +165,7 @@ describe('calcMaxSupplierCost', () => {
         const k = Math.round(bt * 10);
         if (bt !== k / 10 || k < 1) bad.push(`${name} ${r}: ${bt} is not a tenth`);
         if (retailMargin(bt, r, ps) * 100 < ps.optimalMargin) bad.push(`${name} ${r}: ${bt} below target`);
-        if (classifyMargin(retailMargin(bt, r, ps) * 100, ps.optimalMargin) !== 'green') bad.push(`${name} ${r}: ${bt} not green`);
+        if (classifyMargin(retailMargin(bt, r, ps), ps.optimalMargin) !== 'green') bad.push(`${name} ${r}: ${bt} not green`);
         // (k + 1) / 10, not bt + 0.1, which has float noise of its own.
         if (meetsTargetMargin((k + 1) / 10, r, ps)) bad.push(`${name} ${r}: ${bt} is not the largest`);
       }
@@ -212,6 +213,31 @@ describe('skuWeightedAverage', () => {
   it('falls back to the arithmetic mean when no item has a SKU', () => {
     expect(skuWeightedAverage([{ value: 80, sku: null }, { value: 20, sku: 0 }])).toBe(50);
   });
+
+  // A mean lies between its items in exact arithmetic; summed in double it can fall one ulp outside,
+  // and quotations all on the target averaged one ulp below it and showed yellow (#136).
+  const tenOnTarget = Array.from({ length: 10 }, () => ({ value: 0.52, sku: 1 }));
+
+  it('stays within the items it weights: ten quotations on the target average onto it', () => {
+    expect(skuWeightedAverage(tenOnTarget)).toBe(0.52);
+    expect(classifyMargin(skuWeightedAverage(tenOnTarget), 52)).toBe('green');
+  });
+
+  it('is bounded by the weighted items only, not by an item it ignores', () => {
+    expect(skuWeightedAverage([...tenOnTarget, { value: 0.4, sku: null }])).toBe(0.52);
+  });
+
+  it('a one-item mean is the item', () => {
+    expect(skuWeightedAverage([{ value: 0.1, sku: 3 }])).toBe(0.1);
+  });
+
+  it('bounds the arithmetic fallback too', () => {
+    expect(skuWeightedAverage(tenOnTarget.map(i => ({ ...i, sku: null })))).toBe(0.52);
+  });
+
+  it('bounds an average of retail prices the same way', () => {
+    expect(skuWeightedAverage(Array.from({ length: 10 }, () => ({ value: 19.9, sku: 1 })))).toBe(19.9);
+  });
 });
 
 describe('retailMargin', () => {
@@ -258,7 +284,7 @@ describe('suggestRetailPrice', () => {
         const k = Math.round((r * 100 - 990) / 500);
         if (r !== threshold(k) || k < 0) bad.push(`${name} ${a}: ${r} is not a threshold`);
         if (retailMargin(a, r, ps) * 100 < ps.optimalMargin) bad.push(`${name} ${a}: ${r} below target`);
-        if (classifyMargin(retailMargin(a, r, ps) * 100, ps.optimalMargin) !== 'green') bad.push(`${name} ${a}: ${r} not green`);
+        if (classifyMargin(retailMargin(a, r, ps), ps.optimalMargin) !== 'green') bad.push(`${name} ${a}: ${r} not green`);
         // threshold(k − 1), not r − 5, which has float noise of its own (19.9 − 5 = 14.8999…).
         if (k > 0 && meetsTargetMargin(a, threshold(k - 1), ps)) bad.push(`${name} ${a}: ${r} is not the first`);
       }
@@ -306,15 +332,52 @@ describe('formatMarginPct', () => {
 });
 
 describe('classifyMargin', () => {
+  // The margin as a fraction, the unit of `retailMargin` and `formatMarginPct`; the target as stored.
   it.each([
-    [52, 52, 'green'],
-    [60, 52, 'green'],
-    [52 - 1e-12, 52, 'yellow'],
-    [51.999, 52, 'yellow'],
-    [49, 52, 'yellow'],
-    [49 - 1e-12, 52, 'red'],
-    [48.999, 52, 'red'],
-  ] as const)('%s %% against %s %% is %s', (pct, optimal, status) => {
-    expect(classifyMargin(pct, optimal)).toBe(status);
+    [0.52, 52, 'green'],
+    [0.6, 52, 'green'],
+    [0.52 - 1e-14, 52, 'yellow'],
+    [0.51999, 52, 'yellow'],
+    [0.49, 52, 'yellow'],
+    [0.49 - 1e-14, 52, 'red'],
+    [0.48999, 52, 'red'],
+  ] as const)('%s against a target of %s is %s', (margin, optimal, status) => {
+    expect(classifyMargin(margin, optimal)).toBe(status);
+  });
+});
+
+describe('rowMargin', () => {
+  // A row shows its quotations' weighted margin; its status is the worst of its quotations, each
+  // classified against its own parameter set's target (owner, #140): order never decides it.
+  const q = (margin: number, optimalMargin: number, sku: number | null = null) => ({ margin, optimalMargin, sku });
+
+  it('takes the worst status of its quotations, whatever their order', () => {
+    const quotations = [q(0.6, 52), q(0.5, 52), q(0.6, 45)];
+    expect(rowMargin(quotations)?.status).toBe('yellow');
+    expect(rowMargin([...quotations].reverse())?.status).toBe('yellow');
+  });
+
+  it('shows a quotation in warning even when the average clears the target', () => {
+    const row = rowMargin([q(0.7, 52, 3), q(0.5, 52, 1)]);
+    expect(row?.margin).toBeGreaterThan(0.52);
+    expect(row?.status).toBe('yellow');
+  });
+
+  it('classifies each quotation against its own target', () => {
+    // 0.5 is green against 45 and yellow against 52: the same margins, two sets.
+    expect(rowMargin([q(0.5, 45), q(0.6, 52)])?.status).toBe('green');
+    expect(rowMargin([q(0.5, 52), q(0.6, 45)])?.status).toBe('yellow');
+    expect(rowMargin([q(0.6, 52), q(0.4, 52)])?.status).toBe('red');
+  });
+
+  it('shows the SKU-weighted margin, and counts a quotation it does not weigh in the status', () => {
+    const row = rowMargin([q(0.8, 52, 1), q(0.2, 52, 3), q(0.6, 52, null)]);
+    expect(row?.margin).toBeCloseTo(0.35, 12);
+    expect(row?.status).toBe('red');
+    expect(rowMargin([q(0.6, 52, 3), q(0.4, 52, null)])?.status).toBe('red');
+  });
+
+  it('has nothing to show without a quotation', () => {
+    expect(rowMargin([])).toBeNull();
   });
 });

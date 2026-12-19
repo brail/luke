@@ -1,7 +1,8 @@
 /**
  * The collection-layout xlsx classified a quotation's margin after rounding it to two decimals,
  * while the screen and the PDF classify it before: 51.996 % read green in the workbook and yellow
- * everywhere else. It now classifies the unrounded value and rounds only what it shows.
+ * everywhere else. It now classifies the unrounded value; the workbook rounds only what it writes
+ * (`marginExports.spec.ts`).
  */
 
 import { describe, it, expect } from 'vitest';
@@ -33,12 +34,11 @@ function quotation(supplierQuotation: number, retailPrice: number): QuotationWit
 }
 
 describe('computeQuotationMargin', () => {
-  it('classifies the unrounded margin and rounds only what it shows', () => {
-    // (100000 − 48004) / 100000 = 51.996 %: shown as 52, yellow against a 52 % target.
+  it('classifies the unrounded margin', () => {
+    // (100000 − 48004) / 100000 = 51.996 %: shown as 52.0, yellow against a 52 % target.
     expect(computeQuotationMargin(quotation(48004, 100000))).toEqual({
-      pct: 52,
+      margin: expect.closeTo(0.51996, 12),
       status: 'yellow',
-      fillColor: 'FFF9C4',
     });
   });
 

@@ -90,17 +90,35 @@ export function retailMargin(
 export const DEFAULT_OPTIMAL_MARGIN = 52;
 
 /**
+ * A weighted mean kept within the values it weights. In exact arithmetic it lies between them; summed
+ * in double it can fall one ulp outside — ten margins on the target averaged one ulp below it and
+ * showed yellow, a one-item mean was not the item (#136). `items` must not be empty.
+ */
+export function boundedWeightedMean(items: ReadonlyArray<{ value: number; weight: number }>): number {
+  let total = 0;
+  let sum = 0;
+  let min = Infinity;
+  let max = -Infinity;
+  for (const { value, weight } of items) {
+    total += weight;
+    sum += value * weight;
+    min = Math.min(min, value);
+    max = Math.max(max, value);
+  }
+  return Math.min(Math.max(sum / total, min), max);
+}
+
+/**
  * The mean of `value`, weighted by SKU over the items whose SKU is positive; the arithmetic mean
  * when none is. How a row's quotations combine into one margin or one retail price, on screen and
- * in the exports alike. `items` must not be empty.
+ * in the exports alike. Bounded by the items it weights (`boundedWeightedMean`): an item it ignores
+ * does not widen the bound. `items` must not be empty.
  */
 export function skuWeightedAverage(items: ReadonlyArray<{ value: number; sku: number | null }>): number {
   const withSku = items.filter(i => i.sku !== null && i.sku > 0);
-  if (withSku.length > 0) {
-    const totalSku = withSku.reduce((s, i) => s + (i.sku ?? 0), 0);
-    return withSku.reduce((s, i) => s + i.value * (i.sku ?? 0), 0) / totalSku;
-  }
-  return items.reduce((s, i) => s + i.value, 0) / items.length;
+  return withSku.length > 0
+    ? boundedWeightedMean(withSku.map(i => ({ value: i.value, weight: i.sku ?? 0 })))
+    : boundedWeightedMean(items.map(i => ({ value: i.value, weight: 1 })));
 }
 
 /** Every value of forward mode, unrounded: the landed-cost chain, then the two multipliers. */
@@ -171,13 +189,39 @@ export function priceInverse(retailPrice: number, ps: InverseCalcParams): Invers
 export type MarginStatus = 'green' | 'yellow' | 'red';
 
 /**
- * Classifies a margin percentage against the target one: at or above it green, within three
- * points below it yellow, red under that. Both are 0–100 numbers, compared unrounded.
+ * Classifies a margin against the target: at or above it green, within three points below it yellow,
+ * red under that. The margin is a fraction, the unit of `retailMargin` and `formatMarginPct`; the
+ * target is a 0–100 percentage, as a parameter set stores it. Compared unrounded, as `margin * 100`.
  */
-export function classifyMargin(marginPct: number, optimalMargin: number): MarginStatus {
+export function classifyMargin(margin: number, optimalMargin: number): MarginStatus {
+  const marginPct = margin * 100;
   if (marginPct >= optimalMargin) return 'green';
   if (marginPct >= optimalMargin - 3) return 'yellow';
   return 'red';
+}
+
+/** How bad each status is: the row takes its quotations' worst. */
+const MARGIN_STATUS_SEVERITY: Record<MarginStatus, number> = { green: 0, yellow: 1, red: 2 };
+
+/**
+ * A row's margin and status from its priced quotations, on screen and in the exports alike. The
+ * margin is their SKU-weighted mean (`skuWeightedAverage`). The status is the worst of the
+ * quotations, each classified against its own parameter set's target (owner, #140) — every priced
+ * quotation counts, the ones the mean does not weigh included: a mean that clears the target never
+ * hides a quotation below it, and the order of the quotations never decides the colour.
+ *
+ * @returns null when the row has no priced quotation.
+ */
+export function rowMargin(
+  quotations: ReadonlyArray<{ margin: number; optimalMargin: number; sku: number | null }>,
+): { margin: number; status: MarginStatus } | null {
+  if (quotations.length === 0) return null;
+  let status: MarginStatus = 'green';
+  for (const q of quotations) {
+    const own = classifyMargin(q.margin, q.optimalMargin);
+    if (MARGIN_STATUS_SEVERITY[own] > MARGIN_STATUS_SEVERITY[status]) status = own;
+  }
+  return { margin: skuWeightedAverage(quotations.map(q => ({ value: q.margin, sku: q.sku }))), status };
 }
 
 /**
@@ -216,7 +260,7 @@ export function formatCompanyMultiplier(multiplier: number): string {
  * wherever it is shown, edge cases included. A tie in exact arithmetic is decided by the double.
  */
 export function meetsTargetMargin(purchasePrice: number, retailPrice: number, ps: InverseCalcParams): boolean {
-  return classifyMargin(retailMargin(purchasePrice, retailPrice, ps) * 100, ps.optimalMargin) === 'green';
+  return classifyMargin(retailMargin(purchasePrice, retailPrice, ps), ps.optimalMargin) === 'green';
 }
 
 /**

@@ -60,7 +60,7 @@ export function VendorEfficiencyCard({ rows, parameterSets }: CollectionStatsCar
           sku,
           efficiency: sku > 0 ? Math.round((qty / sku) * 100) / 100 : 0,
           margin,
-          marginStatus: margin !== null ? classifyMargin(margin * 100, referenceOptimalMargin) : null,
+          marginStatus: margin !== null ? classifyMargin(margin, referenceOptimalMargin) : null,
         };
       })
       .filter(v => v.sku > 0)

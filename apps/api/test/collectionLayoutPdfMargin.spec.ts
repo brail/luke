@@ -37,23 +37,16 @@ function quotation(supplierQuotation: number, sku: number | null): QuotationWith
 describe('computeMarginResult', () => {
   it('weights the margins by SKU when any quotation has SKU', () => {
     // (80 × 1 + 20 × 3) / 4 = 35: red. The plain mean, 50, would have been yellow.
-    expect(computeMarginResult([quotation(10, 1), quotation(40, 3)])).toEqual({
-      pct: 35,
-      isAboveTarget: false,
-      isWarning: false,
-    });
+    expect(computeMarginResult([quotation(10, 1), quotation(40, 3)])).toEqual({ margin: expect.closeTo(0.35, 12), status: 'red' });
   });
 
   it('ignores quotations without SKU once another one has it', () => {
-    expect(computeMarginResult([quotation(10, 0), quotation(40, 3)])?.pct).toBe(20);
-    expect(computeMarginResult([quotation(10, null), quotation(40, 3)])?.pct).toBe(20);
+    expect(computeMarginResult([quotation(10, 0), quotation(40, 3)])?.margin).toBe(0.2);
+    expect(computeMarginResult([quotation(10, null), quotation(40, 3)])?.margin).toBe(0.2);
   });
 
   it('falls back to the arithmetic mean when no quotation has SKU', () => {
-    expect(computeMarginResult([quotation(10, null), quotation(40, 0)])).toEqual({
-      pct: 50,
-      isAboveTarget: false,
-      isWarning: true,
-    });
+    // The mean is 0.5, but the row's status is its worst quotation's (0.2, red: #140).
+    expect(computeMarginResult([quotation(10, null), quotation(40, 0)])).toEqual({ margin: 0.5, status: 'red' });
   });
 });

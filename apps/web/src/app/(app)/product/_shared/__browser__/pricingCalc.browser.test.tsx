@@ -47,7 +47,19 @@ test('a row just below target is yellow and reads 52.0, alone and averaged', () 
 
   expect(row?.marginStatus).toBe('yellow');
   expect(weighted).not.toBeNull();
-  expect(classifyMargin((weighted ?? 0) * 100, SET.optimalMargin)).toBe('yellow');
+  expect(classifyMargin(weighted ?? 0, SET.optimalMargin)).toBe('yellow');
   expect(formatMarginPct(row?.margin ?? 0)).toBe('52.0%');
   expect(formatMarginPct(weighted ?? 0)).toBe('52.0%');
+});
+
+test('a quantity-weighted margin stays within the rows that carry a quantity (#136)', () => {
+  const margin = computeRowMargin(ROW, [SET])?.margin;
+  // Summed in double, identical rows can average one ulp away from their own margin.
+  for (const count of [3, 7, 10, 11, 13, 21]) {
+    expect(computeWeightedMargin(Array.from({ length: count }, () => ROW), [SET])).toBe(margin);
+  }
+  // A row with no quantity weighs nothing, and does not widen the bound either.
+  const lower = { ...ROW, quotations: [{ ...ROW.quotations[0], supplierQuotation: 80 }], qtyForecast: 0 };
+  expect(computeWeightedMargin([...Array.from({ length: 10 }, () => ROW), lower], [SET])).toBe(margin);
+  expect(computeWeightedMargin([{ ...ROW, qtyForecast: 0 }], [SET])).toBeNull();
 });

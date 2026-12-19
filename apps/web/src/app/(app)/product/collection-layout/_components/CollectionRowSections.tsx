@@ -133,7 +133,7 @@ function calcQuotationFields(q: QuotationState, ps: PricingParameterSet | null):
 
   // One call: the landed cost and wholesale shown are the margin's own inputs.
   const m = priceMargin(q.supplierQuotation, q.retailPrice, ps);
-  const marginStatus = classifyMargin(m.companyMargin * 100, ps.optimalMargin);
+  const marginStatus = classifyMargin(m.companyMargin, ps.optimalMargin);
   return {
     bt,
     lc: Math.round(m.landedCost * 100) / 100,

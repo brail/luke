@@ -52,7 +52,7 @@ export function PositioningMarginCrosstab({ rows, parameterSets }: CollectionSta
         label: key === UNASSIGNED_POSITIONING_KEY ? 'Non assegnato' : label('pricePositioning', key),
         count: groupRows.length,
         margin,
-        marginStatus: margin !== null ? classifyMargin(margin * 100, referenceOptimalMargin) : null,
+        marginStatus: margin !== null ? classifyMargin(margin, referenceOptimalMargin) : null,
       };
     });
   }, [rows, parameterSets, order, label, referenceOptimalMargin]);
