@@ -56,6 +56,7 @@ import {
   checkOwnedIndexSurfaces,
   checkWorkspaceReadmes,
   headingAnchors,
+  supersessionHeads,
   italianTokens,
   trackedMarkdown,
 } from './check-docs-integrity';
@@ -387,6 +388,109 @@ test('every ADR citation must name an ADR in the corpus', () => {
       ['apps/api/src/thing.ts', 1, '`ADR-003` '],
     ]
   );
+});
+
+/** A chain in both Status formats: 001 → 002 → 003, with 004 in force beside it (#264). */
+const CHAIN: RepoFiles = {
+  'docs/decisions/001-first.md': '# ADR-001 — First\n\n## Status\n\nSuperseded by [002 — Second](002-second.md)\n',
+  'docs/decisions/002-second.md': '# ADR-002 — Second\n\n**Status**: Superseded by [003 — Third](003-third.md)\n',
+  // "Superseded by" outside Status says nothing about this record.
+  'docs/decisions/003-third.md': '# ADR-003 — Third\n\n## Status\n\nAccepted\n\n## Context\n\nSuperseded by [001](001-first.md) once.\n',
+  'docs/decisions/004-fourth.md': '# ADR-004 — Fourth\n\n## Status\n\nAccepted\n',
+};
+
+/** The supersession problems of `file`, as `[line, message start]`. */
+function citationProblems(files: RepoFiles, file: string): [number, string][] {
+  const problems: Problem[] = [];
+  checkAdrCitations(repo({ ...CHAIN, ...files }), problems);
+  return problems.filter(p => p.file === file).map(p => [p.line, p.message.slice(0, 40)]);
+}
+
+test('a supersession chain resolves to its head from either Status format', () => {
+  const problems: Problem[] = [];
+  const heads = supersessionHeads(repo(CHAIN), problems);
+  assert.deepEqual(Object.fromEntries(heads), { '001': '003', '002': '003' });
+  assert.deepEqual(problems, []);
+});
+
+test('a broken chain is reported once and never looped', () => {
+  const problems: Problem[] = [];
+  const heads = supersessionHeads(
+    repo({
+      'docs/decisions/010-a.md': '## Status\n\nSuperseded by [011](011-b.md)\n',
+      'docs/decisions/011-b.md': '## Status\n\nSuperseded by [010](010-a.md)\n',
+      'docs/decisions/012-c.md': '## Status\n\nSuperseded by [012](012-c.md)\n',
+      'docs/decisions/013-d.md': '## Status\n\nSuperseded by [099](099-gone.md)\n',
+      // Reaches 013's broken link: reported on 013 alone, never on 014.
+      'docs/decisions/014-e.md': '## Status\n\nSuperseded by [013](013-d.md)\n',
+      // Partially superseded: still in force.
+      'docs/decisions/015-f.md': '## Status\n\nAccepted. Partially superseded by [010](010-a.md) for previews.\n',
+    }),
+    problems
+  );
+  assert.equal(heads.size, 0);
+  assert.deepEqual(
+    problems.map(p => [p.file, p.message]),
+    [
+      // Reported once, on its lowest member, however many chains reach it.
+      ['docs/decisions/010-a.md', 'supersession cycle: ADR-010 → ADR-011 → ADR-010.'],
+      ['docs/decisions/012-c.md', "ADR-012's Status says it supersedes itself."],
+      ['docs/decisions/013-d.md', "ADR-013's Status says superseded but names no ADR in the corpus."],
+    ]
+  );
+});
+
+test('a superseded citation passes only with the complete marker naming the head', () => {
+  const lines = [
+    'ADR-001 in force?', // 1: unmarked
+    'ADR-001 (superseded by ADR-003) keeps its text.', // 2: complete
+    'ADR-001 (superseded) alone.', // 3: incomplete
+    'ADR-001 (superseded by ADR-002) stops halfway.', // 4: intermediate successor
+    'ADR-001 (superseded by ADR-004) names another record.', // 5: wrong existing head
+    'ADR-001 (superseded by ADR-003) and ADR-002 beside it.', // 6: one marker covers one citation
+    'ADR-004 in force.', // 7
+    'ADR-004/001 and ADR-004/099.', // 8: a range cites both numbers
+  ];
+  assert.deepEqual(citationProblems({ 'apps/api/src/x.ts': `${lines.join('\n')}\n` }, 'apps/api/src/x.ts'), [
+    [1, '`ADR-001` is superseded (head of its cha'],
+    [3, '`ADR-001` is superseded (head of its cha'],
+    [4, '`ADR-001 (superseded by ADR-002)` names '],
+    // The intermediate successor in the marker is itself a superseded citation.
+    [4, '`ADR-002` is superseded (head of its cha'],
+    [5, '`ADR-001 (superseded by ADR-004)` names '],
+    [6, '`ADR-002` is superseded (head of its cha'],
+    [8, '`ADR-001` is superseded (head of its cha'],
+    [8, '`ADR-099` names no ADR in `docs/decision'],
+  ]);
+});
+
+test('a superseded ADR cited by path is a link labelled with its marker', () => {
+  const guide = [
+    '[ADR-001 (superseded by ADR-003)](../decisions/001-first.md)', // 1: relative, labelled
+    '[ADR-002 (superseded by ADR-003)](../decisions/001-first.md)', // 2: label and file disagree
+    '[here](../decisions/001-first.md)', // 3: unlabelled link
+    'See `docs/decisions/001-first.md` for it.', // 4: bare path
+    '[ADR-004](../decisions/004-fourth.md) is in force.', // 5
+    'The pattern `docs/decisions/example.md` cites nothing.', // 6
+  ];
+  assert.deepEqual(citationProblems({ 'docs/guide/a.md': `${guide.join('\n')}\n` }, 'docs/guide/a.md'), [
+    [2, 'a link labelled `ADR-002` points to ADR-'],
+    [3, '`../decisions/001-first.md` cites supers'],
+    [4, '`docs/decisions/001-first.md` cites supe'],
+  ]);
+  // A path that does not land in `docs/decisions/` is not an ADR's file.
+  assert.deepEqual(citationProblems({ 'apps/api/src/y.ts': '// src/decisions/001-x.md\n' }, 'apps/api/src/y.ts'), []);
+});
+
+test('history is exempt from the supersession rule, not from existence; tests are not', () => {
+  const files: RepoFiles = {
+    'docs/archive/old.md': 'ADR-001 decided it. ADR-099 never existed.\n',
+    'apps/api/test/a.spec.ts': "// Rationale: ADR-001.\nexport const x = 1;\n",
+  };
+  assert.deepEqual(citationProblems(files, 'docs/archive/old.md'), [[1, '`ADR-099` names no ADR in `docs/decision']]);
+  assert.deepEqual(citationProblems(files, 'apps/api/test/a.spec.ts'), [[1, '`ADR-001` is superseded (head of its cha']]);
+  // The records themselves cite their predecessors as history.
+  assert.deepEqual(citationProblems({}, 'docs/decisions/003-third.md'), []);
 });
 
 test('a repository that cites no ADR reports nothing and counts zero', () => {

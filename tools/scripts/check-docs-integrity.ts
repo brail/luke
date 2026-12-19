@@ -31,7 +31,11 @@
  *    `package.json` — has a tracked `README.md`.
  * 8. **ADR citations**: every `ADR-NNN` a tracked file cites names an ADR in
  *    the corpus (`CHANGELOG.md` and this checker's own tests and fixtures
- *    excepted).
+ *    excepted). A citation of a superseded ADR, by number or by path, carries
+ *    `ADR-NNN (superseded by ADR-HHH)` with HHH the head of its chain (#264):
+ *    the record keeps the cited text (ADR-047), the marker names the one in
+ *    force. History is exempt from this rule only — see
+ *    `SUPERSEDED_CITATION_HISTORY`.
  * 9. **Canonical language**: no prose line of a tracked Markdown document
  *    outside `.claude/` carries an Italian token (see `ITALIAN_TOKENS`). What the rule
  *    is lives in `CLAUDE.md` and ADR-030 (superseded by ADR-047); this check is a regression guard,
@@ -53,7 +57,7 @@
 
 import { execFileSync } from 'child_process';
 import { existsSync, readFileSync } from 'fs';
-import { dirname, join, relative, resolve } from 'path';
+import { dirname, join, posix, relative, resolve } from 'path';
 
 import { isGitIgnored } from './lib/gitPaths';
 import { sequence } from './lib/pnpmWorkspace';
@@ -578,11 +582,96 @@ export function checkAdrIndex(root: string, problems: Problem[]): number {
 }
 
 /**
+ * Where a citation of a superseded ADR is history, not a pointer: the decision
+ * records themselves, frozen archives, migrations and one dated audit. Exempt
+ * from the supersession rule only; the existence check still reads them.
+ */
+const SUPERSEDED_CITATION_HISTORY = [
+  /^docs\/decisions\//,
+  /^docs\/archive\//,
+  /^lessons-archive\.md$/,
+  /^packages\/db\/prisma\/migrations\//,
+  /^docs\/LUKE_MONOREPO_AUDIT_2026-08-30\.md$/,
+];
+
+/** The Status text of an ADR: its `## Status` section, or its `**Status**:` line. */
+function statusText(text: string): string {
+  const section = text.match(/^## Status[ \t]*\n([\s\S]*?)(?=^## |(?![\s\S]))/m);
+  if (section) return section[1];
+  return text.match(/^\*\*Status\*\*:?(.*)$/m)?.[1] ?? '';
+}
+
+/**
+ * The head of each superseded ADR's chain, read only from Status. A Status that
+ * names no ADR in the corpus or names itself is a problem of that ADR; a loop is
+ * a problem of its lowest member. Each is reported once, and the citations of
+ * every ADR whose chain reaches it are not judged.
+ */
+export function supersessionHeads(root: string, problems: Problem[]): Map<string, string> {
+  const files = new Map(adrFileNames(root).map(name => [name.split('-')[0], name]));
+  const successor = new Map<string, string | null>();
+  for (const [number, name] of files) {
+    // Only a Status that opens with it: "Partially superseded by …" leaves the record in force.
+    const status = statusText(readFileSync(join(root, 'docs/decisions', name), 'utf8')).trimStart();
+    if (!/^Superseded by/i.test(status)) continue;
+    successor.set(number, status.match(/^Superseded by \[?(?:ADR-)?(\d{3})/i)?.[1] ?? null);
+  }
+
+  const heads = new Map<string, string>();
+  const reported = new Set<string>();
+  for (const start of successor.keys()) {
+    const seen = [start];
+    let current = start;
+    let broken: { at: string; message: string } | undefined;
+    for (;;) {
+      const next = successor.get(current);
+      if (next === undefined) break; // `current` is in force: the head
+      if (next === null || !files.has(next)) {
+        broken = { at: current, message: `ADR-${current}'s Status says superseded but names no ADR in the corpus` };
+        break;
+      }
+      if (next === current) {
+        broken = { at: current, message: `ADR-${current}'s Status says it supersedes itself` };
+        break;
+      }
+      if (seen.includes(next)) {
+        const loop = seen.slice(seen.indexOf(next));
+        const lowest = [...loop].sort()[0];
+        const from = loop.indexOf(lowest);
+        const ordered = [...loop.slice(from), ...loop.slice(0, from), lowest];
+        broken = { at: lowest, message: `supersession cycle: ${ordered.map(n => `ADR-${n}`).join(' → ')}` };
+        break;
+      }
+      seen.push(next);
+      current = next;
+    }
+    if (!broken) {
+      heads.set(start, current);
+    } else if (!reported.has(broken.at)) {
+      reported.add(broken.at);
+      problems.push({ file: `docs/decisions/${files.get(broken.at)}`, line: 1, message: `${broken.message}.` });
+    }
+  }
+  return heads;
+}
+
+/** The marker that must follow a superseded citation; `null` when absent or incomplete. */
+function markedHead(after: string): string | null {
+  return after.match(/^ \(superseded by ADR-(\d{3})\)/)?.[1] ?? null;
+}
+
+/**
  * ADR citations. An `ADR-NNN` in any tracked file — documentation, skills,
  * source comments — must name an ADR in the corpus: a citation of a number that
  * was never written, or of a file deleted since, sends the reader to nothing,
  * and nothing else notices. Three digits, so the `ADR-NNN` placeholder of a
- * template never matches.
+ * template never matches; `ADR-NNN/MMM` cites both numbers.
+ *
+ * A citation of a superseded ADR — a number, or a path to its file — keeps that
+ * record, which may hold the only text of a rule in force (ADR-047), and names
+ * the head of its chain: `ADR-025 (superseded by ADR-027)`. A path is cited
+ * as a Markdown link with that label. The check proves the structure, not that
+ * the cited clause still holds: that stays a reading (#264).
  *
  * Excluded: `CHANGELOG.md`, generated from commit subjects that are history;
  * this checker's own tests and fixtures, which cite numbers on purpose. Fenced
@@ -592,6 +681,7 @@ export function checkAdrIndex(root: string, problems: Problem[]): number {
  */
 export function checkAdrCitations(root: string, problems: Problem[]): number {
   const numbers = new Set(adrFileNames(root).map(name => name.split('-')[0]));
+  const heads = supersessionHeads(root, problems);
 
   let output: string;
   try {
@@ -603,7 +693,7 @@ export function checkAdrCitations(root: string, problems: Problem[]): number {
         '-n',
         '-I',
         '-E',
-        'ADR-[0-9]{3}',
+        'ADR-[0-9]{3}|decisions/[0-9]{3}-',
         '--',
         '.',
         ':(exclude)CHANGELOG.md',
@@ -622,17 +712,60 @@ export function checkAdrCitations(root: string, problems: Problem[]): number {
   for (const record of output.split('\n')) {
     if (record === '') continue;
     const [file, line, text = ''] = record.split('\0');
-    for (const match of text.matchAll(/ADR-(\d{3})/g)) {
-      cited++;
-      if (!numbers.has(match[1])) {
-        problems.push({
-          file,
-          line: Number(line),
-          message:
-            `\`${match[0]}\` names no ADR in \`docs/decisions/\`: the number was ` +
-            'never written, or its file is gone. Cite an existing ADR.',
-        });
+    const history = SUPERSEDED_CITATION_HISTORY.some(pattern => pattern.test(file));
+    const report = (message: string) => problems.push({ file, line: Number(line), message });
+
+    for (const match of text.matchAll(/ADR-(\d{3})(?:\/(\d{3}))?/g)) {
+      const cites = [match[1], match[2]].filter((n): n is string => n !== undefined);
+      for (const [i, number] of cites.entries()) {
+        cited++;
+        if (!numbers.has(number)) {
+          report(
+            `\`ADR-${number}\` names no ADR in \`docs/decisions/\`: the number was ` +
+              'never written, or its file is gone. Cite an existing ADR.'
+          );
+          continue;
+        }
+        const head = heads.get(number);
+        if (history || head === undefined) continue;
+        // Only the last number of a range can carry the marker.
+        const marked = i === cites.length - 1 ? markedHead(text.slice(match.index + match[0].length)) : null;
+        if (marked === head) continue;
+        const inRange = i < cites.length - 1;
+        report(
+          marked === null
+            ? `\`ADR-${number}\` is superseded (head of its chain: ADR-${head}): ${inRange ? 'split the range and ' : ''}mark it ` +
+                `\`ADR-${number} (superseded by ADR-${head})\`, or cite the record that states the current rule.`
+            : `\`ADR-${number} (superseded by ADR-${marked})\` names ADR-${marked}, but the head of its chain ` +
+                `is ADR-${head}: write \`ADR-${number} (superseded by ADR-${head})\`.`
+        );
       }
+    }
+
+    if (history) continue;
+    const links = [...text.matchAll(/\[([^\]]*)\]\(([^)\s]+)\)/g)];
+    for (const match of text.matchAll(/(?:[\w.-]+\/)*decisions\/(\d{3})-[\w.-]*/g)) {
+      const number = match[1];
+      // A path that does not land in `docs/decisions/` is not an ADR's file.
+      const lands = [match[0], posix.join(posix.dirname(file), match[0])].some(path =>
+        posix.normalize(path).startsWith('docs/decisions/')
+      );
+      const head = heads.get(number);
+      if (!lands || head === undefined) continue;
+      const link = links.find(l => {
+        const start = (l.index ?? 0) + l[1].length + 3;
+        return match.index >= start && match.index < start + l[2].length;
+      });
+      const label = link?.[1].match(/^ADR-(\d{3})/)?.[1];
+      if (link && label !== undefined && label !== number) {
+        report(`a link labelled \`ADR-${label}\` points to ADR-${number}'s file: label and destination must name the same ADR.`);
+      } else if (!link || label === undefined) {
+        report(
+          `\`${match[0]}\` cites superseded ADR-${number} (head of its chain: ADR-${head}) by path: make it a link ` +
+            `labelled \`ADR-${number} (superseded by ADR-${head})\`, or cite the record that states the current rule.`
+        );
+      }
+      // A link labelled with the same number: its label is judged above.
     }
   }
   return cited;

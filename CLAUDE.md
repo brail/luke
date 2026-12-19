@@ -134,7 +134,7 @@ Codex; Codex's side of this contract is `AGENTS.md`.
   The audit is read-only; documentation writes are reviewed separately.
 
 Rationale:
-`docs/decisions/030-documentation-architecture-canonical-language-and-historical-records.md`.
+[ADR-030 (superseded by ADR-047)](docs/decisions/030-documentation-architecture-canonical-language-and-historical-records.md).
 Operational learning: [current lessons](lessons.md), [lessons archive](lessons-archive.md).
 
 ## Monorepo
@@ -244,8 +244,9 @@ packages/
    `requirePermission` cannot express, or that is open to every signed-in user by design, carries a
    reasoned `// nosemgrep`. `sessionProcedure` requires a valid session only: no maintenance guard,
    no permission, never writes. Use it only for reads every signed-in user needs during maintenance;
-   each use carries a reasoned `// nosemgrep` and is listed in ADR-042 (a further use is a new
-   ADR superseding the permissions record in force, `docs/decisions/in-force/permissions.md`).
+   each use carries a reasoned `// nosemgrep` and is listed in ADR-042 (superseded by ADR-049).
+   ADR-049 explicitly retains that list. A further use requires a new ADR superseding the
+   permissions record in force (`docs/decisions/in-force/permissions.md`).
    `.semgrep/rules/procedure-requires-permission.yml` checks for permission
    middleware on both builders unless suppressed; `.semgrep/rules/session-procedure-read-only.yml`
    rejects `sessionProcedure` mutations and subscriptions. Suppression reasons, writes inside queries
@@ -297,7 +298,7 @@ packages/
 ## Dates & Time Zones
 
 Helpers in `packages/core/src/utils/dateUtils.ts`, schemas in `packages/core/src/schemas/dates.ts`.
-Rationale: ADR-035 and ADR-036.
+Rationale: ADR-035 (superseded by ADR-036) and ADR-036.
 
 - Use core date helpers and schemas; keep calendar days, instants and wall times distinct.
 - Calendar days are zone-free; UTC-midnight storage is an encoding.
@@ -389,7 +390,8 @@ Two distinct layers that must stay in sync.
 - Every protected tRPC endpoint: Development Patterns rule 5
 - An admin-only operation on a resource another role holds through `resource:*`, a permanent
   delete, or one that acts on authorization itself (section access management) requires `*:*`
-  (ADR-029, ADR-038, ADR-042)
+  (ADR-029 (superseded by ADR-049), ADR-038 (superseded by ADR-049),
+  ADR-042 (superseded by ADR-049))
 - Exception: permanent removal of pricing parameter sets requires `pricing:delete` (#130).
   Only admin currently holds it, through `*:*`; editor and viewer retain read-only pricing access.
 - A person reference in another record exposes only `id`, `username`, `firstName`, `lastName`:
@@ -407,7 +409,8 @@ Two distinct layers that must stay in sync.
 - For resources mapped to leaf sections, every role holding a mutating permission must have at
   least one mapped leaf visible in `SECTION_ACCESS_DEFAULTS`; every default-visible leaf must
   have its mapped permission granted. `sectionHierarchy.test.ts` enforces this static invariant;
-  runtime section overrides never grant resource permissions (ADR-038, ADR-042).
+  runtime section overrides never grant resource permissions
+  (ADR-038 (superseded by ADR-049), ADR-042 (superseded by ADR-049)).
   `applySectionOverride` (`apps/api/src/services/sectionAccess.service.ts`) is the shared path
   for `sectionAccess.set` and `users.approvePending`. It rejects leaf overrides `true` with
   `BAD_REQUEST` unless the target user's role holds the mapped permission
