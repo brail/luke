@@ -31,7 +31,7 @@ import {
 
 import { createCallerAs, createTestUser, setupTestDb } from './helpers';
 import { createCalendarFixture, createTestEvent, grantBrandAccess, type CalendarFixture } from './helpers/calendarFixture';
-import { createFakeGoogle, testServiceAccountKey, type FakeCalendar, type FakeGoogle } from './helpers/fakeGoogle';
+import { createFakeGoogle, lostAnswer, testServiceAccountKey, type FakeCalendar, type FakeGoogle } from './helpers/fakeGoogle';
 
 const logger = { info: vi.fn(), warn: vi.fn(), error: vi.fn() };
 
@@ -196,7 +196,7 @@ describe('events (G1, G2, G5, G13)', () => {
       const url = String(input instanceof Request ? input.url : input);
       if ((init?.method ?? 'GET') === 'POST' && url.endsWith('/events') && ++inserts > 1) {
         await google.fetch(input, init);
-        throw new TypeError('fetch failed');
+        throw lostAnswer();
       }
       return google.fetch(input, init);
     });

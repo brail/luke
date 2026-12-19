@@ -9,7 +9,7 @@ import { join } from 'path';
 import { TRPCError } from '@trpc/server';
 import nodemailer from 'nodemailer';
 
-import { calcBackoffDelay, DEFAULT_LOCALE, formatInstant } from '@luke/core';
+import { calcBackoffDelay, DEFAULT_LOCALE, formatInstant, isTransientNetworkCode } from '@luke/core';
 import { assertOutboundAllowed } from '@luke/core/server';
 import type { PrismaClient } from '@luke/db';
 
@@ -97,7 +97,34 @@ export function createMailTransport(smtp: SmtpConfig) {
 }
 
 /**
- * Sends a generic email with automatic retry (up to 3 attempts, exponential backoff).
+ * Whether another attempt can change a failed send (#323). A refused login never: retried, it is
+ * another strike toward the account's lockout, even under a 4yz reply (`454 Too many login
+ * attempts`). Otherwise the SMTP reply decides (RFC 5321 §4.2.1: 4yz transient, 5yz permanent),
+ * whatever `code` says; without one, nodemailer 10's `code` does — a TLS handshake (a certificate)
+ * and a connection destroyed by the caller are not retried, a timeout or a dropped connection is.
+ */
+function isRetryableMailError(error: unknown): boolean {
+  // Narrowed from `unknown`: the fields nodemailer's `_formatError` sets, each type-checked before use.
+  const { code, responseCode, originalCode } = (error ?? {}) as { code?: unknown; responseCode?: unknown; originalCode?: unknown };
+  if (code === 'EAUTH') return false;
+  if (typeof responseCode === 'number') return responseCode >= 400 && responseCode < 500;
+  switch (code) {
+    case 'ETIMEDOUT':
+      return true;
+    case 'ECONNECTION':
+    case 'ETLS':
+      return error instanceof Error && error.message.startsWith('Connection closed unexpectedly');
+    case 'ESOCKET':
+    case 'EDNS':
+      return isTransientNetworkCode(originalCode);
+    default:
+      return false;
+  }
+}
+
+/**
+ * Sends a generic email, with up to 3 attempts and exponential backoff for a failure another
+ * attempt can change (`isRetryableMailError`); any other failure is thrown at once.
  * The SMTP transporter is created fresh on each attempt and closed afterwards.
  *
  * @param prisma - Prisma client used to load SMTP configuration.
@@ -105,7 +132,7 @@ export function createMailTransport(smtp: SmtpConfig) {
  * @param subject - Email subject line.
  * @param html - HTML body content.
  * @param text - Plain-text body content (fallback).
- * @throws {Error} If all retry attempts fail.
+ * @throws {Error} If the last attempt fails, with its error as the cause.
  */
 export async function sendEmail(
   prisma: PrismaClient,
@@ -137,10 +164,9 @@ export async function sendEmail(
       logger.info({ to, subject, attempt: attempt + 1 }, 'Email sent');
       return;
     } catch (error) {
-      const isLastAttempt = attempt === retries - 1;
-      if (isLastAttempt) {
+      if (attempt === retries - 1 || !isRetryableMailError(error)) {
         // The caller logs the thrown error whole, this one as its cause: the message is enough here.
-        logger.warn({ to, subject, attempts: retries, error: toErrorMessage(error) }, 'Email failed after all retries');
+        logger.warn({ to, subject, attempts: attempt + 1, error: toErrorMessage(error) }, 'Email not sent');
         throw new Error(
           `Impossibile inviare email: ${toErrorMessage(error)}`,
           { cause: error }

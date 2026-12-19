@@ -9,7 +9,7 @@ Shared, runtime-neutral contracts for the Luke monorepo: Zod schemas and their i
 <!-- luke-docs:start:dependents -->
 - `@luke/web` (`apps/web`) — form schemas, shared types, permission evaluation, storage contracts and API URL builders
 - `@luke/api` (`apps/api`) — request validation, AppConfig contracts, RBAC, pricing, storage, server-only secret helpers and the outbound policy (`initOutboundPolicy`, `assertOutboundAllowed`, `outboundFetch`)
-- `@luke/calendar` (`packages/calendar`) — the `initials` text helper that prefixes synchronized Google event titles and participates in their content hashes, the calendar-day helpers, `toErrorMessage` for the connection test's error text, and `assertOutboundAllowed('google')` in its client builders
+- `@luke/calendar` (`packages/calendar`) — the `initials` text helper that prefixes synchronized Google event titles and participates in their content hashes, the calendar-day helpers, `calcBackoffDelay` and `isTransientNetworkError` for its retry, `toErrorMessage` for the connection test's error text, and `assertOutboundAllowed('google')` in its client builders
 - `@luke/nav` (`packages/nav`) — `toErrorMessage` for the connection-test steps' and the sync runs' error text, and `assertOutboundAllowed('nav')` before a pool opens
 <!-- luke-docs:end:dependents -->
 
@@ -49,6 +49,7 @@ Shared, runtime-neutral contracts for the Luke monorepo: Zod schemas and their i
 | Storage | `IStorageProvider`, `APP_STORAGE_BUCKETS`, `isValidBucket`, local and S3 configuration schemas, asset kinds and variants |
 | Sanitisation | `sanitizeFileName`, `isPathSafe`, text and Zod helpers |
 | Error text | `toErrorMessage` (a readable message from any caught value), `withoutQueryArguments` (a Prisma error's text without the query values it renders) |
+| Retry | `calcBackoffDelay` (exponential back-off), `isTransientNetworkError` / `isTransientNetworkCode` (a network failure or timeout a retry can change, read on the error and two `cause` levels) |
 | Runtime | `isDevelopment`, `isProduction`, `getApiBaseUrl`, `tlsVerificationOffProblem` (the boot-time refusal of `NODE_TLS_REJECT_UNAUTHORIZED=0` that apps/api and apps/web share, ADR-046) |
 
 ### Additional entry points

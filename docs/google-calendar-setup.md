@@ -262,8 +262,8 @@ while a sync runs is refused with
 - **Retry**: each Google request times out after 30 s. Sync, reader reconcile,
   connection test and deletions retry up to three attempts with exponential
   backoff (500 ms, then 1 s) on network errors, timeouts, 408, 5xx, 429 and
-  rate-limit 403 responses; other 4xx responses are not retried. Deletions run at
-  most five at a time.
+  rate-limit 403 responses; other 4xx responses, and any other error without an
+  HTTP status, are not retried. Deletions run at most five at a time.
 
 ## Troubleshooting
 

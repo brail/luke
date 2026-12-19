@@ -4,7 +4,9 @@ import { googleErrorStatus, withRetry } from '../retry.js';
 
 /**
  * Google answers a rate limit with a 429 or with a 403 whose reason names the limit. Both are
- * worth another try, as are a 408, a 5xx, a network error and a request the transport timed out; any other 4xx (a refused email, a missing calendar) never succeeds on a retry.
+ * worth another try, as are a 408, a 5xx, a network error and a request the transport timed out;
+ * any other 4xx (a refused email, a missing calendar) never succeeds on a retry, and neither does
+ * an error with no status that is not a network failure — a programming error (#323).
  */
 
 /** A Google API error as gaxios builds it: the HTTP status in `code`, the reasons in the body. */
@@ -40,6 +42,15 @@ describe('withRetry', () => {
     ['500', googleError(500)],
     ['a network error', Object.assign(new Error('reset'), { code: 'ECONNRESET' })],
     ['a timed-out request', Object.assign(new Error('The operation was aborted due to timeout'), { code: 'TimeoutError' })],
+    // As gaxios wraps a failed native fetch: no code of its own, the socket error two causes down.
+    [
+      'a connection the server closed',
+      new Error('fetch failed', {
+        cause: new TypeError('fetch failed', {
+          cause: Object.assign(new Error('other side closed'), { code: 'UND_ERR_SOCKET' }),
+        }),
+      }),
+    ],
   ])('retries %s', async (_label, err) => {
     const fn = vi.fn().mockRejectedValueOnce(err).mockResolvedValueOnce('ok');
 
@@ -54,6 +65,7 @@ describe('withRetry', () => {
     ['403 without a reason', googleError(403)],
     ['404', googleError(404)],
     ['400', googleError(400, 'invalid')],
+    ['a programming error', new TypeError("Cannot read properties of undefined (reading 'items')")],
   ])('does not retry %s', async (_label, err) => {
     const fn = vi.fn().mockRejectedValue(err);
 

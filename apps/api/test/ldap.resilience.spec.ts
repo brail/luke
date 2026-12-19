@@ -1,10 +1,12 @@
 /**
  * LDAP client resilience: what counts as no answer, what is retried, what the breaker counts.
  *
- * An error is classified by where it arises, never by its wording: what ldapts rejects a bind or a
- * search with is either a result code (the directory answered) or a failure to get an answer. The
- * suite used to pin a list of words looked for in the message, which let `EHOSTUNREACH`, a reset
- * connection and ldapts's own "Operation timed out" through as if nothing had happened.
+ * What ldapts rejects a bind or a search with is either a result code (the directory answered) or
+ * a failure to get an answer. Only a failure a retry can change is retried (#323): busy or
+ * unavailable, a network error by its Node `code`, and ldapts's own connection failures, which
+ * carry no code and are known by their exact wording — pinned below against the installed
+ * version. Anything else (a certificate refused, an unknown host, a programming error) ends as
+ * unavailable after one attempt.
  *
  * The breaker guards the service-account bind only. That bind carries nothing about the person
  * logging in, so nothing a caller types can move the breaker; the search and the user bind are
@@ -12,6 +14,9 @@
  *
  * `ldapts` is mocked except for its filter parser. No database access: this is a unit suite.
  */
+
+import { readFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
 
 import { TRPCError } from '@trpc/server';
 import { FilterParser } from 'ldapts';
@@ -83,7 +88,10 @@ async function logins(count: number, config: Partial<typeof resilienceConfig> = 
 
 const bindAs = (login: ResilientLdapClient) => login.serviceBind('cn=admin', 'secret');
 
-const unanswered = () => new Error('connect ECONNREFUSED');
+/** As Node raises a refused connection: the message and its `code`. */
+const socketError = (message: string, code: string) => Object.assign(new Error(message), { code });
+
+const unanswered = () => socketError('connect ECONNREFUSED 10.0.0.5:389', 'ECONNREFUSED');
 
 /** A promise settled by the test, for a bind that is still in flight. */
 function deferred() {
@@ -161,21 +169,21 @@ describe('LDAP Resilience', () => {
   });
 
   describe('no answer', () => {
-    // As raised by Node's sockets and by ldapts 9 (`Connection timeout`, `Operation timed out`,
-    // `Socket error…`). Most of these carry none of the words the old classifier looked for.
+    // Node's socket errors by their code, and ldapts 9's own failures, which carry none.
     it.each([
-      'connect ECONNREFUSED 10.0.0.5:389',
-      'connect EHOSTUNREACH 10.0.0.5:389',
-      'read ECONNRESET',
-      'write EPIPE',
-      'getaddrinfo EAI_AGAIN dc.example.com',
-      'Connection timeout',
-      'BindRequest: Operation timed out',
-      'Socket error. Message type: BindRequest (0x60)\nread ECONNRESET',
-      'self-signed certificate',
-    ])('"%s" is retried, then ends as unavailable', async message => {
+      ['a refused connection', unanswered()],
+      ['an unreachable host', socketError('connect EHOSTUNREACH 10.0.0.5:389', 'EHOSTUNREACH')],
+      ['a reset connection', socketError('read ECONNRESET', 'ECONNRESET')],
+      ['a broken pipe', socketError('write EPIPE', 'EPIPE')],
+      ['a DNS lookup that may succeed later', socketError('getaddrinfo EAI_AGAIN dc.example.com', 'EAI_AGAIN')],
+      ['a connect timeout', new Error('Connection timeout')],
+      ['an operation timeout', new Error('BindRequest: Operation timed out')],
+      ['a socket error during the bind', new Error('Socket error. Message type: BindRequest (0x60)\nread ECONNRESET')],
+      ['a connection closed before the answer', new Error('Connection closed before message response was received. Message type: BindRequest (0x60)')],
+      ['a socket gone before the send', new Error('Socket connection not established')],
+      ['an unavailable directory (52)', new MockResultCodeError(52, 'Unavailable')],
+    ])('%s is retried, then ends as unavailable', async (_label, raised) => {
       const client = await connectedClient();
-      const raised = new Error(message);
       mockClient.bind.mockRejectedValue(raised);
 
       const error = await client.bind('cn=user', 'secret').catch(e => e);
@@ -185,6 +193,33 @@ describe('LDAP Resilience', () => {
       expect(error.cause).toBe(raised);
       // Initial attempt + maxRetries
       expect(mockClient.bind).toHaveBeenCalledTimes(resilienceConfig.maxRetries + 1);
+    });
+
+    it.each([
+      ['a refused certificate', socketError('self-signed certificate', 'DEPTH_ZERO_SELF_SIGNED_CERT')],
+      ['an unknown host', socketError('getaddrinfo ENOTFOUND dc.example.com', 'ENOTFOUND')],
+      ['a programming error', new TypeError("Cannot read properties of undefined (reading 'write')")],
+      ['an error ldapts raises for an input it refuses', new Error('Invalid attribute name')],
+    ])('%s is not retried, and ends as unavailable at once', async (_label, raised) => {
+      const client = await connectedClient();
+      mockClient.bind.mockRejectedValue(raised);
+
+      const error = await client.bind('cn=user', 'secret').catch(e => e);
+
+      expect(error).toBeInstanceOf(LdapUnavailableError);
+      expect(error.cause).toBe(raised);
+      expect(mockClient.bind).toHaveBeenCalledTimes(1);
+    });
+
+    it('the ldapts messages it retries are the ones the installed version raises', () => {
+      // Resolved past the module mock: the real build, read as text.
+      const source = readFileSync(createRequire(import.meta.url).resolve('ldapts'), 'utf8');
+
+      expect(source).toContain('new Error("Connection timeout")');
+      expect(source).toContain('new Error("Socket connection not established")');
+      expect(source).toContain('`${message.constructor.name}: Operation timed out`');
+      expect(source).toContain('`Connection closed before message response was received. Message type: ');
+      expect(source).toContain('`Socket error. Message type: ');
     });
 
     it('a search left without an answer ends the same way', async () => {

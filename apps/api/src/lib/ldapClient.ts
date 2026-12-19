@@ -2,18 +2,19 @@
  * Resilient LDAP client: timeout, retry with exponential backoff, and a circuit breaker on the
  * service-account bind.
  *
- * An error is classified by where it arises, never by its wording. For the inputs Luke sends — a
- * fixed scope, no controls, string DNs and credentials — what ldapts rejects a bind or a search
- * with is either a `ResultCodeError` (the directory answered) or a failure to get an answer. ldapts
- * can still fail locally inside a call for inputs Luke does not send (an invalid scope, a
- * paged-results control, a non-string argument); those would be read as no answer.
+ * What ldapts rejects a bind or a search with is either a `ResultCodeError` (the directory
+ * answered) or a failure to get an answer. Only a failure a retry can change is retried (#323):
+ * busy or unavailable, a network error by its Node `code`, and ldapts's own connection failures,
+ * which carry no code and are known by their wording (`LDAPTS_TRANSIENT_MESSAGES`). Anything else
+ * — a refused certificate, an unknown host, a local failure for an input Luke does not send — ends
+ * as no answer after one attempt.
  */
 
 import { TRPCError } from '@trpc/server';
 import { FilterParser, InvalidCredentialsError, ResultCodeError } from 'ldapts';
 import pino from 'pino';
 
-import { calcBackoffDelay, type LdapResilienceConfig } from '@luke/core';
+import { calcBackoffDelay, isTransientNetworkError, type LdapResilienceConfig } from '@luke/core';
 
 import { ServiceUnavailableError, toErrorMessage } from './error';
 import { createLdapClient } from './ldapTls';
@@ -23,9 +24,10 @@ import type { Client, SearchOptions, Entry } from 'ldapts';
 
 /**
  * The directory gave no usable answer: nothing came back, or it kept answering busy/unavailable,
- * for every attempt of an operation — or the breaker refused the login before it was tried. The
- * error behind it, result code included, is the `cause`. Sign-in catches it before any answer; if
- * one ever reached a client, it would read as the directory's unavailability, never maintenance.
+ * for every attempt of an operation, or the operation failed in a way a retry cannot change — or
+ * the breaker refused the login before it was tried. The error behind it, result code included, is
+ * the `cause`. Sign-in catches it before any answer; if one ever reached a client, it would read as
+ * the directory's unavailability, never maintenance.
  */
 export class LdapUnavailableError extends ServiceUnavailableError {
   constructor(cause?: unknown, message = 'LDAP service unavailable') {
@@ -35,6 +37,26 @@ export class LdapUnavailableError extends ServiceUnavailableError {
 
 /** LDAP result codes busy (51) and unavailable (52): the directory answered "try again". */
 const TRY_AGAIN_RESULT_CODES = new Set([51, 52]);
+
+/**
+ * ldapts 9's own transient failures, raised as plain `Error`s with no code: a connect timeout, an
+ * operation timeout, a connection closed or a socket error before the answer, a socket gone before
+ * the send. `ldap.resilience.spec.ts` pins each wording against the installed version.
+ */
+const LDAPTS_TRANSIENT_MESSAGES = [
+  /^Connection timeout$/,
+  /^\w+: Operation timed out$/,
+  /^Connection closed before message response was received\. /,
+  /^Socket error\. Message type: /,
+  /^Socket connection not established$/,
+];
+
+/** Whether a retry can change a failed operation: busy/unavailable, or a network failure. */
+function isRetryable(error: unknown): boolean {
+  if (error instanceof ResultCodeError) return TRY_AGAIN_RESULT_CODES.has(error.code);
+  if (isTransientNetworkError(error)) return true;
+  return error instanceof Error && LDAPTS_TRANSIENT_MESSAGES.some(shape => shape.test(error.message));
+}
 
 /**
  * Whether the directory answered an operation for good: a result code other than busy/unavailable,
@@ -293,11 +315,12 @@ export class ResilientLdapClient {
   }
 
   /**
-   * Runs an operation, retrying with exponential backoff while it gets no usable answer: nothing
-   * came back, or the directory said busy/unavailable. Any other answer is final and is rethrown at
-   * once — a wrong password retried is another strike toward the account's lockout, and a search
-   * the directory called too slow (`timeLimitExceeded`) repeated is more load on a directory that
-   * has just said it is slow.
+   * Runs an operation, retrying with exponential backoff while a retry can change its failure
+   * (`isRetryable`): busy/unavailable, or a network failure. Any other answer is final and is
+   * rethrown at once — a wrong password retried is another strike toward the account's lockout,
+   * and a search the directory called too slow (`timeLimitExceeded`) repeated is more load on a
+   * directory that has just said it is slow. Any other failure ends as `LdapUnavailableError`
+   * after that one attempt.
    */
   private async withRetry<T>(operation: () => Promise<T>): Promise<T> {
     let lastError: unknown;
@@ -308,6 +331,7 @@ export class ResilientLdapClient {
       } catch (error) {
         if (isDirectoryAnswer(error)) throw error;
         lastError = error;
+        if (!isRetryable(error)) break;
 
         if (attempt < this.resilienceConfig.maxRetries) {
           const delay = this.backoffDelay(attempt);

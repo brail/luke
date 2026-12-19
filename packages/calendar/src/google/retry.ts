@@ -1,4 +1,4 @@
-import { calcBackoffDelay } from '@luke/core';
+import { calcBackoffDelay, isTransientNetworkError } from '@luke/core';
 
 /** Reasons Google gives a 403 that is a rate limit, not a refusal. */
 const RATE_LIMIT_REASONS = new Set(['rateLimitExceeded', 'userRateLimitExceeded']);
@@ -24,12 +24,14 @@ export function isGoneError(err: unknown): boolean {
 }
 
 /**
- * Whether a retry can change the answer: a network error or timeout (no status), 408, 429, 5xx, or
- * a 403 whose reason is a rate limit. Any other 4xx is a refusal.
+ * Whether a retry can change the answer: a network error or timeout (no status,
+ * `isTransientNetworkError`), 408, 429, 5xx, or a 403 whose reason is a rate limit. Any other 4xx
+ * is a refusal, and an error with no status that is not a network failure is a local one (#323).
  */
 export function isRetryableGoogleError(err: unknown): boolean {
   const status = googleErrorStatus(err);
-  if (status === undefined || status === 408 || status === 429 || status >= 500) return true;
+  if (status === undefined) return isTransientNetworkError(err);
+  if (status === 408 || status === 429 || status >= 500) return true;
   if (status !== 403) return false;
   // The body Google sends with an error (AIP-193): only the reasons are read.
   const errors = (err as { response?: { data?: { error?: { errors?: { reason?: unknown }[] } } } })
@@ -39,8 +41,8 @@ export function isRetryableGoogleError(err: unknown): boolean {
 
 /**
  * Runs a Google API call up to `maxAttempts` times with exponential back-off (500 ms, 1 s, ...).
- * Retries what `isRetryableGoogleError` accepts; any other 4xx is a refusal that a retry cannot
- * change, so it is thrown at once. The Google clients do not retry on their own (`client.ts`): this
+ * Retries what `isRetryableGoogleError` accepts; anything else is an error a retry cannot change,
+ * so it is thrown at once. The Google clients do not retry on their own (`client.ts`): this
  * is the only retry layer.
  */
 export async function withRetry<T>(fn: () => Promise<T>, maxAttempts = 3): Promise<T> {

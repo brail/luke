@@ -48,6 +48,11 @@ export interface FakeRequest {
 
 type HookAction = 'fail' | 'lose' | 'timeout';
 
+/** As undici fails a fetch whose connection closed before the answer came back. */
+export function lostAnswer(): TypeError {
+  return new TypeError('fetch failed', { cause: Object.assign(new Error('other side closed'), { code: 'UND_ERR_SOCKET' }) });
+}
+
 interface Hook {
   method: string;
   path: RegExp;
@@ -255,7 +260,7 @@ export function createFakeGoogle({ identity = 'luke-sa@luke-test.iam.gserviceacc
           response = errorResponse(err.status, err.reason);
         }
       }
-      if (hook?.action === 'lose') throw new TypeError('fetch failed');
+      if (hook?.action === 'lose') throw lostAnswer();
       return response;
     } finally {
       inFlight--;

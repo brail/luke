@@ -9,14 +9,16 @@ Luke's backend: Fastify + tRPC + Prisma on PostgreSQL. It serves every tRPC proc
 `src/lib/ldapClient.ts` owns the resilient LDAP client; its settings come from
 `auth.ldap.resilience.*` in AppConfig.
 
-Every operation is retried with exponential backoff while it gets no usable
-answer: nothing came back (a refused or reset connection, an unreachable host, a
-TLS failure, a timeout), or the directory answered `busy` (51) or `unavailable`
-(52). Any other LDAP result — a rejected password, a missing entry, an exceeded
-time limit — is an answer and is final. The client tells the two apart by where
-the error arises, not by its message: what ldapts rejects a bind or a search
-with is either a result code or a failure to get an answer, and a search filter
-is parsed before anything is sent.
+An operation is retried with exponential backoff only while a retry can change
+its outcome: a network failure (a refused or reset connection, an unreachable
+network, a DNS lookup that may succeed later, a timeout), or the directory
+answering `busy` (51) or `unavailable` (52). Any other LDAP result — a rejected
+password, a missing entry, an exceeded time limit — is an answer and is final.
+Any other failure — a refused certificate, an unknown host, a local error — ends
+as no usable answer after one attempt. A network failure is told by its Node
+error code; ldapts's own connection failures carry none and are told by their
+wording, which `test/ldap.resilience.spec.ts` pins against the installed
+version. A search filter is parsed before anything is sent.
 
 The circuit breaker guards one step: the service-account bind that opens every
 login. That bind carries nothing about the person logging in, so nothing a
@@ -48,6 +50,7 @@ Two consequences of guarding that step alone:
 | Any other directory result except 51 and 52 | The ldapts error, without retry |
 | A search filter that does not parse | `BAD_REQUEST`, before anything is sent |
 | No answer, or 51/52, on every attempt | `SERVICE_UNAVAILABLE` (`LdapUnavailableError`), the last error as its cause |
+| Any other failure (a refused certificate, an unknown host, a local error) | `SERVICE_UNAVAILABLE` (`LdapUnavailableError`) after one attempt, the error as its cause |
 
 **TLS.** Every ldapts client — sign-in, readiness and the two settings tests —
 is built from `ldapClientOptions` (`src/lib/ldapTls.ts`; Semgrep

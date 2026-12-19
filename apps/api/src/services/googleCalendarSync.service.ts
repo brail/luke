@@ -586,6 +586,13 @@ const auditDue = (calendarId: string) =>
   heldDeletions.has(calendarId) || Date.now() - (auditedAt.get(calendarId) ?? Number.NEGATIVE_INFINITY) >= AUDIT_INTERVAL_MS;
 
 /**
+ * Whether the rest of the pass would fail the same way: Google unreachable, or an error with no
+ * status that is not a network failure — a local one, which the next calls would hit too.
+ * `withRetry` does not retry the latter (#323); a pass still stops on it.
+ */
+const endsThePass = (err: unknown) => isRetryableGoogleError(err) || googleErrorStatus(err) === undefined;
+
+/**
  * The live events of each bound Google calendar, listed before the pass reads the database: a copy
  * written after its listing is never taken for one Luke does not know. A calendar Google refuses to
  * list is not audited (its refusal joins `failures`); Google unreachable throws, ending the pass.
@@ -601,7 +608,7 @@ async function listBoundCalendars(
     try {
       listed.set(googleCalendarId, await withRetry(() => listEvents(googleCalendarId)));
     } catch (err) {
-      if (isRetryableGoogleError(err)) throw err;
+      if (endsThePass(err)) throw err;
       failures.push(err);
       logger.warn({ err, calendarId, googleCalendarId }, 'Google Calendar: events not listed; that calendar is not audited');
     }
@@ -773,7 +780,7 @@ async function syncCalendarPass(
         // Google unreachable (or an unknown failure): the next events would fail the same way. An
         // event out of id generations, or a gone calendar, fails alone: a refusal, not an outage.
         const refusal = err instanceof GoogleEventIdsExhaustedError || err instanceof GoogleCalendarUnreachableError;
-        if (isRetryableGoogleError(err) && !refusal) {
+        if (endsThePass(err) && !refusal) {
           outage = true;
           break;
         }
