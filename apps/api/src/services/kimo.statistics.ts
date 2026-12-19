@@ -61,7 +61,7 @@ const DATE_KEYS    = new Set<keyof KimoRow>(['createSoDateTime', 'releaseSoDateT
  * Each row is committed immediately, keeping memory usage O(1) relative to row count.
  *
  * @param timeZone - The reader's zone (`getUserTimeZone`): the datetime cells show its wall clock,
- *   and a note on their headers names it (ADR-035 §Formatting) — the column names stay the NAV
+ *   and a note on their headers names it (ADR-035 (superseded by ADR-036), §Formatting) — the column names stay the NAV
  *   field names that readers of the workbook look columns up by.
  * @param sheetName - Worksheet tab name (default: 'Vendite+Bidone').
  * @param meta - Optional workbook metadata (title, author, etc.).
@@ -99,7 +99,7 @@ export async function buildKimoXlsx(
       const val = row[col.key];
       if (val === null || val === undefined || val === '') return null;
       // Excel has no zones: the cell holds the reader's wall clock. NAV's blank datetime (1753-01-01),
-      // or any other value outside the stored range, is a missing value (ADR-035 §External dates).
+      // or any other value outside the stored range, is a missing value (ADR-035 (superseded by ADR-036), §External dates).
       if (DATE_KEYS.has(col.key) && val instanceof Date) return isInstantInRange(val, { allDay: false }) ? wallClockDate(val, timeZone) : null;
       if (NUMERIC_KEYS.has(col.key) && typeof val === 'number') return val;
       if (typeof val === 'boolean') return val ? 'SI' : 'NO';

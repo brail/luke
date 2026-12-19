@@ -30,7 +30,7 @@ import { cn } from '../../../lib/utils';
 import { PendingApproval } from './_components/PendingApproval';
 
 /**
- * After a sign-out whose server-side end failed (`/login?signout=incomplete`, ADR-048): this
+ * After a sign-out whose server-side end failed (`/login?signout=incomplete`, ADR-048 (superseded by ADR-052)): this
  * browser is signed out, but the sessions on other devices stay open until they expire.
  */
 function SignoutIncompleteNotice() {

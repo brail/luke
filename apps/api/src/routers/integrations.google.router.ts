@@ -400,7 +400,7 @@ export const googleRouter = router({
   /**
    * `Conferma eliminazioni` (ADR-054, #110): releases held deletion sets, each by the digest shown, and asks
    * for a pass that deletes them. Deleting from Google what Luke decided alone is an
-   * administrator's call (ADR-029, ADR-042): `*:*`.
+   * administrator's call (ADR-029 (superseded by ADR-049), ADR-042 (superseded by ADR-049)): `*:*`.
    *
    * @auth {*:*}
    * @input {{ units: { unit: seasonCalendarId | 'calendars' | 'rebind', digest }[] }}

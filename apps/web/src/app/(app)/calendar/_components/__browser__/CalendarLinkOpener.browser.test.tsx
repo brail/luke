@@ -7,7 +7,7 @@ import { CalendarLinkOpener } from '../CalendarLinkOpener';
 
 /**
  * What a notification link opens (`CalendarLinkOpener`): in its own context the event, on its day —
- * an all-day event's stored day, a timed one's in the profile zone (ADR-035), here a zone behind UTC so
+ * an all-day event's stored day, a timed one's in the profile zone (ADR-035 (superseded by ADR-036)), here a zone behind UTC so
  * a conversion would show; in another context a banner that switches only when asked; a target gone
  * or hidden says so. Mocks tRPC, the context mutation and the profile zone.
  */

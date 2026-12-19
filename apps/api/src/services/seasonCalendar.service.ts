@@ -1033,7 +1033,7 @@ export async function listTemplates(prisma: PrismaClient) {
 /**
  * The dates of a template item `offsetDays` after `anchorDay`, over `durationDays` days. Day
  * arithmetic is zone-free. An all-day item is stored at UTC midnight; a timed one — the template
- * gives it no time — starts at the start of its day in `businessZone` (ADR-035) and ends at the start
+ * gives it no time — starts at the start of its day in `businessZone` (ADR-035 (superseded by ADR-036)) and ends at the start
  * of the day after its last, the exclusive end `eventCalendarDays` reads, so it is due when its last
  * day ends, as the all-day item is.
  *

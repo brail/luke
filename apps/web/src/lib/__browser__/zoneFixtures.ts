@@ -4,7 +4,7 @@ import { instantAt, parseCalendarDate, sameTimeZone, type CalendarDate } from '@
 export const ZONE = Intl.DateTimeFormat().resolvedOptions().timeZone;
 
 /**
- * The reader's profile zone, never the browser's (ADR-035): Rome, or Los Angeles where the browser
+ * The reader's profile zone, never the browser's (ADR-035 (superseded by ADR-036)): Rome, or Los Angeles where the browser
  * itself is in Rome. Each instance thus reads in a zone whose offset differs from its own.
  */
 export const PROFILE = sameTimeZone(ZONE, 'Europe/Rome') ? 'America/Los_Angeles' : 'Europe/Rome';

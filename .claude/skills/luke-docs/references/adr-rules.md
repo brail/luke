@@ -1,7 +1,7 @@
 # luke-docs — ADR rules (`adr` mode)
 
 Directory: `docs/decisions/` (MADR format). All new or updated technical prose
-is English under the canonical language policy in `CLAUDE.md`; ADR-030 records
+is English under the canonical language policy in `CLAUDE.md`; ADR-030 (superseded by ADR-047) records
 the rationale, including the errata rule below.
 
 **An Accepted ADR is normative architecture, not documentation** — it outranks
@@ -37,7 +37,7 @@ Trade-offs, architectural constraints, and effects on other components.
 
 An Accepted ADR may end with an `## Errata` section: dated English entries, each
 locating a statement of fact about the repository the ADR no longer matches,
-saying what is true now and citing the change that made it so (ADR-030). The
+saying what is true now and citing the change that made it so (ADR-030 (superseded by ADR-047)). The
 section is appended by hand; this mode never writes one.
 
 **Numbering is three digits**, zero-padded, matching the tracked corpus. Derive

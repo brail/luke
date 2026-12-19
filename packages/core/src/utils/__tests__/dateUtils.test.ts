@@ -276,7 +276,7 @@ describe.each([
   });
 
   describe('sameTimeZone', () => {
-    // A zone saved under an alias or in another case is still the same zone (ADR-035 §Two zone roles).
+    // A zone saved under an alias or in another case is still the same zone (ADR-035 (superseded by ADR-036), §Two zone roles).
     it.each([['Asia/Kolkata', 'Asia/Calcutta'], ['asia/kolkata', 'Asia/Calcutta'], ['Europe/Rome', 'europe/rome'], ['UTC', 'Etc/UTC']])(
       '%s = %s', (a, b) => {
         expect(sameTimeZone(a, b)).toBe(true);
@@ -326,7 +326,7 @@ describe.each([
       expect(formatInstant(instant, 'europe/rome', NUMERIC_TIME, DEFAULT_LOCALE)).toBe('12:00');
     });
 
-    // `utils/date.ts` fell back to the process's zone and printed 'Invalid date' (ADR-035 §Formatting).
+    // `utils/date.ts` fell back to the process's zone and printed 'Invalid date' (ADR-035 (superseded by ADR-036), §Formatting).
     it.each(['Roma', '+01:00', ''])('refuses the zone %j instead of falling back', timeZone => {
       expect(() => formatInstant(instant, timeZone, NUMERIC_TIME, DEFAULT_LOCALE)).toThrow(RangeError);
     });

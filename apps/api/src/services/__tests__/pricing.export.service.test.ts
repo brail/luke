@@ -1,5 +1,5 @@
 /**
- * The pricing-grid PDF names the zone its extraction date is written in (ADR-035 §Formatting).
+ * The pricing-grid PDF names the zone its extraction date is written in (ADR-035 (superseded by ADR-036), §Formatting).
  */
 
 import { describe, expect, it, vi } from 'vitest';

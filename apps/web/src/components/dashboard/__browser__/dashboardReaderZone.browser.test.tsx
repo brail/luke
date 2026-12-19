@@ -5,7 +5,7 @@ import { DashboardHeader } from '../DashboardGrid';
 import { WeeklySalesWidget } from '../widgets/WeeklySalesWidget';
 
 /**
- * The dashboard reads today in the profile zone (ADR-035), whatever zone the browser runs in (Rome
+ * The dashboard reads today in the profile zone (ADR-035 (superseded by ADR-036)), whatever zone the browser runs in (Rome
  * locally, UTC in CI): the header's greeting, date and ISO week, and which weekly-sales bar — the
  * business zone's days — is "Oggi". The weekly-sales widget also says when the season's sales are
  * not synced yet or the sync is failing, asking again every minute, or when the season is inactive

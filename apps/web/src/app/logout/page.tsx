@@ -6,7 +6,7 @@ import { Button } from '../../components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '../../components/ui/card';
 
 /**
- * The sign-out confirmation, reachable as a plain address in every state (#238, ADR-048). A
+ * The sign-out confirmation, reachable as a plain address in every state (#238, ADR-048 (superseded by ADR-052)). A
  * sign-out request whose provenance cannot be verified lands here too, so it needs one more click.
  */
 export default function LogoutPage() {

@@ -8,7 +8,7 @@ import { ApplyTemplateDialog } from '../ApplyTemplateDialog';
 
 /**
  * The anchor defaults to today in the profile zone, not the browser's, and only once that zone is
- * known (ADR-035); it is sent as the calendar day it shows. The two profile zones are 25 hours apart
+ * known (ADR-035 (superseded by ADR-036)); it is sent as the calendar day it shows. The two profile zones are 25 hours apart
  * (UTC+14 and UTC−11), so their dates always differ: a default taken in the browser's zone, whatever
  * it is, fails one of them.
  */

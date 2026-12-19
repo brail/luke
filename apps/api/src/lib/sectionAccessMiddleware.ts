@@ -22,7 +22,7 @@ import { t } from './t';
  *
  * @param section - Section without children to protect (e.g. `'settings.storage'`).
  * @returns tRPC middleware that throws `FORBIDDEN` when access is denied.
- * @throws {Error} When `section` has children: a parent is on as soon as any child is (ADR-025),
+ * @throws {Error} When `section` has children: a parent is on as soon as any child is (ADR-025 (superseded by ADR-027)),
  *   so guarding one lets through a user whose own section is off. Thrown when the procedure is
  *   built, at module load, so the API does not start with such a guard.
  */

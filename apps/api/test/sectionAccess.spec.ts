@@ -23,7 +23,7 @@ describe('Section Access Overrides', () => {
     // through an explicit `'auto'`. The production no-row and malformed-row paths are
     // covered in `sectionAccess.integration.spec.ts`.
     //
-    // The four levels govern **leaf** sections; a parent is derived from its children (ADR-025,
+    // The four levels govern **leaf** sections; a parent is derived from its children (ADR-025 (superseded by ADR-027),
     // covered in `packages/core/src/rbac/__tests__/sectionHierarchy.test.ts`). The leaf here is
     // `settings.storage`, whose permission fallback (`config:read`) grants the admin and denies
     // the editor and the viewer — the same split `settings` had before parents were derived.
@@ -198,7 +198,7 @@ describe('Section Access Overrides', () => {
       expect(await countRecoveryCapableAdmins(mockPrisma, {}, [])).toBe(0);
     });
 
-    it('ignores an override on the derived settings parent (ADR-025)', async () => {
+    it('ignores an override on the derived settings parent (ADR-025 (superseded by ADR-027))', async () => {
       const { countRecoveryCapableAdmins } = await import('../src/services/sectionAccess.service');
 
       // `settings` is derived from its children: an override stored on it no longer switches
@@ -279,7 +279,7 @@ describe('Section Access Overrides', () => {
     it('refuses to guard a section that has children', async () => {
       const { withSectionAccess } = await import('../src/lib/sectionAccessMiddleware');
 
-      // A parent is on as soon as any child is (ADR-025), so a guard on `settings` let through a
+      // A parent is on as soon as any child is (ADR-025 (superseded by ADR-027)), so a guard on `settings` let through a
       // user whose `settings.storage` was off. Built at module load, the refusal stops the API.
       expect(() => withSectionAccess('settings')).toThrow(/settings/);
     });

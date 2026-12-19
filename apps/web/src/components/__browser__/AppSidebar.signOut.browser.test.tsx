@@ -7,7 +7,7 @@ import { expectSubmitsSignOut } from '../system/__browser__/expectSubmitsSignOut
 import { SidebarProvider } from '../ui/sidebar';
 
 /**
- * The sidebar's `Esci` is the one sign-out path (#238, ADR-048): a native form post, which the
+ * The sidebar's `Esci` is the one sign-out path (#238, ADR-048 (superseded by ADR-052)): a native form post, which the
  * server completes whatever the API answers. The menu stays open on select, or closing it would
  * unmount the form before the browser submits it.
  */

@@ -86,7 +86,7 @@ const planPairInput = z.object({
 export const merchandisingPlanRouter = router({
   /**
    * Returns the merchandising plan for a brand/season pair, or `null` if none exists yet. The page's
-   * read: every role that sees the page holds `:read` (ADR-038).
+   * read: every role that sees the page holds `:read` (ADR-038 (superseded by ADR-049)).
    *
    * @auth merchandising_plan:read
    * @input { brandId, seasonId }

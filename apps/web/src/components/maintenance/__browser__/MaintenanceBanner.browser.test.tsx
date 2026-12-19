@@ -11,7 +11,7 @@ import { MaintenanceBanner } from '../MaintenanceBanner';
  * only with that permission. Today both are `admin`'s alone; the button no longer assumes so.
  *
  * A scheduled window is dated in the profile zone; on the sign-in page, without a session, in the
- * browser zone, named (ADR-035).
+ * browser zone, named (ADR-035 (superseded by ADR-036)).
  */
 
 const { meQuery, meGet, session } = vi.hoisted(() => {

@@ -1,5 +1,5 @@
 /**
- * A new user reads dates in the business zone (ADR-035 §New users). The column's database default —
+ * A new user reads dates in the business zone (ADR-035 (superseded by ADR-036), §New users). The column's database default —
  * a second copy of the zone — gave every new user Europe/Rome whatever `app.defaultTimezone` said.
  */
 

@@ -167,7 +167,7 @@ export const maintenanceGuard = t.middleware(async ({ ctx, next }) => {
  * A valid session and nothing else: no maintenance guard, no permission. Only for a read every
  * signed-in user needs while maintenance refuses everything else — today the window's own state
  * (`maintenance.mode.getStatus`), which the lock screen shows. Each use never writes, carries a
- * reasoned `nosemgrep` and is listed in ADR-042; everything else stays on `protectedProcedure`.
+ * reasoned `nosemgrep` and is listed in ADR-042 (superseded by ADR-049); everything else stays on `protectedProcedure`.
  */
 export const sessionProcedure = publicProcedure
   .use(loggingMiddleware)

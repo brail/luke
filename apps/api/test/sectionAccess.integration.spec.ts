@@ -264,7 +264,7 @@ describe('sectionAccess — last-admin guard', () => {
   });
 
   it('setRoleDefaults refuses switching off every settings child for admins', async () => {
-    // `settings` is derived from its children (ADR-025): taking it from the admin role means
+    // `settings` is derived from its children (ADR-025 (superseded by ADR-027)): taking it from the admin role means
     // taking every `settings.*` child, which takes `settings.users` with it.
     const { session } = await createTestUser('admin');
     const allSettingsOff = Object.fromEntries(
@@ -452,7 +452,7 @@ describe('sectionAccess — input validation', () => {
   });
 });
 
-describe('sectionAccess — parent sections are derived from their children (ADR-025)', () => {
+describe('sectionAccess — parent sections are derived from their children (ADR-025 (superseded by ADR-027))', () => {
   // `config.set` on the kill switch invalidates the RBAC cache, but truncating the tables between
   // tests does not: without this, a list written here would outlive its test in the 60 s cache.
   afterEach(() => {
@@ -467,7 +467,7 @@ describe('sectionAccess — parent sections are derived from their children (ADR
 
     const effective = await callerFor(viewerSession).getEffectiveForMe();
     expect(effective['admin.brands']).toBe(true);
-    // What the `/admin` layout checks: before ADR-025 this stayed false and bounced the viewer.
+    // What the `/admin` layout checks: before ADR-025 (superseded by ADR-027) this stayed false and bounced the viewer.
     expect(effective.admin).toBe(true);
     expect(effective['admin.seasons']).toBe(false);
   });
@@ -490,7 +490,7 @@ describe('sectionAccess — parent sections are derived from their children (ADR
     const { user: viewer } = await createTestUser('viewer');
     const caller = callerFor(adminSession);
 
-    // `null` used to be accepted to clear rows stored before ADR-025; the migration of ADR-027
+    // `null` used to be accepted to clear rows stored before ADR-025 (superseded by ADR-027); ADR-027's migration
     // removed them, and a parent takes no override at all.
     for (const enabled of [true, false, null]) {
       await expect(
@@ -554,7 +554,7 @@ describe('sectionAccess — parent sections are derived from their children (ADR
     });
 
     it('refuses a list that switches off settings.users alone', async () => {
-      // Before ADR-025 the guard only looked for `'settings'` in the list, so this passed and
+      // Before ADR-025 (superseded by ADR-027) the guard only looked for `'settings'` in the list, so this passed and
       // locked every admin out of user administration.
       const { session } = await createTestUser('admin');
       await expect(writeKillSwitch(session, ['settings.users'])).rejects.toMatchObject({

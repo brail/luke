@@ -406,7 +406,7 @@ test('a version literal in a version-free template fails, with or without a v', 
 });
 
 test('a section reference is not a version, and other files may carry versions', () => {
-  assert.deepEqual(versionFree('See §12.6 and ADR-030.\n'), []);
+  assert.deepEqual(versionFree('See §12.6 and ADR-047.\n'), []);
   assert.deepEqual(versionFree('fastify 5.12 regressed.\n', FIXTURE), []);
 });
 

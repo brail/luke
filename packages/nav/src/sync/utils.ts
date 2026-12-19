@@ -89,7 +89,7 @@ const NAV_BLANK_DATE_MS = Date.UTC(1753, 0, 1);
 
 /**
  * A NAV date column as the driver reads it (UTC), or `null` when the field is empty: a missing
- * value or NAV's blank date `1753-01-01` (ADR-035 §External dates).
+ * value or NAV's blank date `1753-01-01` (ADR-035 (superseded by ADR-036), §External dates).
  */
 export function navDateOrNull(value: Date | null | undefined): Date | null {
   return value == null || value.getTime() === NAV_BLANK_DATE_MS ? null : value;

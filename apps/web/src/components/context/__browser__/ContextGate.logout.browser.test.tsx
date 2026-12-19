@@ -7,7 +7,7 @@ import { ContextGate } from '../ContextGate';
 /**
  * The gate cannot be closed and covers the sidebar, so it offers its own `Esci`: a user it has
  * nothing to offer (no brand, no season) would otherwise stay signed in until the session expires
- * (#195). It posts the one sign-out form (#238, ADR-048), whose server side `serverLogout.test.ts`
+ * (#195). It posts the one sign-out form (#238, ADR-048 (superseded by ADR-052)), whose server side `serverLogout.test.ts`
  * covers.
  */
 

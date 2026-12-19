@@ -30,7 +30,7 @@ export const UserProfileSchema = z.object({
     .min(2, 'Locale non valido')
     .max(10, 'Locale troppo lungo'),
 
-  /** The zone this person reads and types dates in (the reader zone, ADR-035). */
+  /** The zone this person reads and types dates in (the reader zone, ADR-035 (superseded by ADR-036)). */
   timezone: TimeZoneSchema,
 });
 

@@ -50,7 +50,7 @@ export async function seedAdminUser(prisma: PrismaClient): Promise<void> {
     return;
   }
 
-  // In the business zone (ADR-035 §New users)
+  // In the business zone (ADR-035 (superseded by ADR-036), §New users)
   const timezone = await getConfigOrDefault(prisma, 'app.defaultTimezone');
   const adminUser = await prisma.user.create({
     data: {

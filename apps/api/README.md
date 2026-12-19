@@ -513,7 +513,7 @@ authentication models:
 | `POST /upload/brand-logo/temp`, `/upload/brand-logo/:brandId`, `/upload/company-logo`, `/upload/collection-row-picture/temp`, `/upload/collection-row-picture/:rowId`, `/upload/specsheet-image/:specsheetId`, `/upload/backup-import` | Bearer API token plus the route's permission (`requireSessionWithPermission` in `src/lib/auth.ts`) |
 | `GET /download/season-calendar/{ical,pdf,xlsx}` | Bearer API token (`authenticateRequest`), then the caller's brand and function scope |
 | `GET /download/audit-log`, `/download/backup/:id/export` | A signed download token in the query string, issued by a tRPC procedure and valid for 5 minutes (`src/utils/downloadToken.ts`), because a plain browser navigation cannot send an `Authorization` header; `/download/audit-log` reads its requester again before streaming (ADR-050) |
-| `GET /api/sse` | A single-use 60-second ticket from `notifications.getSseTicket`, carrying the caller's session; the stream re-checks that session before every heartbeat and ends when it is revoked, or 12 hours after its login ([ADR-039](../../docs/decisions/039-session-revocation-tokenversion-and-absolute-lifetime.md)); a revocation pushes `session-revoked` and ends the user's streams at once ([ADR-052](../../docs/decisions/052-session-revocation-pushed-and-one-sign-out-signal.md)) |
+| `GET /api/sse` | A single-use 60-second ticket from `notifications.getSseTicket`, carrying the caller's session; the stream re-checks that session before every heartbeat and ends when it is revoked, or 12 hours after its login ([ADR-039 (superseded by ADR-052)](../../docs/decisions/039-session-revocation-tokenversion-and-absolute-lifetime.md)); a revocation pushes `session-revoked` and ends the user's streams at once ([ADR-052](../../docs/decisions/052-session-revocation-pushed-and-one-sign-out-signal.md)) |
 
 Upload routes stop keeping a file at the size in `ASSET_KINDS` for their asset
 kind and answer 413. They store one file: send no other part, except the
@@ -740,7 +740,7 @@ TZ=Europe/Rome node dist-scripts/scripts/fix-allday-event-dates.js --dry-run   #
 
 ### Calendar date range
 
-Calendar values must lie in the bounds ADR-035 §Bounds sets, outside which the calendar-date
+Calendar values must lie in the bounds set by ADR-035 (superseded by ADR-036), §Bounds, outside which the calendar-date
 helpers throw: calendar days from 1900-01-01 to 9999-12-30 (a planning group's `anchorDate`, a
 holiday's and a vendor closure's days, an all-day event's days at UTC midnight), timed event
 instants in [1900-01-02, 9999-12-30), and event baselines as any instant whose UTC day is an

@@ -6,7 +6,7 @@ import { TooltipProvider } from '../../../../../components/ui/tooltip';
 import { UserProfileForm } from '../UserProfileForm';
 
 /**
- * Until the i18n cycle every date is written in one locale (ADR-035), so the profile offers no
+ * Until the i18n cycle every date is written in one locale (ADR-035 (superseded by ADR-036)), so the profile offers no
  * language to pick — but saving the profile must not overwrite the locale already stored, nor a
  * zone the list does not offer (one the browser-zone dialog saved).
  */

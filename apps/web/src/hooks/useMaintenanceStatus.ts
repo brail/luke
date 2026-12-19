@@ -10,7 +10,7 @@ import { trpc } from '../lib/trpc';
  * connection's `maintenance-mode` push (`SseProvider`) and when the stream (re)opens, and polled
  * every 2 minutes only while the stream is down (ADR-052).
  *
- * `maintenance.mode.getStatus` needs a session (ADR-042), so without one nothing is asked and no
+ * `maintenance.mode.getStatus` needs a session (ADR-042 (superseded by ADR-049)), so without one nothing is asked and no
  * state is returned — a cached answer from before a logout included — and an SSE message is
  * ignored.
  */

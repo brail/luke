@@ -67,7 +67,7 @@ const ALL_DAY_RANGE = [Date.parse(`${MIN_CALENDAR_DATE}T00:00:00Z`), Date.parse(
 const TIMED_RANGE = [ALL_DAY_RANGE[0] + MS_PER_DAY, ALL_DAY_RANGE[1] - MS_PER_DAY] as const;
 
 /**
- * `true` when `instant` lies in the range Luke stores (ADR-035 §Bounds): an all-day value's UTC date
+ * `true` when `instant` lies in the range Luke stores (ADR-035 (superseded by ADR-036), §Bounds): an all-day value's UTC date
  * is an accepted date; a timed instant's date in every zone from UTC−12 to UTC+14, and the day after
  * it, are too. Outside it `calendarDateIn` or `addCalendarDays` can throw. An invalid `Date` is out
  * of range.
@@ -152,7 +152,7 @@ const wallClockFormats = new Map<string, Intl.DateTimeFormat>();
 
 /**
  * A formatter reading the wall clock of `timeZone`. Throws a `RangeError` for an unknown zone or a
- * fixed offset such as `'+01:00'`, which has no daylight-saving rules (ADR-035 §Formatting).
+ * fixed offset such as `'+01:00'`, which has no daylight-saving rules (ADR-035 (superseded by ADR-036), §Formatting).
  */
 function wallClockFormat(timeZone: string): Intl.DateTimeFormat {
   const zone = requireZone(timeZone);
@@ -223,7 +223,7 @@ export function wallClockDate(instant: Date, timeZone: string): Date {
   return new Date(wallClockMsExact(wallClockFormat(timeZone), instant.getTime()));
 }
 
-/** The one locale dates are written in until the i18n cycle (ADR-035 §Formatting). */
+/** The one locale dates are written in until the i18n cycle (ADR-035 (superseded by ADR-036), §Formatting). */
 export const DEFAULT_LOCALE = 'it-IT';
 
 // The presets are frozen: every caller shares them, and one that wrote into them would change every

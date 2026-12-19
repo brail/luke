@@ -3,7 +3,7 @@ import { expect, type APIRequestContext, type BrowserContext, type Page } from '
 import { login, logoutAccount, test } from '../support/smoke';
 
 /**
- * The one sign-out path over real HTTP (#238, ADR-048): a native form post to `/api/auth/logout`,
+ * The one sign-out path over real HTTP (#238, ADR-048 (superseded by ADR-052)): a native form post to `/api/auth/logout`,
  * answered with a 303 that clears every session cookie chunk, with no JavaScript in the page. A
  * post from another origin changes nothing. Runs on the dedicated logout account, as
  * `auth.smoke.spec.ts`'s sidebar sign-out: `auth.logout` ends every session of its user.

@@ -25,7 +25,7 @@ import { router, protectedProcedure } from '../lib/trpc';
 /**
  * A NAV date column as a calendar day: `null` when NAV left it blank, or when it lies outside the
  * supported range, so one bad value empties its cell instead of failing the whole preview
- * (ADR-035 §Bounds, §External dates).
+ * (ADR-035 (superseded by ADR-036), §Bounds, §External dates).
  */
 function navCalendarDate(value: Date | null): CalendarDate | null {
   const date = navDateOrNull(value);

@@ -116,7 +116,7 @@ describe('an all-day event is stored at UTC midnight', () => {
   });
 });
 
-describe('the database refuses calendar dates outside the bounds the API writes (ADR-035 §Bounds)', () => {
+describe('the database refuses calendar dates outside the bounds the API writes (ADR-035 (superseded by ADR-036), §Bounds)', () => {
   // The calendar-date helpers throw outside those years, and every reader of a row would fail
   // with them: the constraint keeps such a row from existing, whoever writes it.
   it('on every date of an event, narrower for a timed one', async () => {

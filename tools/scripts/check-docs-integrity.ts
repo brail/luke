@@ -34,7 +34,7 @@
  *    excepted).
  * 9. **Canonical language**: no prose line of a tracked Markdown document
  *    outside `.claude/` carries an Italian token (see `ITALIAN_TOKENS`). What the rule
- *    is lives in `CLAUDE.md` and ADR-030; this check is a regression guard,
+ *    is lives in `CLAUDE.md` and ADR-030 (superseded by ADR-047); this check is a regression guard,
  *    incomplete by construction: it misses Italian made only of words outside
  *    its list, so review and `/luke-docs audit` keep the semantic residue.
  *    Product UI text quoted in a document is a code span, which the check does
@@ -987,7 +987,7 @@ export function italianTokens(line: string): string[] {
 
 /**
  * Reports every prose line that carries an Italian token, in every tracked
- * document: a historical or archived path is no exemption (ADR-030). Returns the
+ * document: a historical or archived path is no exemption (ADR-030 (superseded by ADR-047)). Returns the
  * number of prose lines read, for the zero-discovery guard.
  */
 export function checkCanonicalLanguage(

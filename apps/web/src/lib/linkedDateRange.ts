@@ -2,7 +2,7 @@
  * Pure date/time helpers and the linked start/end range rule for calendar event forms.
  *
  * The fields hold a calendar date and a wall time. The zone that turns them into an instant is the
- * one the form captured when it opened (ADR-035): `rangeFromEvent` reads a stored event into the
+ * one the form captured when it opened (ADR-035 (superseded by ADR-036)): `rangeFromEvent` reads a stored event into the
  * fields, `resolveSide` turns them back into an instant. The linking rule works on the fields
  * alone, as wall clocks, so a linked shift keeps the other side's wall time.
  *
@@ -48,7 +48,7 @@ function resolveIso(date: string, time: string, allDay: boolean, zone: string): 
 /**
  * `resolveIso`, except that fields still reading as the stored value of the same kind send that
  * value back as it was: a form rebuilds an instant only from fields the user changed, so an event
- * in the second occurrence of a repeated hour, or stored with seconds, does not move (ADR-035).
+ * in the second occurrence of a repeated hour, or stored with seconds, does not move (ADR-035 (superseded by ADR-036)).
  */
 export function resolveSide(
   date: string,

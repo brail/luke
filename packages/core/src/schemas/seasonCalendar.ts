@@ -36,7 +36,7 @@ export type VendorClosureUpsertInput = z.infer<typeof VendorClosureUpsertInputSc
 /**
  * The answer of Nager.Date's `GET /api/v3/PublicHolidays/{year}/{countryCode}`, the fields the
  * holiday import reads: an external source, so its days are checked as calendar days where they are
- * read (ADR-035 §Bounds).
+ * read (ADR-035 (superseded by ADR-036), §Bounds).
  */
 export const NagerHolidaysSchema = z.array(z.object({
   date: CalendarDateSchema,

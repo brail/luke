@@ -8,7 +8,7 @@
  * and only whoever bypasses maintenance (`maintenance:update`) reaches the mutation — the admin who
  * has to end it.
  *
- * The state itself needs a session and nothing more (`sessionProcedure`, ADR-042): refused without
+ * The state itself needs a session and nothing more (`sessionProcedure`, ADR-042 (superseded by ADR-049)): refused without
  * one, readable during the window by whoever cannot bypass it. A login during the window is told
  * about maintenance only once its password is proven.
  *

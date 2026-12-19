@@ -4,7 +4,7 @@
  * preserving bucket + key (identity) so no DB row needs to change.
  *
  * Why this is safe to run against a live server: DB rows only ever store `bucket`+`key`
- * (see ADR-007), never a provider-specific URL, so copying bytes under the same key is
+ * (see ADR-007 (superseded by ADR-031)), never a provider-specific URL, so copying bytes under the same key is
  * sufficient — no FileObject / Brand.logoKey / CollectionLayoutRow.pictureKey / etc. update
  * is needed. Switching `storage.type` afterwards (Impostazioni → Storage) is what actually
  * cuts traffic over; this script only makes sure the bytes exist on the destination side first.

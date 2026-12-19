@@ -1,7 +1,7 @@
 /**
  * The S3 secret key never leaves the API. The settings page learns only whether one is stored, and
  * a save that leaves the field blank keeps it — the `hasPassword` pattern of the mail and NAV forms,
- * closing the case ADR-023 left open for `storage.getConfig`. With no secret stored, a blank one is
+ * closing the case ADR-023 (superseded by ADR-050) left open for `storage.getConfig`. With no secret stored, a blank one is
  * refused instead of saving an S3 configuration that cannot connect.
  */
 

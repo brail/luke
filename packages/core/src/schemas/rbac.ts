@@ -78,7 +78,7 @@ export type SectionAccessDefaults = z.infer<typeof sectionAccessDefaultsSchema>;
 /**
  * Maps each section key to the `Resource:Action` permission required to access it.
  * Single source of truth shared between API and Web. Do not duplicate this mapping.
- * Only leaf entries are consulted: a parent section is derived from its children (ADR-025),
+ * Only leaf entries are consulted: a parent section is derived from its children (ADR-025 (superseded by ADR-027)),
  * and its entry is kept because the map is exhaustive over `sectionEnum`.
  */
 export const SECTION_TO_PERMISSION: Record<Section, Permission> = {
@@ -119,7 +119,7 @@ export const SECTION_TO_PERMISSION: Record<Section, Permission> = {
 /**
  * Static default section visibility per role.
  * `true` = visible by default; `false` = hidden (requires an admin override to enable).
- * Parent entries do not decide access — a parent is derived from its children (ADR-025) — but
+ * Parent entries do not decide access — a parent is derived from its children (ADR-025 (superseded by ADR-027)) — but
  * they must equal that derived value, which `sectionHierarchy.test.ts` pins for every role.
  *
  * This is the version-controlled source of truth — it does not live in the database.

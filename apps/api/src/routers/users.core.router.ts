@@ -206,7 +206,7 @@ export const usersCoreRouter = router({
       await assertPasswordMeetsPolicy(ctx.prisma, input.password);
 
       const passwordHash = await hashPassword(input.password);
-      // A new user reads dates in the business zone until they choose another (ADR-035 §New users).
+      // A new user reads dates in the business zone until they choose another (ADR-035 (superseded by ADR-036), §New users).
       const timezone = await getConfigOrDefault(ctx.prisma, 'app.defaultTimezone');
 
       // Create user, identity, and credential in a transaction

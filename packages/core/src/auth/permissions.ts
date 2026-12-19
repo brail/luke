@@ -112,7 +112,7 @@ export const VALID_RESOURCE_ACTIONS: Record<Resource, readonly Action[]> = {
  * receive explicit resource:action grants. Used by `hasPermission` and `expandRole`.
  *
  * A role writes only to a resource it sees through a default-visible section;
- * `sectionHierarchy.test.ts` pins it (ADR-038).
+ * `sectionHierarchy.test.ts` pins it (ADR-038 (superseded by ADR-049)).
  */
 export const ROLE_PERMISSIONS: Record<Role, Permission[]> = {
   admin: [

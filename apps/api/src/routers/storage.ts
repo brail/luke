@@ -258,7 +258,7 @@ export const storageRouter = router({
 
   /**
    * Returns the current storage configuration (local or S3): the S3 access key decrypted, and of the
-   * secret key only whether one is stored, closing the case ADR-023 records under Observed gaps.
+   * secret key only whether one is stored, closing the case ADR-023 (superseded by ADR-050) records under Observed gaps.
    *
    * @auth {config:read}
    * @input {none}

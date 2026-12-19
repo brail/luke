@@ -9,7 +9,7 @@ import { TasksWidget } from '../TasksWidget';
 
 /**
  * A task's due day is a calendar day, compared with today in the profile zone, not the browser's
- * (ADR-035). The two profile zones are 25 hours apart (UTC+14 and UTC−11), so their dates always
+ * (ADR-035 (superseded by ADR-036)). The two profile zones are 25 hours apart (UTC+14 and UTC−11), so their dates always
  * differ: a "today" taken in the browser's zone, whatever it is, fails one of them.
  */
 

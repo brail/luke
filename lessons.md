@@ -116,7 +116,7 @@ for the owner on a throwaway Postgres first.
 
 ### A data migration translates from the old reader, not from a summary of it (2026-10-01)
 
-**What happened.** Planning the migration of pre-ADR-025 section overrides (R2), I described the old
+**What happened.** Planning the migration of section overrides stored before ADR-025 (superseded by ADR-027) (R2), I described the old
 role default as "stored value, or the permission fallback when absent". The old reader has two
 different absences: a section missing from a role the stored map contains falls to the permission
 fallback, but a role the map does not contain keeps the whole static table. With a map that omits

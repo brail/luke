@@ -111,7 +111,7 @@ afterEach(async () => {
 describe('authenticateViaLdap', () => {
   it('authenticates a user the directory verifies, creating the local record at first login', async () => {
     await configureLdap();
-    // A new user reads dates in the business zone (ADR-035 §New users).
+    // A new user reads dates in the business zone (ADR-035 (superseded by ADR-036), §New users).
     await saveConfig(prisma, 'app.defaultTimezone', 'Asia/Shanghai');
 
     const login = await authenticateViaLdap(prisma, 'alice', 'her-password');

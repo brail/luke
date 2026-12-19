@@ -41,7 +41,7 @@ What 3.1 changes for the operator so far:
   screen included — as a plain form post that needs no JavaScript, and `/logout` signs out from
   any state. When the API cannot end the sessions (maintenance, a request limit, an error), the
   browser session is cleared anyway and the login page says that other devices stay signed in
-  until their sessions expire (ADR-048). Nothing to run.
+  until their sessions expire (ADR-048 (superseded by ADR-052)). Nothing to run.
 - **A revocation shows at once.** Signing out everywhere, a password change, an administrator
   revoking, deactivating or deleting a user, or maintenance's forced sign-out now signs the user's
   open tabs out within about a second (ADR-052); an idle tab no longer checks its session every

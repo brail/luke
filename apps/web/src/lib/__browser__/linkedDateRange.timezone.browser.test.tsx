@@ -9,7 +9,7 @@ import { at, PROFILE, ZONE } from './zoneFixtures';
  * value is a calendar date stored at UTC midnight: reading it with local getters showed the day
  * before west of UTC, and because the form always resubmits its dates, saving any other field moved
  * the event back a day. A timed value is an instant read in the zone the form captured — the
- * profile zone, never the browser's (ADR-035).
+ * profile zone, never the browser's (ADR-035 (superseded by ADR-036)).
  */
 
 describe(`event form date fields (${ZONE})`, () => {

@@ -7,7 +7,7 @@ import { useFormatDate } from '../useFormatDate';
 
 /**
  * Dates are read in the profile zone `me.get` resolves and written in the one default locale
- * (ADR-035): never in a zone written in the hook while `me.get` loads or after it fails, and never
+ * (ADR-035 (superseded by ADR-036)): never in a zone written in the hook while `me.get` loads or after it fails, and never
  * in the locale saved on the profile.
  */
 

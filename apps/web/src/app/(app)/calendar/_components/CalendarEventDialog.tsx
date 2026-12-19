@@ -205,7 +205,7 @@ export function CalendarEventDialog({
 }: Props) {
   const isEdit = !!event;
   const defaultAllDay = !defaultTime;
-  // Times are typed and read in the zone the dialog opened with (ADR-035); the read-only card
+  // Times are typed and read in the zone the dialog opened with (ADR-035 (superseded by ADR-036)); the read-only card
   // formats in the reader zone like the rest of the page.
   const zone = useFormZone();
   const fmt = useFormatDate();

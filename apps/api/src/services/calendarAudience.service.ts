@@ -1,5 +1,5 @@
 /**
- * Single predicate for calendar event visibility (ADR-041, superseding ADR-014's), exposed in both
+ * Single predicate for calendar event visibility (ADR-041, replacing that of ADR-014 (superseded by ADR-041)), exposed in both
  * directions:
  *
  *   canSee(u, e) = u.isActive ∧ ¬u.pendingApproval ∧ P_access(u, e) ∧ P_relevance(u, e)

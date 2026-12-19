@@ -4,7 +4,7 @@ import { renderHook } from 'vitest-browser-react';
 import { useMaintenanceStatus } from '../useMaintenanceStatus';
 
 /**
- * The maintenance state needs a session (ADR-042): signed out, nothing is asked and nothing is
+ * The maintenance state needs a session (ADR-042 (superseded by ADR-049)): signed out, nothing is asked and nothing is
  * returned — not an answer cached before a logout, nor one that lands after it — and an SSE push
  * triggers no request.
  */

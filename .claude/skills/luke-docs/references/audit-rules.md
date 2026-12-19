@@ -5,7 +5,7 @@ documentation drift; it never edits a file, creates a report artifact, stages
 work, or suggests that a write happened.
 
 The canonical language and documentation-impact rules are in `CLAUDE.md`.
-ADR-030 records their rationale. This reference defines how to inspect and
+ADR-030 (superseded by ADR-047) records their rationale. This reference defines how to inspect and
 report; it does not create a second policy.
 
 ## Boundary with other owners
@@ -100,7 +100,7 @@ Check frozen documents like any other: link, marker, index, navigation and
 language integrity all apply, and no inline marker opts a document out. Report
 an Italian historical body for translation or retirement, and a stale statement
 in an Accepted ADR as a candidate erratum — or as `ADR/CODE CONFLICT` when
-correcting it could change what the ADR decides. Policy: `CLAUDE.md`, ADR-030. Do not design a
+correcting it could change what the ADR decides. Policy: `CLAUDE.md`, ADR-030 (superseded by ADR-047). Do not design a
 derived-translation layout before a real translated consumer is authorized.
 
 ## Finding standard

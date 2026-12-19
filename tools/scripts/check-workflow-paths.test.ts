@@ -255,7 +255,7 @@ ${DOCS_STEPS}`;
 /** One tracked file per allowlist entry, plus neighbours that must not be ignored. */
 const TRACKED = [
   'docs/README.md',
-  'docs/decisions/001-first.md',
+  'docs/decisions/example.md',
   'docs/plan.pdf',
   'README.md',
   'CLAUDE.md',
@@ -934,7 +934,7 @@ test('which paths skip CI, and which of them the Docs workflow still observes', 
   const rows: Array<[path: string, skips: boolean, observed: boolean]> = [
     // Documentation-owned: CI skipped, Docs observes.
     ['docs/a.md', true, true],
-    ['docs/decisions/001-first.md', true, true],
+    ['docs/decisions/example.md', true, true],
     ['docs/archive/deep/nested/note.md', true, true],
     ['docs/archive/SETUP_STATUS.md', true, true],
     ['README.md', true, true],

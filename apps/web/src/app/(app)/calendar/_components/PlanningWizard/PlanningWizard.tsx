@@ -62,7 +62,7 @@ interface Props {
  * so back/forth navigation never leaves a half-written state.
  */
 export function PlanningWizard({ open, onClose, onFrozen, calendarId, planningGroupId, brandId, seasonId, zone: openingZone, events, holidayDates }: Props) {
-  // The zone the wizard opened with (ADR-035): the drafts are read in it once, so a profile change
+  // The zone the wizard opened with (ADR-035 (superseded by ADR-036)): the drafts are read in it once, so a profile change
   // while it is open neither reorders the steps nor turns a draft into an unrequested move.
   const [zone] = useState(openingZone);
   const sortedEvents = useMemo(

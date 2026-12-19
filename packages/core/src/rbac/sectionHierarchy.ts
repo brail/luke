@@ -3,7 +3,7 @@ import { sectionEnum, type Section } from '../schemas/rbac.js';
 /**
  * The section tree, derived from the dot notation of `sectionEnum` (`admin.brands` is a child of
  * `admin`) rather than listed by hand, so a section added to the enum joins its group with no
- * other edit. A parent section's access is derived from its children (ADR-025): this module is
+ * other edit. A parent section's access is derived from its children (ADR-025 (superseded by ADR-027)): this module is
  * the one place that says which sections are parents.
  */
 

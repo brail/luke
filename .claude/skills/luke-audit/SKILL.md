@@ -126,7 +126,7 @@ Three areas, one single pass. See the fan-out note in `../luke-shared/audit-prot
   by `invalidateRbacCache()` after it commits
 - `requirePermission` presence is enforced by `.semgrep/rules/procedure-requires-permission.yml`;
   review what it cannot see: a `selfProcedure` handler that breaks its contract in
-  `apps/api/src/lib/trpc.ts`, a `sessionProcedure` use that writes or is not listed in ADR-042, a
+  `apps/api/src/lib/trpc.ts`, a `sessionProcedure` use that writes or is not listed in ADR-042 (superseded by ADR-049), a
   `nosemgrep: luke-procedure-requires-permission` whose reason does not hold, a permission that
   does not match the operation
 - Read-only procedures gated on a non-read permission (`update`, `create`, `configure`, ...)

@@ -4,7 +4,7 @@
  * for readers on either side of UTC; and an offset past the year 9999 failed as a RangeError (500).
  * The anchor is now a calendar day, a timed item covers its days in the business zone — the
  * default, Europe/Rome, here — from the start of the first to the start of the day after the last
- * (ADR-035), and a result out of the supported range is refused.
+ * (ADR-035 (superseded by ADR-036)), and a result out of the supported range is refused.
  */
 
 import { randomUUID } from 'crypto';

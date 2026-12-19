@@ -168,7 +168,7 @@ async function outState() {
   };
 }
 
-describe('merchandising plan — the page\'s reads, for each role that sees it (ADR-038)', () => {
+describe('merchandising plan — the page\'s reads, for each role that sees it (ADR-038 (superseded by ADR-049))', () => {
   // Viewers see the merchandising plan page by default, so its reads must answer them; only creating
   // a missing plan takes `:update` (#146).
   const callerOf = (role: 'editor' | 'viewer') => createCallerWithSession(role === 'editor' ? editorSession : viewerSession);

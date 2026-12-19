@@ -138,7 +138,7 @@ export const authRouter = router({
 
   /**
    * Ends every API session of the caller, the bearer it is called with included (`tokenVersion`).
-   * The web's one sign-out path (`serverLogout`, ADR-048) calls it, then clears the browser session
+   * The web's one sign-out path (`serverLogout`, ADR-048 (superseded by ADR-052)) calls it, then clears the browser session
    * whatever it answered. Like every own-data endpoint it is blocked by an active maintenance window
    * for whoever cannot bypass it.
    *

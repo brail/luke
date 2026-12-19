@@ -29,7 +29,7 @@ type EffectiveAccessParams = {
   >;
   /**
    * The user's overrides, section → enabled. For a section with children, the whole map: a parent
-   * is derived from its children, so evaluating it reads their overrides (ADR-025). A section
+   * is derived from its children, so evaluating it reads their overrides (ADR-025 (superseded by ADR-027)). A section
    * without children reads only its own entry.
    */
   userOverrides: ReadonlyMap<string, boolean> | null | undefined;
@@ -43,10 +43,10 @@ type EffectiveAccessParams = {
  * Resolves whether a user can access a section.
  *
  * A section with children is **derived**: it is accessible if and only if at least one of its
- * children is (ADR-025). Its own override, role default and permission are not consulted, so a
+ * children is (ADR-025 (superseded by ADR-027)). Its own override, role default and permission are not consulted, so a
  * parent can never be on with every child off, nor a child on with its parent off.
  *
- * A section without children applies four precedence layers in order (ADR-025):
+ * A section without children applies four precedence layers in order (ADR-025 (superseded by ADR-027)):
  * 0. Global kill switch (`disabledSections`), on the section or on any section it is nested under
  * 1. Per-user override (`disabled > enabled > absent`)
  * 2. Per-role default from the supplied map (`disabled > enabled > auto`)

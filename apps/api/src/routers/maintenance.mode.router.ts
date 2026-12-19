@@ -1,7 +1,7 @@
 /**
  * tRPC router for standalone maintenance mode (INACTIVE -> SCHEDULED -> ACTIVE -> INACTIVE).
  *
- * `getStatus` needs a session and nothing more (`sessionProcedure`, ADR-042): nothing before sign-in
+ * `getStatus` needs a session and nothing more (`sessionProcedure`, ADR-042 (superseded by ADR-049)): nothing before sign-in
  * tells the app's state, and a signed-in user who cannot bypass maintenance still reads it during
  * the window, when every other procedure refuses them. Every mutation requires `maintenance:mode_manage` on `protectedProcedure`, so the maintenance
  * guard runs first: while maintenance is active only whoever bypasses it (`maintenance:update`)
@@ -70,11 +70,11 @@ export const maintenanceModeRouter = router({
    * what the lock screen, the banner and the maintenance page read. The output schema strips every
    * other stored field.
    *
-   * @auth {authenticated — maintenance-exempt (ADR-042)}
+   * @auth {authenticated — maintenance-exempt (ADR-042 (superseded by ADR-049))}
    * @input None
    * @output `MaintenanceModeView` — `{ status, scheduledAt, activatedAt, message, warningsSent }`.
    */
-  // nosemgrep: luke-procedure-requires-permission -- every signed-in user reads the window's state: the lock screen needs it while maintenance refuses everything else (ADR-042)
+  // nosemgrep: luke-procedure-requires-permission -- every signed-in user reads the window's state: the lock screen needs it while maintenance refuses everything else (ADR-042 (superseded by ADR-049))
   getStatus: sessionProcedure
     .output(MaintenanceModeViewSchema)
     .query(({ ctx }) => getMaintenanceState(ctx.prisma)),

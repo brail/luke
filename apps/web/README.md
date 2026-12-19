@@ -57,7 +57,7 @@ Public group `(public)/`:
 Outside both groups:
 
 - `/logout` — sign-out confirmation (`Esci`, `Annulla`), reachable in every state; the maintenance
-  lock never covers it (ADR-048)
+  lock never covers it (ADR-048 (superseded by ADR-052))
 
 Route handlers:
 
@@ -66,7 +66,7 @@ Route handlers:
 - `/api/auth/logout` — `POST` only, the one sign-out path: every `Esci` posts a native form here.
   It checks the request's origin, ends the API sessions within 5 seconds, always clears the browser
   session, and redirects (303) to `/login`, or `/login?signout=incomplete` when the API sessions
-  could not be ended (ADR-048)
+  could not be ended (ADR-048 (superseded by ADR-052))
 - `/api/google/oauth/callback` — Google OAuth 2.0 callback
 - `/api/uploads/[...path]` — authenticated proxy that streams stored files from the API, with per-segment path validation
 - `/upload/[...path]` — streams every browser upload to the same API path, which authenticates it (`lib/uploadProxy.ts` says why it is not a rewrite)

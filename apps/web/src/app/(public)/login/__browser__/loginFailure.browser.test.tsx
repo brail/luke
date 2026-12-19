@@ -269,7 +269,7 @@ describe('an account pending approval', () => {
 });
 
 /**
- * A sign-out whose server-side end failed lands on `/login?signout=incomplete` (ADR-048): the page
+ * A sign-out whose server-side end failed lands on `/login?signout=incomplete` (ADR-048 (superseded by ADR-052)): the page
  * says this browser is signed out but the other devices' sessions stay open until they expire.
  */
 describe('after a sign-out', () => {

@@ -1,5 +1,5 @@
 /**
- * The zone-implicit date forms ADR-035 §Enforcement refuses outside core's date modules: each reads
+ * The zone-implicit date forms that ADR-035 (superseded by ADR-036), §Enforcement, refuses outside core's date modules: each reads
  * or writes a date in the zone of the process or the browser, which is neither the business zone
  * nor the reader's. A syntax rule, without type information: a method of another object that shares
  * a `Date` method's name is reported too, and is exempted with its reason.
@@ -66,16 +66,16 @@ export default {
   meta: {
     type: 'problem',
     docs: {
-      description: 'Refuse the zone-implicit Date forms outside core\'s date modules (ADR-035 §Enforcement).',
+      description: 'Refuse the zone-implicit Date forms outside core\'s date modules (ADR-035 (superseded by ADR-036), §Enforcement).',
     },
     schema: [],
     messages: {
       implicitZone:
         '`{{form}}` reads or writes a date in the zone of the process or the browser. Name the zone through ' +
-        "core's date helpers (calendarDateIn, instantAt, wallTimeIn, formatInstant, …) — ADR-035 §Enforcement.",
+        "core's date helpers (calendarDateIn, instantAt, wallTimeIn, formatInstant, …) — ADR-035 (superseded by ADR-036), §Enforcement.",
       datetimeSchema:
         '`z.string().datetime()` (`z.iso.datetime()`) accepts any offset and no bounds: use CalendarInstantSchema or ' +
-        'CalendarDateSchema from @luke/core — ADR-035 §Enforcement.',
+        'CalendarDateSchema from @luke/core — ADR-035 (superseded by ADR-036), §Enforcement.',
     },
   },
   create(context) {

@@ -838,7 +838,7 @@ export default [
     rules: { '@luke/audit-metadata-object-literal': 'error' },
   },
   {
-    // Implicit-zone date backstop (ADR-035 §Enforcement): outside core's date modules a date is read
+    // Implicit-zone date backstop (ADR-035 (superseded by ADR-036), §Enforcement): outside core's date modules a date is read
     // or written only in a zone the code names. Tests are outside it: they build fixtures in the
     // zone of the process on purpose. Each exemption in source carries its reason.
     files: ['{apps,packages}/*/src/**/*.{ts,tsx}', 'apps/api/{scripts,prisma}/**/*.ts', 'tools/**/*.ts', 'scripts/**/*.ts'],

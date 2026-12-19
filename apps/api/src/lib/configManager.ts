@@ -146,7 +146,7 @@ const RBAC_CACHE_KEYS = /^(rbac\.|app\.sections\.disabled$)/;
  * other last-admin guards use, rather than looking for `'settings'` in the
  * list: disabling `settings.users` alone locks administration out too, and so
  * does disabling every `settings.*` child, since a parent is derived from its
- * children (ADR-025). A list that does not make things worse is accepted, so
+ * children (ADR-025 (superseded by ADR-027)). A list that does not make things worse is accepted, so
  * a system with no recovery-capable admin (a fresh install) stays writable.
  *
  * The value is validated like any other key's; its critical `CONFIG_UPSERT` row, with the whole

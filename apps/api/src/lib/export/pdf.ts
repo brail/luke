@@ -115,7 +115,7 @@ function configurePdfMake(): typeof pdfMake {
 }
 
 /**
- * `at` as an export header writes it: in `timeZone`, the reader's, which it names (ADR-035
+ * `at` as an export header writes it: in `timeZone`, the reader's, which it names (ADR-035 (superseded by ADR-036)
  * §Formatting) — `01/07/2026 (Europe/Rome)`.
  */
 export function formatExportInstant(at: Date, timeZone: string, preset: Readonly<Intl.DateTimeFormatOptions>): string {

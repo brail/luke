@@ -82,7 +82,7 @@ describe('lastAdminGuard — real enforcement', () => {
    * and that section maps to `users:read`: whoever loses it can no longer create
    * or promote anyone. Found by testing manually on RC, not by a test.
    *
-   * Only `settings.users` is exercised: `settings` is derived from its children (ADR-025), so
+   * Only `settings.users` is exercised: `settings` is derived from its children (ADR-025 (superseded by ADR-027)), so
    * `set` refuses to switch it at all, and the way to take it from a user is to take its
    * children — `settings.users` among them.
    */

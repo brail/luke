@@ -14,7 +14,7 @@ type Instant = Date | (string & { readonly __brand?: never });
 
 /** The browser's zone, or UTC when it reports one `Intl` cannot use; a value read in it names it. */
 function browserZone(): string {
-  // eslint-disable-next-line @luke/no-implicit-zone-date -- a reader without a session has no profile zone; every value read in this one names it (ADR-035)
+  // eslint-disable-next-line @luke/no-implicit-zone-date -- a reader without a session has no profile zone; every value read in this one names it (ADR-035 (superseded by ADR-036))
   const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
   return isValidTimeZone(zone) ? zone : 'UTC';
 }
@@ -23,7 +23,7 @@ function browserZone(): string {
  * Formats instants in the reader zone — the profile zone as `me.get` resolves it — and in the one
  * locale dates are written in until the i18n cycle (`DEFAULT_LOCALE`). Until `me.get` has answered
  * (`ready` false) the formatters return a placeholder; if it fails, `error` is set (the shell's
- * `ProfileLoadAlert` says what failed) and the placeholder stays: no other zone stands in (ADR-035).
+ * `ProfileLoadAlert` says what failed) and the placeholder stays: no other zone stands in (ADR-035 (superseded by ADR-036)).
  * A profile zone this browser's `Intl` does not know leaves the placeholder too, with one toast
  * naming the zone. A reader without a session (the sign-in page) has no profile zone: the browser
  * zone dates instants, and every absolute value names it (a relative one does not).
@@ -88,7 +88,7 @@ export function useFormatDate() {
 /**
  * The reader zone as the calling form first knew it, `undefined` until then. A form names it next
  * to its time fields and converts typed wall times with it, so a profile change while the form is
- * open does not reinterpret what was typed (ADR-035). It is captured once per mount: a dialog calls
+ * open does not reinterpret what was typed (ADR-035 (superseded by ADR-036)). It is captured once per mount: a dialog calls
  * it from a body mounted only while the dialog is open.
  */
 export function useFormZone(): string | undefined {

@@ -39,7 +39,7 @@ model User {
   pendingApproval Boolean   @default(false)
   locale          String    @default("it-IT")
   /// IANA zone the user reads dates in. No default: the creator writes the business zone
-  /// (`app.defaultTimezone`) at creation, ADR-035 §New users.
+  /// (`app.defaultTimezone`) at creation, ADR-035 (superseded by ADR-036), §New users.
   timezone        String
   /// Incremented on password change or forced logout to invalidate existing JWTs.
   tokenVersion    Int       @default(0)

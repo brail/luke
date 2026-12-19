@@ -1,6 +1,6 @@
 /**
  * The KIMO workbook writes NAV's datetimes — instants — in the reader zone and names it in a note
- * on their headers (ADR-035 §Formatting): its cells showed the UTC time without saying so.
+ * on their headers (ADR-035 (superseded by ADR-036), §Formatting): its cells showed the UTC time without saying so.
  */
 
 import ExcelJS from 'exceljs';

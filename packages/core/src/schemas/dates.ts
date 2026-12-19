@@ -1,5 +1,5 @@
 /**
- * The date primitives the API accepts (ADR-035): calendar days and instants, which stay within the
+ * The date primitives the API accepts (ADR-035 (superseded by ADR-036)): calendar days and instants, which stay within the
  * years the helpers in `utils/dateUtils.ts` represent, wall times and time zones.
  */
 
@@ -33,12 +33,12 @@ function instantSchema(allDay: boolean) {
  * An instant as the API accepts it: ISO 8601 (UTC, four-digit year) whose UTC date is a calendar
  * date, so it also carries an all-day value stored at UTC midnight. A year typed as "26" would
  * otherwise be stored as year 26 and make every deadline evaluation on it throw. A timed event's
- * narrower range is checked by `assertEventDates`, on its effective `allDay` (ADR-035).
+ * narrower range is checked by `assertEventDates`, on its effective `allDay` (ADR-035 (superseded by ADR-036)).
  */
 export const CalendarInstantSchema = instantSchema(true);
 
 /**
- * An instant typed by hand, held to a timed event's narrower range (ADR-035 §Bounds): in every zone
+ * An instant typed by hand, held to a timed event's narrower range (ADR-035 (superseded by ADR-036), §Bounds): in every zone
  * its date exists and has a next day.
  */
 export const TimedInstantSchema = instantSchema(false);
@@ -47,7 +47,7 @@ export const TimedInstantSchema = instantSchema(false);
 export const WallTimeSchema = z.string().regex(WALL_TIME_PATTERN, 'Formato orario non valido (HH:mm)');
 
 /**
- * An IANA zone (`isValidTimeZone`) in `canonicalTimeZone`'s spelling (ADR-035). `User.timezone`
+ * An IANA zone (`isValidTimeZone`) in `canonicalTimeZone`'s spelling (ADR-035 (superseded by ADR-036)). `User.timezone`
  * stores the parsed value; an AppConfig value is stored as written and read through this schema.
  */
 export const TimeZoneSchema = z.string().refine(isValidTimeZone, 'Fuso orario non valido').transform(canonicalTimeZone);

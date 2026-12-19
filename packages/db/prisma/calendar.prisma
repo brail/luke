@@ -206,7 +206,7 @@ model CalendarEvent {
   cancelledByUserId     String?
   title                 String
   description           String?
-  /// Every date of an event (start, end, baselines) is held to ADR-035's bounds — narrower for a
+  /// Every date of an event (start, end, baselines) is held to the bounds of ADR-035 (superseded by ADR-036) — narrower for a
   /// timed event — by a CHECK constraint Prisma does not model (migration
   /// `20261012220000_user_timezone_and_calendar_date_bounds`).
   startAt               DateTime

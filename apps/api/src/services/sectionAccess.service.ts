@@ -40,7 +40,7 @@ export async function getSectionDefaults(prisma: PrismaClient) {
 /**
  * Computes effective section access for a user across all four evaluation layers
  * (kill switch → user override → role defaults → RBAC fallback), with parent sections
- * derived from their children (ADR-025).
+ * derived from their children (ADR-025 (superseded by ADR-027)).
  *
  * @returns A map of every section to its resolved boolean access value.
  */

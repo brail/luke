@@ -28,7 +28,7 @@ rules:
         - '/scripts/**'
         - '/docs/decisions/**'
       exclude:
-        # Accepted before this rule: Context, Decision and Consequences are frozen (CLAUDE.md, ADR-030),
+        # Accepted before this rule: Context, Decision and Consequences are frozen (CLAUDE.md, ADR-030 (superseded by ADR-047)),
         # so the citation cannot be removed, nor a suppression comment added inside them. Each also cites
         # its issue, which a reader can follow: ADR-054 #110, ADR-055 #322. Not checked as a result: an
         # Errata entry later added to either file; review covers it.

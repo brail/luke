@@ -1,5 +1,5 @@
 /**
- * The one sign-out path (#238, ADR-048): a request whose provenance cannot be verified changes
+ * The one sign-out path (#238, ADR-048 (superseded by ADR-052)): a request whose provenance cannot be verified changes
  * nothing; any other ends the API sessions within a deadline when it can, then always clears this
  * browser's session, and tells the user when the server-side end did not go through.
  */

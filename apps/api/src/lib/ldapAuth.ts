@@ -468,7 +468,7 @@ async function provision(prisma: PrismaClient, data: NewLdapUser): Promise<Provi
 }
 
 async function provisionOnce(prisma: PrismaClient, data: NewLdapUser): Promise<Provisioning> {
-  // Create new user, in the business zone (ADR-035 §New users)
+  // Create new user, in the business zone (ADR-035 (superseded by ADR-036), §New users)
   const timezone = await getConfigOrDefault(prisma, 'app.defaultTimezone');
   return prisma.$transaction(async tx => {
     // Transaction-scoped advisory lock (CLAUDE.md "Raw SQL"): first sign-ins of one directory person

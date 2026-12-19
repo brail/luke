@@ -45,7 +45,7 @@ export const WIDGET_REGISTRY: WidgetDefinition[] = [
 
 /**
  * Whether the user may see a widget (#217): its section visible (not while loading) and the section's
- * permission held — an override can show a section without granting it (ADR-038).
+ * permission held — an override can show a section without granting it (ADR-038 (superseded by ADR-049)).
  */
 export function useWidgetAccess(): (widget: WidgetDefinition) => boolean {
   const sections = useSectionAccess();

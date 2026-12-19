@@ -38,7 +38,7 @@ const UNCOVERED_PATHS = ['/login', '/auth/reset', '/logout'];
  *   a reset link still works, and the sign-out confirmation stays reachable.
  * - `ACTIVE`, admin: discrete top banner only, never locked out.
  *
- * Signed out, it shows nothing: the state needs a session (ADR-042, `useMaintenanceStatus`), and the
+ * Signed out, it shows nothing: the state needs a session (ADR-042 (superseded by ADR-049), `useMaintenanceStatus`), and the
  * API refuses everything a visitor could reach.
  */
 export function MaintenanceGate() {

@@ -53,7 +53,7 @@ describe('section hierarchy', () => {
   });
 });
 
-describe('effectiveSectionAccess — derived parents (ADR-025)', () => {
+describe('effectiveSectionAccess — derived parents (ADR-025 (superseded by ADR-027))', () => {
   const base = { role: 'viewer', sectionAccessDefaults: STATIC_DEFAULTS, disabledSections: [] };
 
   it('turns a parent on when one child is on, whatever the parent itself says', () => {
@@ -150,7 +150,7 @@ describe('the collection catalog configuration section', () => {
   });
 });
 
-describe('role grants against default section visibility (ADR-038)', () => {
+describe('role grants against default section visibility (ADR-038 (superseded by ADR-049))', () => {
   it.each(Roles)('%s writes only to resources it sees through a default-visible leaf', role => {
     for (const permission of expandRole(role)) {
       const [resource, action] = permission.split(':');

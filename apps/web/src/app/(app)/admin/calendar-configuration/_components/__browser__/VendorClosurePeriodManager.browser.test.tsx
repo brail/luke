@@ -5,7 +5,7 @@ import { idempotencyKeyOf } from '../../../../../../lib/idempotencyKey';
 import { VendorClosurePeriodManager } from '../VendorClosurePeriodManager';
 
 /**
- * A closure's dates are calendar days (ADR-035): the dialog sends the `yyyy-mm-dd` it shows, never
+ * A closure's dates are calendar days (ADR-035 (superseded by ADR-036)): the dialog sends the `yyyy-mm-dd` it shows, never
  * an instant the server would have to read back as a day, and the table writes them like every
  * other date.
  */

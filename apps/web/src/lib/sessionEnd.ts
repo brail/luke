@@ -20,7 +20,7 @@ export function isSessionEnded(error: unknown): boolean {
 /**
  * Signs the browser out to `/login`, once per page: the pushed `session-revoked`, a query or
  * mutation answering `sessionEnded` and the page's own revocation can all arrive together. The API
- * has already ended the session, so nothing calls it (unlike `serverLogout`, ADR-048). When the
+ * has already ended the session, so nothing calls it (unlike `serverLogout`, ADR-048 (superseded by ADR-052)). When the
  * client sign-out fails (its fetches can, during a redeploy or a network blip), the page leaves
  * through the server route instead, which clears the cookie with no client fetch: the once-flag
  * must never leave a tab on a dead session.

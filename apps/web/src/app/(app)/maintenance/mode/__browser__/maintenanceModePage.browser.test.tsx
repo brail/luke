@@ -7,7 +7,7 @@ import { idempotencyKeyOf } from '../../../../../lib/idempotencyKey';
 import MaintenanceModePage from '../page';
 
 /**
- * A maintenance window is typed and read in the profile zone, not the browser's (ADR-035): the field
+ * A maintenance window is typed and read in the profile zone, not the browser's (ADR-035 (superseded by ADR-036)): the field
  * names the zone, and what is typed is converted with the zone the form had when it opened.
  * The browser runs in another zone than the profile's Los Angeles (Rome locally, UTC in CI).
  */

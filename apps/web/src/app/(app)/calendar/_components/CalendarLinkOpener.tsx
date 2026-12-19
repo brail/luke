@@ -84,7 +84,7 @@ export function CalendarLinkOpener({
     if (!zone || !events || isFetching) return;
     if (events.some(e => e.id === event.id)) {
       onOpenEvent(event.id);
-      // An all-day event's stored day, a timed one's start day in the profile zone (ADR-035).
+      // An all-day event's stored day, a timed one's start day in the profile zone (ADR-035 (superseded by ADR-036)).
       onDone(eventCalendarDays(new Date(event.startAt), event.endAt ? new Date(event.endAt) : null, event.allDay, zone)[0]);
     } else if (refetchedFor.current !== key) {
       // Created after the list was loaded: fetched again once before giving up.

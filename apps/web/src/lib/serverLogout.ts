@@ -58,7 +58,7 @@ function seeOther(location: string): Response {
 }
 
 /**
- * The one sign-out path (#238, ADR-048), behind `POST /api/auth/logout`. A request whose
+ * The one sign-out path (#238, ADR-048 (superseded by ADR-052)), behind `POST /api/auth/logout`. A request whose
  * provenance cannot be verified changes nothing and is sent to the confirmation page. Any other
  * clears this browser's session whatever the API answered — maintenance, a request limit, an
  * error or no answer in time — and says so on the login page when the server-side end failed.

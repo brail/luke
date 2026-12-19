@@ -61,7 +61,7 @@ export function UserProfileForm({ user }: UserProfileFormProps) {
     defaultValues: {
       firstName: user.firstName,
       lastName: user.lastName,
-      // No field until the i18n cycle (dates use one locale, ADR-035): the saved value is resubmitted.
+      // No field until the i18n cycle (dates use one locale, ADR-035 (superseded by ADR-036)): the saved value is resubmitted.
       locale: user.locale,
       timezone: user.timezone,
     },

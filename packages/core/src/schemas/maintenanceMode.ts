@@ -43,7 +43,7 @@ export const MaintenanceModeStateSchema = z.object({
 });
 
 /**
- * The maintenance state as `getStatus` gives it to every signed-in user (ADR-042): what the lock
+ * The maintenance state as `getStatus` gives it to every signed-in user (ADR-042 (superseded by ADR-049)): what the lock
  * screen, the banner and the maintenance page read. Its output schema, so any other stored field is
  * stripped from the answer.
  */
