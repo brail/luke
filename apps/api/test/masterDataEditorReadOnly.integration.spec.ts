@@ -115,7 +115,7 @@ describe('user management', () => {
   const OPERATIONS: [string, (c: Caller, t: Target) => Promise<unknown>][] = [
     ['users.update', (c, t) => c.users.update({ id: t.id, firstName: 'Changed' })],
     ['users.approvePending', (c, t) => c.users.approvePending({ id: t.id, teamId: randomUUID() })],
-    ['users.forceVerifyEmail', (c, t) => c.users.forceVerifyEmail({ userId: t.id, verified: true })],
+    ['users.forceVerifyEmail', (c, t) => c.users.forceVerifyEmail({ id: t.id, verified: true })],
     ['users.revokeUserSessions', (c, t) => c.users.revokeUserSessions({ id: t.id })],
   ];
 
@@ -137,7 +137,7 @@ describe('user management', () => {
     const caller = await createCallerAs('admin');
 
     await caller.users.update({ id: before.id, firstName: 'Changed' });
-    await caller.users.forceVerifyEmail({ userId: before.id, verified: true });
+    await caller.users.forceVerifyEmail({ id: before.id, verified: true });
     await caller.users.revokeUserSessions({ id: before.id });
 
     const after = await prisma.user.findUniqueOrThrow({ where: { id: before.id } });

@@ -389,7 +389,11 @@ analytics replicas, described below.
   (`portafoglio-sync`, `kimo-sync`); `mode` and `navNos` do not apply. The tab's
   manual sync calls `sales.statistics.portafoglio.triggerSync` or
   `sales.statistics.kimo.triggerSync`, which take the same lock and answer
-  `CONFLICT` while a sync runs on any instance.
+  `CONFLICT` while a sync runs on any instance. A manual run the scheduler
+  attempted is audited as `PORTAFOGLIO_SYNC_RUN` or `KIMO_SYNC_RUN`
+  (`targetType` `NavSync`): `SUCCESS` with its duration and rows upserted,
+  `FAILURE` when it ended in error or could not run; a run turned away with
+  `CONFLICT` leaves no row.
 - **Scope.** The portfolio sync reads the sales documents (header, lines,
   header extension) of the active seasons only, orders and returns (document
   types 1 and 5); lines and extensions take their header's filter. KIMO has no

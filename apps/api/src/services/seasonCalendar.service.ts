@@ -1002,13 +1002,16 @@ export async function upsertNote(
 
 /**
  * Deletes the caller's personal note on a calendar event, if any.
+ *
+ * @returns Whether a note was there to delete.
  */
 export async function deleteNote(
   eventId: string,
   userId: string,
   prisma: PrismaClient
-): Promise<void> {
-  await prisma.calendarEventPersonalNote.deleteMany({ where: { eventId, userId } });
+): Promise<boolean> {
+  const { count } = await prisma.calendarEventPersonalNote.deleteMany({ where: { eventId, userId } });
+  return count > 0;
 }
 
 // ─── Template ─────────────────────────────────────────────────────────────────

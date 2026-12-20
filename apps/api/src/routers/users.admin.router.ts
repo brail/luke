@@ -329,20 +329,15 @@ export const usersAdminRouter = router({
    * Force-sets or clears the emailVerifiedAt timestamp for a user, bypassing the token flow.
    *
    * @auth {users:update}
-   * @input {{ userId: string (UUID), verified: boolean }}
+   * @input {{ id: string (UUID), verified: boolean }} — `id`, as `withAuditLog` reads the target
    * @output {{ success: true, message: string }}
    */
   forceVerifyEmail: protectedProcedure
     .use(requirePermission('users:update'))
-    .input(
-      z.object({
-        userId: z.uuid(),
-        verified: z.boolean(),
-      })
-    )
+    .input(UserIdSchema.extend({ verified: z.boolean() }))
     .use(withAuditLog('EMAIL_VERIFICATION_FORCED', 'User'))
     .mutation(async ({ input, ctx }) => {
-      const { userId, verified } = input;
+      const { id: userId, verified } = input;
 
       // Unverifying an administrator can lower the break-glass count a strategy change reads under
       // the last-admin lock (#246): the two wait for each other. The write is the existence check.

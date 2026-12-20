@@ -18,7 +18,9 @@ import type { Role } from '@luke/core';
 import type { PrismaClient } from '@luke/db';
 import {
   KIMO_STATE_TABLE,
+  type KimoSyncResult,
   PORTAFOGLIO_STATE_TABLE,
+  type PortafoglioSyncResult,
   queryKimoFromPg,
   queryKimoSalespersonCodes,
   queryPortafoglioFromPg,
@@ -26,6 +28,7 @@ import {
 } from '@luke/nav';
 
 import { appVersion } from '../lib/appVersion';
+import { logAudit, type AuditContext } from '../lib/auditLog';
 import { exportTimestamp } from '../lib/export/xlsxStreaming';
 import {
   triggerKimoSyncNow,
@@ -176,6 +179,28 @@ async function reportContext(
 const REPLICA_STATE_TABLE = { portafoglio: PORTAFOGLIO_STATE_TABLE, kimo: KIMO_STATE_TABLE } as const;
 
 /**
+ * The audit row of a manual replica sync, as `NAV_SYNC_RUN` records the master-data sync: its duration
+ * and the rows it wrote, FAILURE when it ended in error. `null` is a run the scheduler attempted and
+ * could not carry out (NAV not configured, the sync threw, its lock unavailable): FAILURE, no figures.
+ * A sync turned away as busy leaves no row.
+ */
+function logReplicaSyncRun(
+  ctx: AuditContext,
+  action: 'PORTAFOGLIO_SYNC_RUN' | 'KIMO_SYNC_RUN',
+  run: PortafoglioSyncResult | KimoSyncResult | null
+): Promise<void> {
+  return logAudit(ctx, {
+    action,
+    targetType: 'NavSync',
+    result: !run || run.error ? 'FAILURE' : 'SUCCESS',
+    metadata: {
+      durationMs: run?.totalDurationMs,
+      upserted: run?.stats.reduce((sum, t) => sum + t.rowsUpserted, 0),
+    },
+  });
+}
+
+/**
  * A replica's sync state: its tables, the two fields of its automatic sync schedule a `sales:read` page
  * shows — never the NAV sync filter itself, which takes `config:read` — and when the next automatic run is
  * due (#320), as the scheduler reckons it: one interval after the last attempt (`readReplicaAttempt`), a failed
@@ -257,6 +282,7 @@ const portafoglioRouter = router({
           message: 'Sync già in corso — attendere il completamento',
         });
       }
+      await logReplicaSyncRun(ctx, 'PORTAFOGLIO_SYNC_RUN', result);
       if (!result) {
         throw new TRPCError({
           code: 'PRECONDITION_FAILED',
@@ -414,6 +440,7 @@ const kimoRouter = router({
           message: 'Sync KIMO già in corso — attendere il completamento',
         });
       }
+      await logReplicaSyncRun(ctx, 'KIMO_SYNC_RUN', result);
       if (!result) {
         throw new TRPCError({
           code: 'PRECONDITION_FAILED',

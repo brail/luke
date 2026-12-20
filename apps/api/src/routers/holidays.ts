@@ -5,7 +5,7 @@ import { NagerHolidaysSchema, parseCalendarDate, utcMidnightOf, VendorClosureUps
 import { outboundFetch } from '@luke/core/server';
 import { Prisma } from '@luke/db';
 
-import { logAudit } from '../lib/auditLog.js';
+import { logAudit, logAuditMany } from '../lib/auditLog.js';
 import { FOREIGN_KEYS, isForeignKeyViolation, isRecordNotFound } from '../lib/error.js';
 import { withIdempotency } from '../lib/idempotencyTrpc';
 import { requirePermission } from '../lib/permissions.js';
@@ -316,6 +316,16 @@ export const holidaysRouter = router({
         skipDuplicates: true,
       }).catch(rethrowClosureNotFound);
 
+      // A prefill that copied nothing changed nothing: no row, as for a confirmation.
+      if (created > 0) {
+        await logAudit(ctx, {
+          action: 'VENDOR_CLOSURE_PREFILL',
+          targetType: 'Vendor',
+          targetId: input.vendorId,
+          result: 'SUCCESS',
+          metadata: { seasonId: input.seasonId, countryCodes: input.countryCodes, count: created },
+        });
+      }
       return { created };
     }),
 
@@ -395,7 +405,7 @@ export const holidaysRouter = router({
     }))
     .mutation(async ({ input, ctx }) => {
       const now = new Date();
-      const { count } = await ctx.prisma.vendorClosurePeriod.updateMany({
+      const confirmed = await ctx.prisma.vendorClosurePeriod.updateManyAndReturn({
         // Unconfirmed only: the list the dialog sent from may be stale, and a confirmation already
         // made keeps its author and time.
         where: { id: { in: input.ids }, confirmedAt: null },
@@ -403,14 +413,16 @@ export const holidaysRouter = router({
           confirmedAt: now,
           confirmedByUserId: ctx.session.user.id,
         },
+        select: { id: true, vendorId: true, seasonId: true },
       });
-      await logAudit(ctx, {
+      // One row per closure confirmed, so the log finds each by its target; none for an id skipped.
+      await logAuditMany(ctx, confirmed.map(c => ({
         action: 'VENDOR_CLOSURE_CONFIRM',
         targetType: 'VendorClosurePeriod',
-        targetId: input.ids.join(','),
+        targetId: c.id,
         result: 'SUCCESS',
-        metadata: { count },
-      });
-      return { confirmed: count };
+        metadata: { vendorId: c.vendorId, seasonId: c.seasonId },
+      })));
+      return { confirmed: confirmed.length };
     }),
 });

@@ -144,7 +144,7 @@ describe('the strategy save and the changes that lower the break-glass count wai
       const admin = await createCallerAs('admin');
       const { user } = await createTestUser('admin');
 
-      const outcome = await whileHeld(holdLastAdminLock, () => admin.users.forceVerifyEmail({ userId: user.id, verified: false }));
+      const outcome = await whileHeld(holdLastAdminLock, () => admin.users.forceVerifyEmail({ id: user.id, verified: false }));
 
       expect(outcome.status).toBe('fulfilled');
       expect((await prisma.user.findUniqueOrThrow({ where: { id: user.id } })).emailVerifiedAt).toBeNull();

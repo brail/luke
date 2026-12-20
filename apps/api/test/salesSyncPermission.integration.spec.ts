@@ -2,6 +2,8 @@
  * The manual portafoglio and KIMO syncs start a NAV replica, so they take `sales:sync`, which only
  * admin holds: they used to take `sales:read`, and any viewer could start one. A refusal must come
  * before the scheduler is called, so the spies prove no sync started; admin's call reaches it.
+ * A sync the scheduler attempted leaves an audit row, as the NAV master-data sync does: SUCCESS or
+ * FAILURE; one turned away as busy leaves none. They used to leave none at all.
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -25,24 +27,35 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+const SYNCED_TABLES = [
+  { table: 'header', rowsUpserted: 3, durationMs: 4 },
+  { table: 'line', rowsUpserted: 2, durationMs: 3 },
+];
+
 const TRIGGERS = [
   {
     name: 'portafoglio',
+    action: 'PORTAFOGLIO_SYNC_RUN',
     spy: () => vi.spyOn(portafoglioScheduler, 'triggerPortafoglioSyncNow').mockResolvedValue(null),
     failingSpy: () => vi.spyOn(portafoglioScheduler, 'triggerPortafoglioSyncNow')
       .mockResolvedValue({ stats: [], totalDurationMs: 1, seasonCodes: [], error: 'a table failed' }),
+    succeedingSpy: () => vi.spyOn(portafoglioScheduler, 'triggerPortafoglioSyncNow')
+      .mockResolvedValue({ stats: SYNCED_TABLES, totalDurationMs: 7, seasonCodes: ['S1'] }),
     trigger: (c: Caller) => c.sales.statistics.portafoglio.triggerSync(),
   },
   {
     name: 'kimo',
+    action: 'KIMO_SYNC_RUN',
     spy: () => vi.spyOn(kimoScheduler, 'triggerKimoSyncNow').mockResolvedValue(null),
     failingSpy: () => vi.spyOn(kimoScheduler, 'triggerKimoSyncNow')
       .mockResolvedValue({ stats: [], totalDurationMs: 1, error: 'a table failed' }),
+    succeedingSpy: () => vi.spyOn(kimoScheduler, 'triggerKimoSyncNow')
+      .mockResolvedValue({ stats: SYNCED_TABLES, totalDurationMs: 7 }),
     trigger: (c: Caller) => c.sales.statistics.kimo.triggerSync(),
   },
 ];
 
-describe.each(TRIGGERS)('sales.statistics.$name.triggerSync', t => {
+describe.each(TRIGGERS)('sales.statistics.$name: triggerSync', t => {
   it.each(['editor', 'viewer'] as const)('refuses %s and starts no sync', async role => {
     const sync = t.spy();
 
@@ -59,6 +72,19 @@ describe.each(TRIGGERS)('sales.statistics.$name.triggerSync', t => {
       code: 'PRECONDITION_FAILED',
     });
     expect(sync).toHaveBeenCalledTimes(1);
+    // Attempted and not carried out: a failure, with no figures.
+    const rows = await prisma.auditLog.findMany({ where: { action: t.action } });
+    expect(rows).toMatchObject([{ targetType: 'NavSync', result: 'FAILURE' }]);
+    expect(rows[0]?.metadata ?? {}).not.toHaveProperty('durationMs');
+  });
+
+  it('records a sync that ran, with its duration and the rows it wrote', async () => {
+    t.succeedingSpy();
+
+    await t.trigger(await createCallerAs('admin'));
+
+    const rows = await prisma.auditLog.findMany({ where: { action: t.action } });
+    expect(rows).toMatchObject([{ targetType: 'NavSync', result: 'SUCCESS', metadata: { durationMs: 7, upserted: 5 } }]);
   });
 
   // A sync that ran and failed (#147): the page shows an error toast, never "Sync completato".
@@ -68,6 +94,8 @@ describe.each(TRIGGERS)('sales.statistics.$name.triggerSync', t => {
     await expect(t.trigger(await createCallerAs('admin'))).rejects.toMatchObject({
       code: 'INTERNAL_SERVER_ERROR',
     });
+    const rows = await prisma.auditLog.findMany({ where: { action: t.action } });
+    expect(rows).toMatchObject([{ targetType: 'NavSync', result: 'FAILURE', metadata: { durationMs: 1 } }]);
   });
 });
 

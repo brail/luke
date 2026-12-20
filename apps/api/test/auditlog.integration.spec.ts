@@ -18,6 +18,7 @@ import {
   createCallerAs,
   createCallerWithSession,
 } from './helpers';
+import { createCalendarFixture, createTestEvent } from './helpers/calendarFixture';
 
 
 describe('AuditLog Integration', () => {
@@ -99,17 +100,42 @@ describe('AuditLog Integration', () => {
   });
 
   describe('EMAIL_VERIFICATION_FORCED', () => {
-    it('records whether the address was verified or cleared', async () => {
+    // The input used to name the user `userId`, which `withAuditLog` does not read: the rows had no target.
+    it('records whether the address was verified or cleared, on the user', async () => {
       const { user: admin, session } = await createTestUser('admin');
       const { user: target } = await createTestUser('viewer');
 
-      await createCallerWithSession(session).users.forceVerifyEmail({ userId: target.id, verified: false });
+      await createCallerWithSession(session).users.forceVerifyEmail({ id: target.id, verified: false });
 
       const log = await testPrisma.auditLog.findFirstOrThrow({
         where: { action: 'EMAIL_VERIFICATION_FORCED', actorId: admin.id },
       });
-      expect(log.result).toBe('SUCCESS');
-      expect(log.metadata).toMatchObject({ input: { userId: target.id, verified: false } });
+      expect(log).toMatchObject({ result: 'SUCCESS', targetType: 'User', targetId: target.id });
+      expect(log.metadata).toMatchObject({ input: { id: target.id, verified: false } });
+    });
+  });
+
+  describe('CALENDAR_EVENT_NOTE_SAVE and CALENDAR_EVENT_NOTE_DELETE', () => {
+    // A personal note is the caller's own data, still a write (rule 4); its text stays out of the log.
+    it('records each note written or removed on its event, never its text, and no removal of nothing', async () => {
+      const { user: admin, session } = await createTestUser('admin');
+      const caller = createCallerWithSession(session);
+      const place = await createCalendarFixture(testPrisma, { prefix: 'NTE' });
+      const { id: eventId } = await createTestEvent(testPrisma, place, [], { startAt: new Date('2099-03-01T00:00:00.000Z') });
+
+      await caller.seasonCalendar.upsertNote({ eventId, body: 'testo privato' });
+      await caller.seasonCalendar.deleteNote({ eventId });
+      await caller.seasonCalendar.upsertNote({ eventId, body: 'testo privato' });
+      await caller.seasonCalendar.upsertNote({ eventId, body: '  ' }); // an empty body removes the note
+      await caller.seasonCalendar.deleteNote({ eventId }); // nothing left to remove
+      await caller.seasonCalendar.upsertNote({ eventId, body: '' }); // nor here
+
+      const rows = await testPrisma.auditLog.findMany({ where: { actorId: admin.id, targetId: eventId } });
+      expect(rows.map(r => r.action).sort()).toEqual([
+        'CALENDAR_EVENT_NOTE_DELETE', 'CALENDAR_EVENT_NOTE_DELETE', 'CALENDAR_EVENT_NOTE_SAVE', 'CALENDAR_EVENT_NOTE_SAVE',
+      ]);
+      expect(rows.every(r => r.targetType === 'CalendarEvent' && r.result === 'SUCCESS')).toBe(true);
+      expect(JSON.stringify(rows.map(r => r.metadata))).not.toContain('testo privato');
     });
   });
 

@@ -175,7 +175,7 @@ export function UserActionsMenu({
             <DropdownMenuItem
               onClick={async () => {
                 await forceVerify({
-                  userId: user.id,
+                  id: user.id,
                   verified: true,
                 });
               }}
@@ -190,7 +190,7 @@ export function UserActionsMenu({
           <DropdownMenuItem
             onClick={async () => {
               await forceVerify({
-                userId: user.id,
+                id: user.id,
                 verified: false,
               });
             }}

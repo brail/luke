@@ -7,7 +7,8 @@
  * kept on the right day, and nothing stopped an end before the start. Their writes answered a
  * missing closure, vendor or season with a 500; the placeholder country and the closure were two
  * separate writes; an update found its row by id alone, so another vendor's id was edited; and
- * confirming overwrote an earlier confirmation and counted the ids sent.
+ * confirming overwrote an earlier confirmation and counted the ids sent. Prefilling left no audit row,
+ * and the confirmation's row named every id sent, the skipped ones too, in one joined `targetId`.
  *
  * The Nager.Date import wrote one row at a time from days it never checked, so a malformed day was
  * stored as another (`Date` rolls 2031-02-30 over to March), and a country Nager.Date did not answer
@@ -139,6 +140,34 @@ describe('vendor closures — writes', () => {
 
     expect(await caller.holidays.confirmVendorClosures({ ids: [saved.id] })).toEqual({ confirmed: 0 });
     expect((await prisma.vendorClosurePeriod.findUniqueOrThrow({ where: { id: saved.id } })).confirmedAt).toEqual(confirmedAt);
+  });
+
+  it('records one row per closure it confirmed, none for an id it skipped', async () => {
+    const [first, second] = await Promise.all([newClosure(), newClosure()]);
+    const [a, b] = await Promise.all([caller.holidays.upsertVendorClosure(first), caller.holidays.upsertVendorClosure(second)]);
+    const missing = randomUUID();
+    await caller.holidays.confirmVendorClosures({ ids: [a.id] });
+
+    await caller.holidays.confirmVendorClosures({ ids: [a.id, b.id, missing] });
+
+    const rows = await prisma.auditLog.findMany({ where: { action: 'VENDOR_CLOSURE_CONFIRM', targetId: { in: [a.id, b.id, missing] } } });
+    expect(rows.map(r => r.targetId).sort()).toEqual([a.id, b.id].sort());
+    expect(rows.find(r => r.targetId === b.id)).toMatchObject({
+      targetType: 'VendorClosurePeriod', result: 'SUCCESS', metadata: { vendorId: second.vendorId, seasonId: second.seasonId },
+    });
+  });
+
+  it('records a prefill that copied something once, on the vendor, with what it copied', async () => {
+    const { vendorId, seasonId } = await newClosure();
+    // No year: every ZZ holiday is copied.
+    await prisma.season.update({ where: { id: seasonId }, data: { year: null } });
+
+    expect(await caller.holidays.prefillVendorClosures({ vendorId, seasonId, countryCodes: ['ZZ'] })).toEqual({ created: 2 });
+    // Repeated, it copies nothing: no second row.
+    expect(await caller.holidays.prefillVendorClosures({ vendorId, seasonId, countryCodes: ['ZZ'] })).toEqual({ created: 0 });
+
+    const rows = await prisma.auditLog.findMany({ where: { action: 'VENDOR_CLOSURE_PREFILL', targetId: vendorId } });
+    expect(rows).toMatchObject([{ targetType: 'Vendor', result: 'SUCCESS', metadata: { seasonId, countryCodes: ['ZZ'], count: 2 } }]);
   });
 });
 

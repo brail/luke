@@ -40,7 +40,7 @@ import {
 } from '@luke/core';
 import type { PrismaClient } from '@luke/db';
 
-import { logAudit } from '../lib/auditLog.js';
+import { logAudit, type AuditContext } from '../lib/auditLog.js';
 import { runInBackground } from '../lib/backgroundWork';
 import { getConfigOrDefault } from '../lib/configManager.js';
 import { FOREIGN_KEYS, isRecordNotFound, isUniqueViolation, refuseOnForeignKey, refuseOnInactiveFunction, refuseOnRetiredPhase } from '../lib/error.js';
@@ -136,6 +136,16 @@ function notifyInBackground(
 /** Asks for a Google pass over `eventIds` of a calendar after a commit, as background work (#345). */
 function syncInBackground(ctx: { prisma: PrismaClient; logger: Context['logger'] }, calendarId: string, eventIds: string[]): void {
   runInBackground('google-sync', () => requestGoogleSync(ctx.prisma, ctx.logger, calendarId, eventIds));
+}
+
+/** Deletes the caller's note on an event; the audit row only when there was one to delete. */
+async function deleteNoteAudited(
+  ctx: AuditContext & { prisma: PrismaClient; session: { user: { id: string } } },
+  eventId: string
+): Promise<void> {
+  if (await deleteNote(eventId, ctx.session.user.id, ctx.prisma)) {
+    await logAudit(ctx, { action: 'CALENDAR_EVENT_NOTE_DELETE', targetType: 'CalendarEvent', targetId: eventId, result: 'SUCCESS' });
+  }
 }
 
 /**
@@ -811,15 +821,17 @@ export const seasonCalendarRouter = router({
       await resolveEventBrandAccess(ctx, input.eventId);
 
       if (input.body.trim() === '') {
-        await deleteNote(input.eventId, ctx.session.user.id, ctx.prisma);
+        await deleteNoteAudited(ctx, input.eventId);
         return null;
       }
       // The event was deleted after the lookup above: the lookup's answer, not a 500.
-      return refuseOnForeignKey(
+      const note = await refuseOnForeignKey(
         FOREIGN_KEYS.eventNoteEvent,
         () => new TRPCError({ code: 'NOT_FOUND', message: 'Evento non trovato' }),
         () => upsertNote(input.eventId, ctx.session.user.id, input.body, ctx.prisma)
       );
+      await logAudit(ctx, { action: 'CALENDAR_EVENT_NOTE_SAVE', targetType: 'CalendarEvent', targetId: input.eventId, result: 'SUCCESS' });
+      return note;
     }),
 
   /**
@@ -836,7 +848,7 @@ export const seasonCalendarRouter = router({
     .mutation(async ({ input, ctx }) => {
       await resolveEventBrandAccess(ctx, input.eventId);
 
-      await deleteNote(input.eventId, ctx.session.user.id, ctx.prisma);
+      await deleteNoteAudited(ctx, input.eventId);
       return { success: true };
     }),
 
