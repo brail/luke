@@ -60,3 +60,21 @@ describe('vendor minimum order quantities', () => {
     });
   });
 });
+
+// Active only by default, as every list (soft delete pattern): a picker leaves the filter out; the
+// admin list's "include inactive" asks for every vendor with `includeInactive`.
+describe('vendors.list — active filter', () => {
+  it('lists the active vendors by default, every vendor with includeInactive', async () => {
+    const vendors = (await createCallerAs('admin')).vendors;
+    const tag = name();
+    const [active, inactive] = await Promise.all([
+      prisma.vendor.create({ data: { name: `${tag} a` } }),
+      prisma.vendor.create({ data: { name: `${tag} b`, isActive: false } }),
+    ]);
+
+    const activeOnly = (await vendors.list({ search: tag })).items.map(v => v.id);
+    const all = (await vendors.list({ search: tag, includeInactive: true })).items.map(v => v.id);
+
+    expect([activeOnly, all]).toEqual([[active.id], [active.id, inactive.id]]);
+  });
+});

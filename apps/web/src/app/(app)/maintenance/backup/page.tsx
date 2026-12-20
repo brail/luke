@@ -1,13 +1,14 @@
 'use client';
 
 import { PackageOpen, RotateCcw, Trash2, Upload } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { toast } from 'sonner';
 
 import { buildBackupExportDownloadUrl, isUnfinishedBackup, type BackupRecord, type RestoreOutcome } from '@luke/core';
 
 import { ConfirmDialog } from '../../../../components/ConfirmDialog';
 import { CreateActionButton } from '../../../../components/CreateActionButton';
+import { LoadMoreButton } from '../../../../components/LoadMoreButton';
 import { BackupCreateDialog, type BackupScopeChoice } from '../../../../components/maintenance/BackupCreateDialog';
 import { BackupExportDialog } from '../../../../components/maintenance/BackupExportDialog';
 import { BackupImportDialog } from '../../../../components/maintenance/BackupImportDialog';
@@ -121,19 +122,25 @@ export default function MaintenanceBackupPage() {
   const [restoreTarget, setRestoreTarget] = useState<BackupRecord | null>(null);
   const [exportTarget, setExportTarget] = useState<BackupRecord | null>(null);
 
-  const { data, isLoading } = trpc.maintenance.backup.list.useQuery(undefined, {
-    refetchInterval: query => {
-      const items = query.state.data?.items ?? [];
-      const hasActive = items.some(i => isUnfinishedBackup(i.status));
-      return hasActive ? 3000 : false;
+  // Polling refetches every loaded page: a backup still running may sit past the first one.
+  const backupsQuery = trpc.maintenance.backup.list.useInfiniteQuery(
+    {},
+    {
+      getNextPageParam: lastPage => lastPage.nextCursor ?? undefined,
+      refetchInterval: query => {
+        const pages = query.state.data?.pages ?? [];
+        return pages.some(p => p.items.some(i => isUnfinishedBackup(i.status))) ? 3000 : false;
+      },
     },
-  });
+  );
+  const { data, isLoading } = backupsQuery;
+  // Memoized: the recap effect below runs on a change of the list, not on every render.
+  const items = useMemo(() => data?.pages.flatMap(page => page.items) ?? [], [data]);
 
   // Recap toast: fires once per backup the moment polling observes its PENDING/RUNNING → COMPLETED
   // transition. Detail (size, duration, file count) only exists once the job has actually finished.
   const previousStatusesRef = useRef<Map<string, BackupRecord['status']>>(new Map());
   useEffect(() => {
-    const items = data?.items ?? [];
     for (const backup of items) {
       const previousStatus = previousStatusesRef.current.get(backup.id);
       if (previousStatus && previousStatus !== 'COMPLETED' && backup.status === 'COMPLETED') {
@@ -141,7 +148,7 @@ export default function MaintenanceBackupPage() {
       }
     }
     previousStatusesRef.current = new Map(items.map(i => [i.id, i.status]));
-  }, [data]);
+  }, [items]);
 
   const createMutation = trpc.maintenance.backup.create.useMutation({
     onSuccess: () => {
@@ -217,7 +224,6 @@ export default function MaintenanceBackupPage() {
     onError: err => toast.error(getTrpcErrorMessage(err)),
   });
 
-  const items = data?.items ?? [];
   const canCreate = can('maintenance:backup_create');
   const canDelete = can('maintenance:backup_delete');
   const canRestore = can('maintenance:backup_restore');
@@ -344,6 +350,7 @@ export default function MaintenanceBackupPage() {
             </TableBody>
           </Table>
         )}
+        <LoadMoreButton shown={items.length} {...backupsQuery} />
       </SectionCard>
 
       <BackupScheduleCard />

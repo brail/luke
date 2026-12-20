@@ -13,7 +13,7 @@ import { useCatalog } from '../../../../hooks/useCatalog';
 import { bandBadgeStyle } from '../../../../lib/alertBandStyle';
 import { trpc } from '../../../../lib/trpc';
 import { cn } from '../../../../lib/utils';
-import { assignBrandColors, resolveBrandColor } from '../../calendar/utils';
+import { assignBrandColors, keepOffered, resolveBrandColor } from '../../calendar/utils';
 import { HIDDEN_EVENT_LABEL } from '../collection-layout/_components/CriticalityBadge';
 
 import { ClusterMoqCoverage } from './_components/ClusterMoqCoverage';
@@ -105,13 +105,16 @@ function SaturationTab() {
   const { season, isLoading: contextLoading } = useAppContext();
   const [selectedBrandIds, setSelectedBrandIds] = useState<string[]>([]);
 
-  const { data: brandsData } = trpc.brand.list.useQuery({ isActive: true, limit: 100 }, { enabled: !!season?.id });
-  const allBrands = useMemo(() => brandsData?.items ?? [], [brandsData]);
-  const brandIds = selectedBrandIds.length > 0 ? selectedBrandIds : allBrands.map(b => b.id);
+  // Every brand the filter may offer this season, retired ones with a layout in it included (#252).
+  const { data: offeredBrands } = trpc.phaseAlert.heatmapBrands.useQuery({ seasonId: season?.id ?? '' }, { enabled: !!season?.id });
+  const allBrands = useMemo(() => offeredBrands ?? [], [offeredBrands]);
+  const chosenBrandIds = useMemo(() => keepOffered(selectedBrandIds, offeredBrands), [selectedBrandIds, offeredBrands]);
 
   const { data: cells = [], isLoading, isError } = trpc.phaseAlert.saturationHeatmap.useQuery(
-    { seasonId: season?.id ?? '', brandIds },
-    { enabled: !!season?.id && brandIds.length > 0 }
+    // No choice reads every brand the user may see, on the server: never a list the page would cap.
+    { seasonId: season?.id ?? '', brandIds: chosenBrandIds.length > 0 ? chosenBrandIds : undefined },
+    // A choice waits for the season's filter, which may drop it: no read of every brand meanwhile.
+    { enabled: !!season?.id && (selectedBrandIds.length === 0 || !!offeredBrands) }
   );
 
   const brandsById = useMemo(() => new Map(allBrands.map(b => [b.id, b])), [allBrands]);
@@ -146,7 +149,7 @@ function SaturationTab() {
       {allBrands.length > 1 && (
         <div className="flex items-center gap-1.5 flex-wrap mb-4">
           {allBrands.map(b => {
-            const selected = brandIds.includes(b.id);
+            const selected = chosenBrandIds.length === 0 || chosenBrandIds.includes(b.id);
             return (
               <button
                 key={b.id}
@@ -159,6 +162,7 @@ function SaturationTab() {
                   selected
                     ? 'border-transparent text-white font-medium'
                     : 'border-border bg-background text-muted-foreground hover:text-foreground',
+                  !b.isActive && 'opacity-50',
                 )}
                 style={selected ? { background: resolveBrandColor(b.id, brandColorMap) } : undefined}
               >
@@ -167,6 +171,7 @@ function SaturationTab() {
                   style={{ background: selected ? 'rgba(255,255,255,0.6)' : resolveBrandColor(b.id, brandColorMap) }}
                 />
                 {b.name}
+                {!b.isActive && ' (disattivato)'}
               </button>
             );
           })}
@@ -192,27 +197,33 @@ function SaturationTab() {
                 </tr>
               </thead>
               <tbody>
-                {brandRows.map(brandId => (
-                  <tr key={brandId} className="border-b last:border-0">
-                    <td className="px-3 py-2 font-medium">{brandsById.get(brandId)?.name ?? brandId}</td>
-                    {categories.map(cat => {
-                      const cellData = cellsByKey.get(`${brandId}::${cat.value}`) ?? [];
-                      return (
-                        <td key={cat.value} className="px-3 py-2">
-                          <div className="flex flex-wrap gap-1">
-                            {cellData.map(c => (
-                              // Band color and emphasis come from AppConfig (admin-configured hex),
-                              // not from design tokens — no static class can express them.
-                              <Badge key={c.label} variant="outline" style={bandBadgeStyle(c)} title={c.label}>
-                                {c.count}
-                              </Badge>
-                            ))}
-                          </div>
-                        </td>
-                      );
-                    })}
-                  </tr>
-                ))}
+                {brandRows.map(brandId => {
+                  const rowBrand = brandsById.get(brandId);
+                  return (
+                    <tr key={brandId} className="border-b last:border-0">
+                      <td className={cn('px-3 py-2 font-medium', rowBrand?.isActive === false && 'opacity-50')}>
+                        {rowBrand?.name ?? brandId}
+                        {rowBrand?.isActive === false && ' (disattivato)'}
+                      </td>
+                      {categories.map(cat => {
+                        const cellData = cellsByKey.get(`${brandId}::${cat.value}`) ?? [];
+                        return (
+                          <td key={cat.value} className="px-3 py-2">
+                            <div className="flex flex-wrap gap-1">
+                              {cellData.map(c => (
+                                // Band color and emphasis come from AppConfig (admin-configured hex),
+                                // not from design tokens — no static class can express them.
+                                <Badge key={c.label} variant="outline" style={bandBadgeStyle(c)} title={c.label}>
+                                  {c.count}
+                                </Badge>
+                              ))}
+                            </div>
+                          </td>
+                        );
+                      })}
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </QueryBoundary>

@@ -29,11 +29,13 @@ export function useRefresh() {
     // is rare enough to refetch them all.
     timeZone: () => utils.invalidate(),
 
-    // Users lists (active and pending)
+    // Users lists (active and pending) and the option lists naming users
     users: async () => {
       await Promise.all([
         utils.users.list.invalidate(),
         utils.users.listPending.invalidate(),
+        utils.users.listOptions.invalidate(),
+        utils.auditLog.actorOptions.invalidate(),
       ]);
     },
 

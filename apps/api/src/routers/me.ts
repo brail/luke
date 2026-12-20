@@ -14,6 +14,7 @@ import {
   getSelfLockedFields,
   greetingAt,
   isSyntheticLdapEmail,
+  listLimit,
   resolveEffectiveProvider,
   type Role,
 } from '@luke/core';
@@ -493,7 +494,7 @@ export const meRouter = router({
    * @output {Array<{ id, timestamp, success, ipAddress, location }>}
    */
   loginHistory: selfProcedure
-    .input(z.object({ limit: z.number().min(1).max(100).default(10) }).optional())
+    .input(z.object({ limit: listLimit(100, 10) }).optional())
     .query(async ({ ctx, input }) => {
       // Filtered by `targetId`, not `actorId`: login events are recorded before a session
       // exists, so they always store `actorId: null` and point at the account through

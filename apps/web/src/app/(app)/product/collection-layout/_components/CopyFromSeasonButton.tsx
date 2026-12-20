@@ -52,10 +52,10 @@ export function CopyFromSeasonButton({
   const [rowSelections, setRowSelections] = useState<Map<string, RowSelection>>(new Map());
   const rowSelectionsInitialized = useRef(false);
 
-  const { data: seasons = [] } = trpc.season.list.useQuery(
-    { isActive: true },
-    { select: data => data.items.filter(s => s.id !== seasonId) }
-  );
+  // Every active season but this one (#252): `catalog.seasons` is the whole set, not a first page.
+  const { data: seasons = [] } = trpc.catalog.seasons.useQuery(undefined, {
+    select: data => data.filter(s => s.id !== seasonId),
+  });
 
   const { data: sourceLayout, isLoading: isLoadingLayout } = trpc.collectionLayout.get.useQuery(
     { brandId, seasonId: selectedFromSeasonId ?? '' },

@@ -7,6 +7,7 @@ import { HARD_DELETE_CONFIRM_PHRASE } from '@luke/core';
 
 import { ConfirmDialog } from '../../../../components/ConfirmDialog';
 import { CreateActionButton } from '../../../../components/CreateActionButton';
+import { LoadMoreButton } from '../../../../components/LoadMoreButton';
 import { PageHeader } from '../../../../components/PageHeader';
 import { SectionCard } from '../../../../components/SectionCard';
 import { Checkbox } from '../../../../components/ui/checkbox';
@@ -34,17 +35,12 @@ export default function SeasonsPage() {
   const [purgingSeason, setPurgingSeason] = useState<SeasonItem | null>(null);
   const { can } = usePermission();
 
-  const {
-    data: seasonsData = { items: [], nextCursor: null, hasMore: false },
-    isLoading,
-    error,
-    refetch,
-  } = trpc.season.list.useQuery({
-    search: searchTerm || undefined,
-    isActive: includeInactive ? undefined : true,
-  });
-
-  const seasons = seasonsData.items as SeasonItem[];
+  const seasonsQuery = trpc.season.list.useInfiniteQuery(
+    { search: searchTerm || undefined, isActive: includeInactive ? undefined : true },
+    { getNextPageParam: lastPage => lastPage.nextCursor ?? undefined },
+  );
+  const { isLoading, error, refetch } = seasonsQuery;
+  const seasons: SeasonItem[] = seasonsQuery.data?.pages.flatMap(page => page.items) ?? [];
 
   const getErrorMessage = (error: unknown) =>
     getTrpcErrorMessage(error, {
@@ -202,6 +198,7 @@ export default function SeasonsPage() {
           onPurge={setPurgingSeason}
           onRetry={() => refetch()}
         />
+        <LoadMoreButton shown={seasons.length} {...seasonsQuery} />
       </SectionCard>
 
       <ConfirmDialog

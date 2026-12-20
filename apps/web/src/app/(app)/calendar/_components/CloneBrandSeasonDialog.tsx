@@ -94,14 +94,9 @@ export function CloneBrandSeasonDialog({ open, onClose, onCloned, targetBrandId,
   const sourceSeasonId = form.watch('sourceSeasonId');
   const selectedGroupIds = form.watch('sourcePlanningGroupIds');
 
-  const { data: brandsData } = trpc.brand.list.useQuery(
-    { isActive: true, limit: 100 },
-    { enabled: open }
-  );
-  const { data: seasonsData } = trpc.season.list.useQuery(
-    { isActive: true, limit: 100 },
-    { enabled: open }
-  );
+  // The whole active sets (#252): a source to clone from is picked among every brand and season.
+  const { data: brands = [] } = trpc.catalog.brands.useQuery(undefined, { enabled: open });
+  const { data: seasons = [] } = trpc.catalog.seasons.useQuery(undefined, { enabled: open });
   const { data: sourcePlanningGroups = [] } = trpc.planningGroup.list.useQuery(
     { brandId: sourceBrandId, seasonId: sourceSeasonId },
     { enabled: open && !!sourceBrandId && !!sourceSeasonId }
@@ -156,9 +151,6 @@ export function CloneBrandSeasonDialog({ open, onClose, onCloned, targetBrandId,
       includeCancelled: false,
     });
   };
-
-  const brands = brandsData?.items ?? [];
-  const seasons = seasonsData?.items ?? [];
 
   return (
     <Dialog open={open} onOpenChange={handleOpenChange}>

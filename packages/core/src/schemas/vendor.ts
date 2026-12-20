@@ -62,7 +62,8 @@ export const VendorUpdateInputSchema = z.object({
 /** Input schema for listing vendors with optional search, active filter, and cursor pagination. */
 export const VendorListInputSchema = z.object({
   search: z.string().optional(),
-  isActive: z.boolean().optional(),
+  /** Administration views: every vendor, the inactive ones too; active only without it (soft delete pattern). */
+  includeInactive: z.boolean().optional(),
   cursor: ListCursorSchema.optional(),
   limit: listLimit(100, 100),
 });

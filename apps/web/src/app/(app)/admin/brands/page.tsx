@@ -9,6 +9,7 @@ import type { BrandInput } from '@luke/core';
 
 import { ConfirmDialog } from '../../../../components/ConfirmDialog';
 import { CreateActionButton } from '../../../../components/CreateActionButton';
+import { LoadMoreButton } from '../../../../components/LoadMoreButton';
 import { PageHeader } from '../../../../components/PageHeader';
 import { SectionCard } from '../../../../components/SectionCard';
 import { Checkbox } from '../../../../components/ui/checkbox';
@@ -38,17 +39,12 @@ export default function BrandsPage() {
   const { brand: currentBrand } = useAppContext();
   const { can } = usePermission();
 
-  const {
-    data: brandsData = { items: [], nextCursor: null, hasMore: false },
-    isLoading,
-    error,
-    refetch,
-  } = trpc.brand.list.useQuery({
-    search: searchTerm || undefined,
-    isActive: includeInactive ? undefined : true,
-  });
-
-  const brands = brandsData.items;
+  const brandsQuery = trpc.brand.list.useInfiniteQuery(
+    { search: searchTerm || undefined, isActive: includeInactive ? undefined : true },
+    { getNextPageParam: lastPage => lastPage.nextCursor ?? undefined },
+  );
+  const { isLoading, error, refetch } = brandsQuery;
+  const brands = brandsQuery.data?.pages.flatMap(page => page.items) ?? [];
 
   const invalidateContext = useInvalidateContext();
 
@@ -223,6 +219,7 @@ export default function BrandsPage() {
           onPurge={setPurgingBrand}
           onRetry={() => refetch()}
         />
+        <LoadMoreButton shown={brands.length} {...brandsQuery} />
       </SectionCard>
 
       <ConfirmDialog

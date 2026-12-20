@@ -231,11 +231,25 @@ export function brandColor(brandId: string): string {
 }
 
 /**
- * Assigns a stable colour from the palette to each brand by list index.
- * Preferred over `brandColor` when the full brand list is known upfront.
+ * Assigns a stable colour from the palette to each active brand by list index. Preferred over
+ * `brandColor` when the full brand list is known upfront. A retired brand a season's filter still
+ * offers is left out, so the active ones keep their colours from season to season; it takes its own
+ * (`resolveBrandColor`).
  */
-export function assignBrandColors(brands: { id: string }[]): Record<string, string> {
-  return Object.fromEntries(brands.map((b, i) => [b.id, PALETTE[i % PALETTE.length]!]));
+export function assignBrandColors(brands: { id: string; isActive?: boolean }[]): Record<string, string> {
+  const active = brands.filter(b => b.isActive !== false);
+  return Object.fromEntries(active.map((b, i) => [b.id, PALETTE[i % PALETTE.length]!]));
+}
+
+/**
+ * The chosen brand ids a season's filter offers: one chosen in another season, absent from this
+ * one's filter, drops out instead of filtering by a brand with no chip to clear it. Unchanged while
+ * the filter is still loading.
+ */
+export function keepOffered(chosen: string[], offered: { id: string }[] | undefined): string[] {
+  if (!offered) return chosen;
+  const ids = new Set(offered.map(b => b.id));
+  return chosen.filter(id => ids.has(id));
 }
 
 /**

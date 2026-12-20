@@ -8,6 +8,7 @@ import type { VendorInput } from '@luke/core';
 
 import { ConfirmDialog } from '../../../../components/ConfirmDialog';
 import { CreateActionButton } from '../../../../components/CreateActionButton';
+import { LoadMoreButton } from '../../../../components/LoadMoreButton';
 import { PageHeader } from '../../../../components/PageHeader';
 import { SectionCard } from '../../../../components/SectionCard';
 import { Checkbox } from '../../../../components/ui/checkbox';
@@ -34,12 +35,13 @@ export default function VendorsPage() {
   const invalidateContext = useInvalidateContext();
 
   const utils = trpc.useUtils();
-  const { data, isLoading, error } = trpc.vendors.list.useQuery(
-    { search: searchTerm || undefined, isActive: includeInactive ? undefined : true },
-    { staleTime: 30 * 1000 },
+  // With `includeInactive` the list holds every vendor, the inactive ones marked by the table.
+  const vendorsQuery = trpc.vendors.list.useInfiniteQuery(
+    { search: searchTerm || undefined, includeInactive },
+    { staleTime: 30 * 1000, getNextPageParam: lastPage => lastPage.nextCursor ?? undefined },
   );
-
-  const vendors = data?.items ?? [];
+  const { isLoading, error } = vendorsQuery;
+  const vendors = vendorsQuery.data?.pages.flatMap(page => page.items) ?? [];
 
   const invalidate = () => { void utils.vendors.list.invalidate(); invalidateContext(); };
 
@@ -144,6 +146,7 @@ export default function VendorsPage() {
           onHardDelete={setHardDeletingVendor}
           onRetry={() => invalidate()}
         />
+        <LoadMoreButton shown={vendors.length} {...vendorsQuery} />
       </SectionCard>
 
       <ConfirmDialog

@@ -133,6 +133,13 @@ describe.each(LISTS)('$name', ({ seed, page, remove }) => {
   });
 });
 
+describe('me.loginHistory', () => {
+  it('refuses a fractional page size as BAD_REQUEST, not a server error', async () => {
+    const { session } = await createTestUser('viewer');
+    await expect(createCallerWithSession(session).me.loginHistory({ limit: 2.5 })).rejects.toMatchObject({ code: 'BAD_REQUEST' });
+  });
+});
+
 describe('brand.list', () => {
   it('keeps the search and active filters while paging', async () => {
     const admin = await createCallerAs('admin');

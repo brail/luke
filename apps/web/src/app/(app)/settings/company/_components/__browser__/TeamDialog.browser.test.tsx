@@ -34,7 +34,7 @@ vi.mock('../../../../../../lib/trpc', () => ({
         removeMembers: { useMutation: h.mutation },
       },
     },
-    users: { list: { useQuery: h.usersList } },
+    users: { listOptions: { useQuery: h.usersList } },
   },
 }));
 
@@ -74,12 +74,12 @@ test('an editor of the team who may not list users gets no users query', async (
 test('whoever can edit the team and list users picks new members from the list', async () => {
   h.permissions = new Set(['company_team:update', 'users:read']);
   h.usersList.mockReturnValue({
-    data: { users: [{ id: 'u2', email: 'n@example.com', username: 'newcomer', firstName: null, lastName: null, isActive: true }] },
+    data: [{ id: 'u2', username: 'newcomer', firstName: null, lastName: null }],
   });
   const screen = await render(dialog());
 
   await userEvent.click(screen.getByRole('tab', { name: /Membri/ }));
 
-  expect(h.usersList).toHaveBeenCalledWith({ limit: 100 }, { enabled: true });
+  expect(h.usersList).toHaveBeenCalledWith(undefined, { enabled: true });
   await expect.element(screen.getByText('Aggiungi membro…')).toBeInTheDocument();
 });

@@ -92,10 +92,10 @@ async function lockVendor(tx: Prisma.TransactionClient, id: string): Promise<Pic
 
 export const vendorsRouter = router({
   /**
-   * Lists vendors with optional search, keyset paged; active only unless `isActive: false`, which lists the inactive ones.
+   * Lists vendors with optional search, keyset paged; active only by default, `includeInactive` for all.
    *
    * @auth {vendors:read}
-   * @input {VendorListInputSchema} — optional: isActive, search, limit, cursor.
+   * @input {VendorListInputSchema} — optional: search, includeInactive, limit, cursor.
    * @output {{ items: Vendor[], nextCursor: string | null, hasMore: boolean }}
    */
   list: protectedProcedure
@@ -103,8 +103,7 @@ export const vendorsRouter = router({
     .input(VendorListInputSchema.prefault({}))
     .query(async ({ ctx, input }) => {
       const where: Prisma.VendorWhereInput = {};
-      if (typeof input.isActive === 'boolean') where.isActive = input.isActive;
-      else where.isActive = true;
+      if (!input.includeInactive) where.isActive = true;
       if (input.search) {
         where.OR = [
           { name: { contains: input.search, mode: 'insensitive' } },

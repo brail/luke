@@ -26,7 +26,16 @@ vi.mock('../../../../../lib/trpc', () => {
     trpc: {
       useUtils: () => ({ vendors: { list: { invalidate: () => undefined } } }),
       vendors: {
-        list: { useQuery: () => ({ data: { items: [] }, isLoading: false, error: null }) },
+        list: {
+          useInfiniteQuery: () => ({
+            data: { pages: [{ items: [] }] },
+            isLoading: false,
+            error: null,
+            hasNextPage: false,
+            isFetchingNextPage: false,
+            fetchNextPage: vi.fn(),
+          }),
+        },
         ...Object.fromEntries(['create', 'update', 'remove', 'restore', 'unlink', 'hardDelete'].map(n => [n, mutation(n)])),
       },
     },

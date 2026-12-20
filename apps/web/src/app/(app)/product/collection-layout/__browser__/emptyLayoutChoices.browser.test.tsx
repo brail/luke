@@ -78,14 +78,12 @@ const copyButton = (screen: Screen) => screen.getByRole('button', { name: /^Copi
 beforeEach(() => {
   h.mutate.mockClear();
   h.query = (path, input) => {
-    if (path === 'season.list') {
-      return {
-        items: [
-          { id: SEASON, code: 'SS', year: 2027 },
-          { id: PREVIOUS, code: 'FW', year: 2026 },
-          { id: OLDER, code: 'SS', year: 2026 },
-        ],
-      };
+    if (path === 'catalog.seasons') {
+      return [
+        { id: SEASON, code: 'SS', year: 2027 },
+        { id: PREVIOUS, code: 'FW', year: 2026 },
+        { id: OLDER, code: 'SS', year: 2026 },
+      ];
     }
     if (path === 'collectionLayout.get' && input?.seasonId === PREVIOUS) {
       return {

@@ -188,8 +188,8 @@ export function EditTeamDialog({ open, onClose, onSaved, teamId }: EditTeamDialo
     { enabled: open },
   );
   const { data: brands = [] } = trpc.company.team.listAllBrands.useQuery(undefined, { enabled: open });
-  const { data: usersData } = trpc.users.list.useQuery({ limit: 100 }, { enabled: open && canPickMembers });
-  const allUsers = useMemo(() => usersData?.users ?? [], [usersData]);
+  // Every user that can be picked, approved and active (#252); members keep their names from the team.
+  const { data: allUsers = [] } = trpc.users.listOptions.useQuery(undefined, { enabled: open && canPickMembers });
 
   const form = useForm<TeamFormData>({
     resolver: zodResolver(TeamFormSchema),
@@ -257,7 +257,7 @@ export function EditTeamDialog({ open, onClose, onSaved, teamId }: EditTeamDialo
       return next;
     });
 
-  const availableUsers = allUsers.filter(u => u.isActive && !localMemberIds.includes(u.id));
+  const availableUsers = allUsers.filter(u => !localMemberIds.includes(u.id));
 
   const memberRole = (userId: string) =>
     team?.memberships.find(m => m.userId === userId)?.role ?? 'MEMBER';

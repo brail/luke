@@ -124,10 +124,11 @@ export default function AuditLogPage() {
     { ...apiFilters, page, limit: PAGE_SIZE },
     { enabled: canRead }
   );
-  const { data: usersData } = trpc.users.list.useQuery(
-    { limit: 100, sortBy: 'lastName', sortOrder: 'asc' },
-    { enabled: canRead, staleTime: 5 * 60 * 1000 }
-  );
+  // Every actor the log can be filtered by, past ones included (#252); `isActive` is null without users:read.
+  const { data: actors = [] } = trpc.auditLog.actorOptions.useQuery(undefined, {
+    enabled: canRead,
+    staleTime: 5 * 60 * 1000,
+  });
 
   const getExportLinkMutation = trpc.auditLog.getExportLink.useMutation();
 
@@ -195,9 +196,10 @@ export default function AuditLogPage() {
               </SelectTrigger>
               <SelectContent>
                 <SelectItem value={ALL_VALUE}>Tutti gli utenti</SelectItem>
-                {(usersData?.users ?? []).map(u => (
+                {actors.map(u => (
                   <SelectItem key={u.id} value={u.id}>
                     {u.firstName} {u.lastName}
+                    {u.isActive === false && ' (disattivato)'}
                   </SelectItem>
                 ))}
               </SelectContent>

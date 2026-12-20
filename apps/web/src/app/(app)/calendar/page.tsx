@@ -40,7 +40,7 @@ import { PlanningWizard } from './_components/PlanningWizard/PlanningWizard';
 import { SelectPlanningGroupDialog } from './_components/SelectPlanningGroupDialog';
 import { useHolidays } from './_components/useHolidays';
 import { useCalendarViewNavigation } from './useCalendarViewNavigation';
-import { assignBrandColors, expectedDates, isStaleListError, matchesFunctionFilter, resolveBrandColor } from './utils';
+import { assignBrandColors, expectedDates, isStaleListError, keepOffered, matchesFunctionFilter, resolveBrandColor } from './utils';
 
 import type { CalendarEventItem } from './_components/types';
 
@@ -83,7 +83,9 @@ export default function CalendarPage() {
     }
   }, [contextBrandId]); // intentional: only seed brand on context change
 
-  const { data: brandsData } = trpc.brand.list.useQuery({ isActive: true, limit: 100 }, { enabled });
+  // Every brand the filter may offer this season, retired ones with a calendar in it included (#252).
+  const { data: offeredBrands } = trpc.seasonCalendar.filterBrands.useQuery({ seasonId: season?.id ?? '' }, { enabled });
+  const chosenBrandIds = useMemo(() => keepOffered(selectedBrandIds, offeredBrands), [selectedBrandIds, offeredBrands]);
   const { data: functionsData } = trpc.company.function.list.useQuery({ includeInactive: true }, { enabled });
 
   // Unrestricted name lookup — an event's `visibilities` can name a function the current user
@@ -101,10 +103,10 @@ export default function CalendarPage() {
   );
 
   const { data: rawMilestones, isLoading: milestonesLoading, isFetching: milestonesFetching, refetch } = trpc.seasonCalendar.listMilestones.useQuery(
-    { seasonId: season?.id ?? '', brandIds: selectedBrandIds.length > 0 ? selectedBrandIds : [contextBrandId ?? ''] },
+    { seasonId: season?.id ?? '', brandIds: chosenBrandIds },
     // On again for this query (off app-wide in `lib/trpc.tsx`): each event's `dateLocked` is a
     // server snapshot, and a deadline reached while the tab was in the background must lock the drag.
-    { enabled: enabled && selectedBrandIds.length > 0, refetchOnWindowFocus: true }
+    { enabled: enabled && chosenBrandIds.length > 0, refetchOnWindowFocus: true }
   );
   // TS2589: RouterOutputs type is excessively deep — as unknown breaks instantiation before re-narrowing
   const milestones = rawMilestones as unknown as CalendarEventItem[] | undefined;
@@ -278,7 +280,7 @@ export default function CalendarPage() {
 
   const canEditActiveEvent = canUpdate && (!activeEvent?.brandId || activeEvent.brandId === contextBrandId);
 
-  const allBrands = useMemo(() => brandsData?.items ?? [], [brandsData]);
+  const allBrands = useMemo(() => offeredBrands ?? [], [offeredBrands]);
   const multiBrandAvailable = allBrands.length > 1;
   const brandColorMap = useMemo(() => assignBrandColors(allBrands), [allBrands]);
 
@@ -322,7 +324,7 @@ export default function CalendarPage() {
         <Button variant={view === 'day' ? 'default' : 'ghost'} size="sm" className="rounded-none border-0" onClick={() => setView('day')} title="Giorno"><CalendarClock size={14} /></Button>
         <Button variant={view === 'list' ? 'default' : 'ghost'} size="sm" className="rounded-none border-0" onClick={() => setView('list')} title="Lista"><List size={14} /></Button>
       </div>
-      <ExportButton seasonId={season?.id ?? ''} brandIds={selectedBrandIds} view={view} viewDate={viewDay} disabled={!season?.id} />
+      <ExportButton seasonId={season?.id ?? ''} brandIds={chosenBrandIds} view={view} viewDate={viewDay} disabled={!season?.id} />
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
           <Button variant="outline" size="sm" title="Altre azioni"><MoreHorizontal size={14} /></Button>
@@ -385,8 +387,8 @@ export default function CalendarPage() {
       {multiBrandAvailable && (
         <div className="flex items-center gap-1.5 flex-wrap">
           {allBrands.map(b => {
-            const selected = selectedBrandIds.includes(b.id);
-            const isActive = b.id === contextBrandId;
+            const selected = chosenBrandIds.includes(b.id);
+            const isContext = b.id === contextBrandId;
             return (
               <button
                 key={b.id}
@@ -397,7 +399,8 @@ export default function CalendarPage() {
                   selected
                     ? 'border-transparent text-white font-medium'
                     : 'border-border bg-background text-muted-foreground hover:text-foreground',
-                  isActive && selected && 'ring-1 ring-offset-1 ring-primary/40',
+                  isContext && selected && 'ring-1 ring-offset-1 ring-primary/40',
+                  !b.isActive && 'opacity-50',
                 )}
                 style={selected ? { background: resolveBrandColor(b.id, brandColorMap) } : undefined}
               >
@@ -407,6 +410,7 @@ export default function CalendarPage() {
                   style={selected ? undefined : { background: resolveBrandColor(b.id, brandColorMap) }}
                 />
                 {b.name}
+                {!b.isActive && ' (disattivato)'}
               </button>
             );
           })}
