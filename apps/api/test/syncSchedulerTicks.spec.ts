@@ -214,9 +214,11 @@ describe('a sync that returns an error', () => {
       failureRecorded(table);
     });
 
-    it('records a throw before the sync (NAV unreachable)', async () => {
+    // A thrown run is a failed run, as a failed table is: it used to come back as `null`, which the
+    // manual sync answered as "NAV not configured" (#362).
+    it('records a throw before the sync (NAV unreachable) and returns it as a failed run', async () => {
       vi.mocked(getPool).mockRejectedValueOnce(new Error('ECONNREFUSED'));
-      await trigger();
+      expect(await trigger()).toMatchObject({ stats: [], error: 'The sync threw: see the log' });
       failureRecorded(table);
       expect(notifyAdmins).toHaveBeenCalledWith(prisma, expect.objectContaining({ message: 'ECONNREFUSED' }));
     });

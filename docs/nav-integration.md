@@ -389,10 +389,18 @@ analytics replicas, described below.
   (`portafoglio-sync`, `kimo-sync`); `mode` and `navNos` do not apply. The tab's
   manual sync calls `sales.statistics.portafoglio.triggerSync` or
   `sales.statistics.kimo.triggerSync`, which take the same lock and answer
-  `CONFLICT` while a sync runs on any instance. A manual run the scheduler
-  attempted is audited as `PORTAFOGLIO_SYNC_RUN` or `KIMO_SYNC_RUN`
-  (`targetType` `NavSync`): `SUCCESS` with its duration and rows upserted,
-  `FAILURE` when it ended in error or could not run; a run turned away with
+  `CONFLICT` while a sync runs on any instance. They read the NAV configuration
+  first: incomplete, they answer `PRECONDITION_FAILED` (a value that does not
+  decrypt, `BAD_REQUEST`) and start nothing, so no failure is recorded on the
+  state row and no admin is told. A run that failed or threw (NAV unreachable,
+  a query failed) answers `INTERNAL_SERVER_ERROR`; the scheduler has recorded
+  and notified it. A lock that cannot be taken or released answers
+  `PRECONDITION_FAILED`
+  (`Sync portafoglio non disponibile al momento: riprova tra poco`, `KIMO` for
+  the other). The manual run is audited
+  as `PORTAFOGLIO_SYNC_RUN` or `KIMO_SYNC_RUN` (`targetType` `NavSync`):
+  `SUCCESS` with its duration and rows upserted, `FAILURE` when it failed or
+  could not run, the unconfigured refusal included; a run turned away with
   `CONFLICT` leaves no row.
 - **Scope.** The portfolio sync reads the sales documents (header, lines,
   header extension) of the active seasons only, orders and returns (document

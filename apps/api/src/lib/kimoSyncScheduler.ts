@@ -53,6 +53,7 @@ async function _runSync(): Promise<KimoSyncResult | null> {
   if (_isRunning || !_prisma) return null;
 
   _isRunning = true;
+  const startedAt = Date.now();
   const log = navLogger;
   const prisma = _prisma;
   sseStore.pushToAll({ type: 'sync-state', entity: 'kimo', isRunning: true });
@@ -72,7 +73,9 @@ async function _runSync(): Promise<KimoSyncResult | null> {
     log.error({ err }, 'Kimo sync scheduler: sync failed');
     await recordReplicaFailure(prisma, KIMO_STATE_TABLE, log);
     await notifyFailure(prisma, log, err);
-    return null;
+    // A thrown run (NAV unreachable, a query failed) is a failed run, as a failed table is (#362). Its
+    // cause stays in the log and the admins' notice: the result carries a fixed text.
+    return { stats: [], totalDurationMs: Date.now() - startedAt, error: 'The sync threw: see the log' };
   } finally {
     _isRunning = false;
     sseStore.pushToAll({ type: 'sync-state', entity: 'kimo', isRunning: false });
@@ -85,8 +88,9 @@ async function _runSync(): Promise<KimoSyncResult | null> {
  * Triggers an immediate KIMO sync run, under the same lock as the scheduled one, so a manual
  * run never overlaps a run on another instance (#107). The caller runs it through the NAV pool gate.
  *
- * @returns Sync result; `'busy'` if a sync holds the lock, here or on another instance; `null` if
- *   NAV is not configured, the sync threw, or its lock could not be taken or released.
+ * @returns Sync result, with `error` when the run failed or threw; `'busy'` if a sync holds the lock,
+ *   here or on another instance; `null` if the scheduler is not registered or its lock could not be
+ *   taken or released. The caller checks the NAV configuration first (#362).
  */
 export async function triggerKimoSyncNow(): Promise<KimoSyncResult | null | 'busy'> {
   return _prisma ? runManually(_prisma, 'kimo-sync', _runSync) : null;

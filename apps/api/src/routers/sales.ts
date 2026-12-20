@@ -34,7 +34,7 @@ import {
   triggerKimoSyncNow,
   isKimoSyncRunning,
 } from '../lib/kimoSyncScheduler';
-import { onNavPool } from '../lib/navConfig';
+import { onNavPool, readNavConfig } from '../lib/navConfig';
 import { nextRunAt, readReplicaAttempt } from '../lib/navSyncCadence';
 import { requirePermission } from '../lib/permissions';
 import {
@@ -180,9 +180,9 @@ const REPLICA_STATE_TABLE = { portafoglio: PORTAFOGLIO_STATE_TABLE, kimo: KIMO_S
 
 /**
  * The audit row of a manual replica sync, as `NAV_SYNC_RUN` records the master-data sync: its duration
- * and the rows it wrote, FAILURE when it ended in error. `null` is a run the scheduler attempted and
- * could not carry out (NAV not configured, the sync threw, its lock unavailable): FAILURE, no figures.
- * A sync turned away as busy leaves no row.
+ * and the rows it wrote, FAILURE when it failed or threw. `null` is a sync that could not run (the NAV
+ * configuration refused, the scheduler lock unavailable, the scheduler not registered): FAILURE, no
+ * figures. A sync turned away as busy leaves no row.
  */
 function logReplicaSyncRun(
   ctx: AuditContext,
@@ -198,6 +198,53 @@ function logReplicaSyncRun(
       upserted: run?.stats.reduce((sum, t) => sum + t.rowsUpserted, 0),
     },
   });
+}
+
+/** What each manual replica sync is audited as, starts, and calls itself in its answers. */
+const MANUAL_SYNC = {
+  portafoglio: { action: 'PORTAFOGLIO_SYNC_RUN', trigger: () => triggerPortafoglioSyncNow(), label: 'portafoglio' },
+  kimo: { action: 'KIMO_SYNC_RUN', trigger: () => triggerKimoSyncNow(), label: 'KIMO' },
+} as const;
+
+/**
+ * A manual replica sync, each case answered for what it is (#362). The NAV configuration is read
+ * first (`readNavConfig`): incomplete → PRECONDITION_FAILED, a value that does not decrypt →
+ * BAD_REQUEST, before any run, so no replica failure is recorded and no admin is told. A sync running
+ * → CONFLICT; a run that failed or threw → INTERNAL_SERVER_ERROR; the scheduler lock unavailable →
+ * PRECONDITION_FAILED (#107). All through the NAV pool gate, the run under the scheduled sync's lock,
+ * so it is busy while a sync runs here or on another instance. Audited by `logReplicaSyncRun`; the
+ * configuration refusal as a FAILURE with no figures.
+ */
+async function runManualReplicaSync<R extends PortafoglioSyncResult | KimoSyncResult>(
+  ctx: AuditContext & { prisma: PrismaClient },
+  { action, trigger, label }: {
+    action: (typeof MANUAL_SYNC)[keyof typeof MANUAL_SYNC]['action'];
+    trigger: () => Promise<R | null | 'busy'>;
+    label: string;
+  }
+): Promise<R> {
+  const result = await onNavPool(async () => {
+    await readNavConfig(ctx.prisma).catch(async (err: unknown) => {
+      await logReplicaSyncRun(ctx, action, null);
+      throw err;
+    });
+    return trigger();
+  });
+
+  if (result === 'busy') {
+    throw new TRPCError({ code: 'CONFLICT', message: `Sync ${label} già in corso — attendere il completamento` });
+  }
+  await logReplicaSyncRun(ctx, action, result);
+  // The scheduler lock could not be taken or released (logged by `runManually`), or the scheduler is
+  // not registered: a handled refusal, not a bare 500, and not "not configured" (#107, #362).
+  if (!result) {
+    throw new TRPCError({ code: 'PRECONDITION_FAILED', message: `Sync ${label} non disponibile al momento: riprova tra poco` });
+  }
+  // A failed run has been logged by the scheduler and told to the admins; the caller only needs to know.
+  if (result.error) {
+    throw new TRPCError({ code: 'INTERNAL_SERVER_ERROR', message: `Sync ${label} non riuscito` });
+  }
+  return result;
 }
 
 /**
@@ -262,7 +309,7 @@ const portafoglioRouter = router({
     }),
 
   /**
-   * Triggers an immediate NAV→PG portafoglio sync; returns conflict error if a sync is already running.
+   * Triggers an immediate NAV→PG portafoglio sync (`runManualReplicaSync`).
    *
    * @auth {sales:sync} — only admin holds it: it starts a NAV replica, not a read
    * @input {none}
@@ -272,29 +319,7 @@ const portafoglioRouter = router({
     .use(requirePermission('sales:sync'))
     .mutation(async ({ ctx }) => {
       ctx.logger.info('sales.statistics.portafoglio.triggerSync: manual request');
-      // Through the NAV pool gate, then under the scheduled sync's lock: busy while a sync runs here or
-      // on another instance.
-      const result = await onNavPool(triggerPortafoglioSyncNow);
-
-      if (result === 'busy') {
-        throw new TRPCError({
-          code: 'CONFLICT',
-          message: 'Sync già in corso — attendere il completamento',
-        });
-      }
-      await logReplicaSyncRun(ctx, 'PORTAFOGLIO_SYNC_RUN', result);
-      if (!result) {
-        throw new TRPCError({
-          code: 'PRECONDITION_FAILED',
-          message: 'NAV non configurato o sync non disponibile',
-        });
-      }
-      // The scheduler has logged it and told the admins; the caller only needs to know it failed.
-      if (result.error) {
-        throw new TRPCError({ code: 'INTERNAL_SERVER_ERROR', message: 'Sync portafoglio non riuscito' });
-      }
-
-      return result;
+      return runManualReplicaSync(ctx, MANUAL_SYNC.portafoglio);
     }),
 
   /**
@@ -420,7 +445,7 @@ const kimoRouter = router({
     .query(({ ctx }) => replicaSyncState(ctx.prisma, 'kimo', isKimoSyncRunning())),
 
   /**
-   * Triggers an immediate NAV→PG KIMO sync; returns conflict error if already running.
+   * Triggers an immediate NAV→PG KIMO sync (`runManualReplicaSync`).
    *
    * @auth {sales:sync} — only admin holds it: it starts a NAV replica, not a read
    * @input {none}
@@ -430,29 +455,7 @@ const kimoRouter = router({
     .use(requirePermission('sales:sync'))
     .mutation(async ({ ctx }) => {
       ctx.logger.info('sales.statistics.kimo.triggerSync: manual request');
-      // Through the NAV pool gate, then under the scheduled sync's lock: busy while a sync runs here or
-      // on another instance.
-      const result = await onNavPool(triggerKimoSyncNow);
-
-      if (result === 'busy') {
-        throw new TRPCError({
-          code: 'CONFLICT',
-          message: 'Sync KIMO già in corso — attendere il completamento',
-        });
-      }
-      await logReplicaSyncRun(ctx, 'KIMO_SYNC_RUN', result);
-      if (!result) {
-        throw new TRPCError({
-          code: 'PRECONDITION_FAILED',
-          message: 'NAV non configurato o sync non disponibile',
-        });
-      }
-      // The scheduler has logged it and told the admins; the caller only needs to know it failed.
-      if (result.error) {
-        throw new TRPCError({ code: 'INTERNAL_SERVER_ERROR', message: 'Sync KIMO non riuscito' });
-      }
-
-      return result;
+      return runManualReplicaSync(ctx, MANUAL_SYNC.kimo);
     }),
 
   /**

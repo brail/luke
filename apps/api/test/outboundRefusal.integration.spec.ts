@@ -254,7 +254,7 @@ describe('nav', () => {
     registerKimoSyncScheduler(fastify, prisma);
     try {
       allowOnly();
-      expect((await settle(triggerKimoSyncNow())).value).toBeNull();
+      expect((await settle(triggerKimoSyncNow())).value).toMatchObject({ error: expect.any(String) });
       expect(listener.accepted()).toBe(0);
       expect(await prisma.navPfSyncState.findFirst({ where: { failedAt: { not: null } } })).not.toBeNull();
       expect(await prisma.notification.count({ where: { title: 'KIMO sync fallito' } })).toBeGreaterThan(0);

@@ -64,12 +64,6 @@ const defaultConfig: Partial<NavSyncFilter> = {
   intervalMinutes: 5,
 };
 
-const syncDisabledConfig: Partial<NavSyncFilter> = {
-  entity: 'portafoglio',
-  autoSyncEnabled: false,
-  intervalMinutes: 5,
-};
-
 // ─── Tests ────────────────────────────────────────────────────────────────────
 
 describe('portafoglioSyncScheduler', () => {
@@ -123,25 +117,6 @@ describe('portafoglioSyncScheduler', () => {
       // `runAllTimersAsync` isn't usable: the tick is a recurring setInterval,
       // and "run all timers" on a timer that re-arms itself never terminates.
       await vi.advanceTimersByTimeAsync(5 * 60 * 1000 + 1000); // 5 min + 1 sec
-    });
-
-    it('should not trigger sync when config is disabled', async () => {
-      (mockPrisma.navSyncFilter.findUnique as any).mockResolvedValue(syncDisabledConfig);
-
-      registerPortafoglioSyncScheduler(mockFastify, mockPrisma);
-
-      const onReadyCall = (mockFastify.addHook as any).mock.calls.find(
-        (call: any[]) => call[0] === 'onReady'
-      );
-      const onReadyHandler = onReadyCall[1];
-
-      await onReadyHandler();
-
-      // Try to trigger manually
-      const result = await triggerPortafoglioSyncNow();
-
-      // Should return null when sync not configured or already running
-      expect(result).toBeNull();
     });
 
     it('should not trigger sync when not enough time has elapsed', async () => {
@@ -253,8 +228,8 @@ describe('portafoglioSyncScheduler', () => {
 
       const result = await triggerPortafoglioSyncNow();
 
-      // Might be null if not configured, but shouldn't error
-      expect(result === null || typeof result === 'object').toBe(true);
+      // This mock stores no NAV connection: a failed run, never a throw nor `null` (#362).
+      expect(result).toMatchObject({ stats: [], error: 'The sync threw: see the log' });
     });
   });
 
