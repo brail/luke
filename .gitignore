@@ -36,6 +36,9 @@ node_modules/
 
 # Build outputs
 .next/
+# Rewritten by `next dev`, `next build` and `next typegen`; the web typecheck generates it (#358,
+# Next.js: "Add it to .gitignore").
+apps/web/next-env.d.ts
 # Written by `next dev` when it detects an AI coding agent; agent instructions live in the root
 # AGENTS.md and CLAUDE.md.
 apps/web/AGENTS.md

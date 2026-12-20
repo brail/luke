@@ -30,6 +30,10 @@
       "env": ["INTERNAL_API_URL", "NEXT_PUBLIC_*"],
       "passThroughEnv": ["NEXTAUTH_SECRET", "NEXT_TELEMETRY_DISABLED", "NODE_OPTIONS"]
     },
+    "@luke/web#typecheck:test": {
+      "dependsOn": ["^build", "typecheck"],
+      "cache": true
+    },
     "@luke/web#dev": {
       "dependsOn": ["^build"],
       "cache": false,

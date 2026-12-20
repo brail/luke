@@ -18,6 +18,9 @@
   },
   "include": [
     "next-env.d.ts",
+    // The generated route types, as the production config reads them: without them `Route` is any
+    // string here and a test's `<Link href>` goes unchecked (#358).
+    ".next/types/**/*.ts",
     "src/**/*",
     "tests/**/*",
     "vitest.config.mts",
@@ -25,5 +28,5 @@
     "vitest.browser.timezone.config.mts",
     "playwright.config.ts"
   ],
-  "exclude": ["node_modules", ".next"]
+  "exclude": ["node_modules"]
 }

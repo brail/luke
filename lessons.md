@@ -44,25 +44,22 @@ push shouldn't also cost tokens there.
 
 ## TypeScript & Next.js
 
-### Typed routes: refresh the local route types, never cast a route that exists
+### Typed routes: the typecheck generates the route types, never cast a route that exists
 
 With `typedRoutes: true`, `Link`, `redirect()` and the router accept only routes
-in the generated manifest (`.next/types`). CI's `tsc` never sees it — `next
-build` enforces it (`ci.yml`, "Build (web)"). Locally, `tsc` reads whatever the
-last build or `next typegen` wrote: a page added since is unknown, a deleted one
-still resolves. Run `pnpm --filter @luke/web exec next typegen` and restore
-`apps/web/next-env.d.ts` (it rewrites the import paths; never commit that)
-instead of casting. Six `as any` casts on sidebar links existed only to dodge a
-stale manifest, and would have let a misspelt route through (removed
-2026-10-04). `as Route` stays for a string no manifest can know, such as a path
-built at runtime; `as any` never.
-
-Restoring `next-env.d.ts` points `tsc` back at `.next/dev/types`, which only `next
-dev` refreshes. After a layout is added, the `.next/types` that `typegen` just
-wrote declares routes the stale dev types lack, and `tsc` fails on
-`.next/types/validator.ts` (`Route` not assignable to `LayoutRoutes`) — the
-pre-push typecheck blocked G1g on this (2026-11-08). In a worktree where dev does
-not run, delete `apps/web/.next/types` once the check is done.
+in the generated manifest (`.next/types`). Both web typechecks run `next typegen`
+first (#358), so `tsc` checks the routes as they are now, locally and in CI;
+`apps/web/next-env.d.ts` is generated and gitignored, never committed. Turbo runs
+web `typecheck:test` after `typecheck` so the two `typegen` runs never write at
+once (`turbo.json`). `src/lib/__tests__/typedRoutes.types.ts` fails the check if
+the routes were not generated. Both scripts refuse while `pnpm dev` runs
+(`scripts/assert-no-dev.sh`): dev points `next-env.d.ts` at `.next/dev/types`,
+and while it runs an older `.next/types` can still disagree with it in the editor
+(`Route` not assignable to `LayoutRoutes` in `.next/types/validator.ts`, G1g,
+2026-11-08) — rerun the web typecheck with dev stopped. Before, `tsc` read whatever `.next` held — nothing
+in CI, a stale or stub manifest locally — and six `as any` casts on sidebar links
+existed only to dodge a stale manifest (removed 2026-10-04). `as Route` stays for
+a string no manifest can know, such as a path built at runtime; `as any` never.
 
 ### Bare `crypto.randomUUID()` in a client component — enforced by ESLint `@luke/no-bare-client-random-uuid` (error, `apps/web/src/**`). See `lessons-archive.md`.
 
