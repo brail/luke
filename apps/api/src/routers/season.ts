@@ -18,11 +18,15 @@ import {
 import type { Prisma } from '@luke/db';
 
 import { logAudit } from '../lib/auditLog';
+import { keysetPage, type KeysetOrder } from '../lib/keysetCursor';
 import { requirePermission } from '../lib/permissions';
 import { withRateLimit } from '../lib/ratelimit';
 import { router, protectedProcedure } from '../lib/trpc';
 import { assertUnreferenced, deleteUnreferenced, previewPurge, purge } from '../services/catalogDelete.service';
 
+
+/** The season list's sort: by code, unique by itself. */
+const SEASON_ORDER: KeysetOrder = [{ field: 'code', direction: 'asc', kind: 'string' }];
 
 const SEASON_SELECT = {
   id: true,
@@ -45,33 +49,23 @@ export const seasonRouter = router({
    */
   list: protectedProcedure
     .use(requirePermission('seasons:read'))
-    .input(SeasonListInputSchema.optional())
+    .input(SeasonListInputSchema.prefault({}))
     .query(async ({ ctx, input }) => {
-      const cursor = input?.cursor;
-      const limit = input?.limit ?? 50;
-
       const where: Prisma.SeasonWhereInput = {};
-      if (input?.isActive !== undefined) where.isActive = input.isActive;
-      if (input?.search) {
+      if (input.isActive !== undefined) where.isActive = input.isActive;
+      if (input.search) {
         where.OR = [
           { code: { contains: input.search, mode: 'insensitive' } },
           { name: { contains: input.search, mode: 'insensitive' } },
         ];
       }
 
-      const items = await ctx.prisma.season.findMany({
+      return keysetPage(
+        SEASON_ORDER,
+        input,
         where,
-        take: limit + 1,
-        cursor: cursor ? { id: cursor } : undefined,
-        orderBy: [{ code: 'asc' }, { id: 'asc' }],
-        select: SEASON_SELECT,
-      });
-
-      const hasMore = items.length > limit;
-      const results = hasMore ? items.slice(0, limit) : items;
-      const nextCursor = hasMore ? results[results.length - 1].id : null;
-
-      return { items: results, nextCursor, hasMore: !!nextCursor };
+        q => ctx.prisma.season.findMany({ ...q, select: SEASON_SELECT }),
+      );
     }),
 
   /**

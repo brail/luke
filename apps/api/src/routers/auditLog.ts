@@ -15,9 +15,10 @@ import {
   type Permission,
 } from '@luke/core';
 
+import { APPROVED_USER_WHERE } from '../lib/approvedUsers';
 import { auditActorName, auditSubjectOf, buildAuditLogWhere, maskAuditAddresses, resolveAuditSubjects } from '../lib/auditLog';
 import { can, requirePermission } from '../lib/permissions';
-import { PERSON_REFERENCE_SELECT } from '../lib/personReference';
+import { PERSON_REFERENCE_ORDER, PERSON_REFERENCE_SELECT } from '../lib/personReference';
 import { router, protectedProcedure } from '../lib/trpc';
 import { getUserTimeZone } from '../lib/userTimeZone';
 import {
@@ -128,6 +129,34 @@ export const auditLogRouter = router({
     }),
 
   /**
+   * The actors the audit log's filter offers (#252), a record-based list (CLAUDE.md, soft delete
+   * pattern): every approved user (`APPROVED_USER_WHERE`) and every user who acted in the log,
+   * retired ones too. Person references; `isActive` marks the retired ones only for a caller who also
+   * holds `users:read` (account status, as the addresses of `list`), `null` otherwise. A deleted user
+   * is gone (their rows keep a null actor).
+   *
+   * @auth {audit:read_all}
+   * @output {{ id, username, firstName, lastName, isActive: boolean | null }[]} — by last name, first name, id.
+   */
+  actorOptions: protectedProcedure
+    .use(requirePermission('audit:read_all'))
+    .query(async ({ ctx }) => {
+      // Past actors outside the approved users first, then one sorted read: inside an OR with the
+      // approved filter, the `some` would read every audit row's actor on each call.
+      const pastActors = await ctx.prisma.user.findMany({
+        where: { NOT: APPROVED_USER_WHERE, auditLogs: { some: {} } },
+        select: { id: true },
+      });
+      const actors = await ctx.prisma.user.findMany({
+        where: { OR: [APPROVED_USER_WHERE, { id: { in: pastActors.map(a => a.id) } }] },
+        select: { ...PERSON_REFERENCE_SELECT, isActive: true },
+        orderBy: PERSON_REFERENCE_ORDER,
+      });
+      const withStatus = can(ctx, 'users:read');
+      return actors.map(a => ({ ...a, isActive: withStatus ? a.isActive : null }));
+    }),
+
+  /**
    * Paginated list of the full audit trail, filterable by actor/action/entity/result/date.
    *
    * @auth {audit:read_all}
@@ -146,7 +175,8 @@ export const auditLogRouter = router({
       const [items, total] = await Promise.all([
         ctx.prisma.auditLog.findMany({
           where,
-          orderBy: { createdAt: 'desc' },
+          // `id` breaks ties: rows of one millisecond keep one order across the offset pages.
+          orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
           skip: (input.page - 1) * input.limit,
           take: input.limit,
           include: { actor: { select: { firstName: true, lastName: true, username: true, email: true } } },

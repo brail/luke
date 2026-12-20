@@ -11,6 +11,7 @@ import type { LockedFields, Role } from '@luke/core';
 import { invalidateRbacCache } from '@luke/core/server';
 import { Prisma } from '@luke/db';
 
+import { APPROVED_USER_WHERE } from '../lib/approvedUsers';
 import { logAudit } from '../lib/auditLog';
 import { withAuditLog } from '../lib/auditMiddleware';
 import { getConfigOrDefault } from '../lib/configManager';
@@ -21,6 +22,7 @@ import { acquireLastAdminLock, assertNotLastAdminWithSettingsAccess } from '../l
 import { createNotification } from '../lib/notifications';
 import { hashPassword } from '../lib/password';
 import { can, logAccessDenied, requirePermission } from '../lib/permissions';
+import { PERSON_REFERENCE_ORDER, PERSON_REFERENCE_SELECT } from '../lib/personReference';
 import { getOnlineUserIds, updatePresence } from '../lib/presenceStore';
 import { withRateLimit } from '../lib/ratelimit';
 import { revokingTransaction } from '../lib/sessionRevocation';
@@ -50,8 +52,8 @@ export const usersCoreRouter = router({
     .input(
       z
         .object({
-          page: z.number().min(1).default(1),
-          limit: z.number().min(1).max(100).default(10),
+          page: z.number().int().min(1).default(1),
+          limit: z.number().int().min(1).max(100).default(10),
           search: z.string().optional(),
           role: z.enum(Roles).optional(),
           sortBy: z
@@ -137,7 +139,8 @@ export const usersCoreRouter = router({
           const providerA = resolveEffectiveProvider(a.identities);
           const providerB = resolveEffectiveProvider(b.identities);
           const comparison = providerA.localeCompare(providerB);
-          return sortOrder === 'asc' ? comparison : -comparison;
+          // `id` breaks ties, as in the database sort below: the pages hold one order.
+          return (sortOrder === 'asc' ? comparison : -comparison) || a.id.localeCompare(b.id);
         });
         total = all.length;
         users = all.slice(skip, skip + limit);
@@ -150,10 +153,11 @@ export const usersCoreRouter = router({
             select: selectFields,
             // `lastLoginAt` is nullable and Postgres sorts NULLs first on DESC, which would
             // put every never-logged-in account above the most recently active ones.
-            orderBy:
-              sortBy === 'lastLoginAt'
-                ? { lastLoginAt: { sort: sortOrder, nulls: 'last' } }
-                : { [sortBy]: sortOrder },
+            // `id` breaks ties: users sharing the sort value keep one order across the offset pages.
+            orderBy: [
+              sortBy === 'lastLoginAt' ? { lastLoginAt: { sort: sortOrder, nulls: 'last' } } : { [sortBy]: sortOrder },
+              { id: 'asc' },
+            ],
           }),
           ctx.prisma.user.count({ where }),
         ]);
@@ -171,6 +175,24 @@ export const usersCoreRouter = router({
         totalPages: Math.ceil(total / limit),
       };
     }),
+
+  /**
+   * The users a picker offers — the team member picker (#252): every approved user
+   * (`APPROVED_USER_WHERE`) as a person reference, the whole set, no paging. The audit log's actor
+   * filter, which also keeps past actors, reads `auditLog.actorOptions`.
+   *
+   * @auth {users:read}
+   * @output {{ id, username, firstName, lastName }[]} — by last name, first name, id.
+   */
+  listOptions: protectedProcedure
+    .use(requirePermission('users:read'))
+    .query(({ ctx }) =>
+      ctx.prisma.user.findMany({
+        where: APPROVED_USER_WHERE,
+        select: PERSON_REFERENCE_SELECT,
+        orderBy: PERSON_REFERENCE_ORDER,
+      }),
+    ),
 
   /**
    * Creates a new user with a local identity and hashed password within a transaction.

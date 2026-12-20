@@ -7,6 +7,7 @@ import { z } from 'zod';
 import { typedConfirmation } from './confirmation.js';
 import { WallTimeSchema } from './dates.js';
 import { intInRange } from './number.js';
+import { listLimit, ListCursorSchema } from './pagination.js';
 
 /** Confirmation phrase the restore dialog makes the admin type. */
 export const BACKUP_RESTORE_CONFIRM_PHRASE = 'RIPRISTINA';
@@ -40,8 +41,8 @@ export const BackupCreateInputSchema = z.object({
 
 /** Input schema for listing backups with cursor pagination. */
 export const BackupListInputSchema = z.object({
-  cursor: z.uuid().optional(),
-  limit: z.number().min(1).max(100).default(50),
+  cursor: ListCursorSchema.optional(),
+  limit: listLimit(100, 50),
 });
 
 /** Schema for identifying a single backup by UUID. */

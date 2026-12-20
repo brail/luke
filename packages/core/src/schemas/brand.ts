@@ -8,6 +8,7 @@ import { z } from 'zod';
 import { partialWithoutDefaults } from '../utils/zod.js';
 
 import { HardDeleteConfirmSchema } from './confirmation.js';
+import { listLimit, ListCursorSchema } from './pagination.js';
 
 /** Input schema for creating a brand. Code must be alphanumeric with `_` and `-`, max 20 chars. */
 export const BrandInputSchema = z.object({
@@ -90,11 +91,11 @@ export const BrandListInputSchema = z.object({
   /** Search term for name or code */
   search: z.string().optional(),
 
-  /** Cursor for pagination (brand UUID) */
-  cursor: z.uuid().optional(),
+  /** Cursor for the next page: the `nextCursor` of the previous one */
+  cursor: ListCursorSchema.optional(),
 
   /** Result limit per page (1-100, default 50) */
-  limit: z.number().min(1).max(100).default(50),
+  limit: listLimit(100, 50),
 });
 
 /** Input schema for partially updating a brand. Relaxes the code regex to allow NAV codes with spaces. */

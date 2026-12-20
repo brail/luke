@@ -39,6 +39,7 @@ export * from './schemas/dates.js';
 export * from './schemas/password.js';
 export * from './schemas/google.js';
 export * from './schemas/url.js';
+export * from './schemas/pagination.js';
 
 // Re-export RBAC
 export * from './rbac.js';

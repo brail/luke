@@ -23,10 +23,17 @@ import { Prisma, type PrismaClient, type Vendor } from '@luke/db';
 import { logAudit } from '../lib/auditLog';
 import { FOREIGN_KEYS, isForeignKeyViolation, isRecordNotFound, toErrorCode, toErrorMessage } from '../lib/error';
 import { withIdempotency } from '../lib/idempotencyTrpc';
+import { keysetPage, type KeysetOrder } from '../lib/keysetCursor';
 import { requirePermission } from '../lib/permissions';
 import { withRateLimit } from '../lib/ratelimit';
 import { router, protectedProcedure } from '../lib/trpc';
 
+
+/** The vendor list's sort: by name, id as the tie-breaker between namesakes. */
+const VENDOR_ORDER: KeysetOrder = [
+  { field: 'name', direction: 'asc', kind: 'string' },
+  { field: 'id', direction: 'asc', kind: 'id' },
+];
 
 const VENDOR_SELECT = {
   id: true,
@@ -85,7 +92,7 @@ async function lockVendor(tx: Prisma.TransactionClient, id: string): Promise<Pic
 
 export const vendorsRouter = router({
   /**
-   * Lists vendors with optional search and cursor-based pagination; defaults to active-only (pass includeInactive for all).
+   * Lists vendors with optional search, keyset paged; active only unless `isActive: false`, which lists the inactive ones.
    *
    * @auth {vendors:read}
    * @input {VendorListInputSchema} — optional: isActive, search, limit, cursor.
@@ -93,34 +100,24 @@ export const vendorsRouter = router({
    */
   list: protectedProcedure
     .use(requirePermission('vendors:read'))
-    .input(VendorListInputSchema.optional())
+    .input(VendorListInputSchema.prefault({}))
     .query(async ({ ctx, input }) => {
-      const cursor = input?.cursor;
-      const limit = input?.limit ?? 100;
-
       const where: Prisma.VendorWhereInput = {};
-      if (typeof input?.isActive === 'boolean') where.isActive = input.isActive;
+      if (typeof input.isActive === 'boolean') where.isActive = input.isActive;
       else where.isActive = true;
-      if (input?.search) {
+      if (input.search) {
         where.OR = [
           { name: { contains: input.search, mode: 'insensitive' } },
           { nickname: { contains: input.search, mode: 'insensitive' } },
         ];
       }
 
-      const items = await ctx.prisma.vendor.findMany({
+      return keysetPage(
+        VENDOR_ORDER,
+        input,
         where,
-        take: limit + 1,
-        cursor: cursor ? { id: cursor } : undefined,
-        orderBy: { name: 'asc' },
-        select: VENDOR_SELECT,
-      });
-
-      const hasMore = items.length > limit;
-      const results = hasMore ? items.slice(0, limit) : items;
-      const nextCursor = hasMore ? results[results.length - 1].id : null;
-
-      return { items: results, nextCursor, hasMore: !!nextCursor };
+        q => ctx.prisma.vendor.findMany({ ...q, select: VENDOR_SELECT }),
+      );
     }),
 
   /**

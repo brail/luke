@@ -58,6 +58,7 @@ import { RestoreFailedError, toErrorCode } from '../lib/error';
 import { withIdempotency } from '../lib/idempotencyTrpc';
 import { writesSettled } from '../lib/inFlightWrites';
 import { instanceRole } from '../lib/instanceRole';
+import { keysetPage, type KeysetOrder } from '../lib/keysetCursor';
 import {
   forceLogoutNonAdmins,
   holdRestoreLockdown,
@@ -76,6 +77,12 @@ import { getStorageProvider } from '../storage';
 import { signExportToken } from '../utils/downloadToken';
 
 import type { RestorePhase, RestoreState, RestoreTailResult, StagedRestore } from '../lib/backup/restorePipeline';
+
+/** The backup list's sort: newest first, id as the tie-breaker. */
+const BACKUP_ORDER: KeysetOrder = [
+  { field: 'createdAt', direction: 'desc', kind: 'date' },
+  { field: 'id', direction: 'desc', kind: 'id' },
+];
 
 const BACKUP_SELECT = {
   id: true,
@@ -257,28 +264,20 @@ export const backupRouter = router({
    *
    * @auth {maintenance:read}
    * @input Optional `{ limit?, cursor? }` — defaults to 50 items, no cursor (first page).
-   * @output `{ items: BackupRecord[], nextCursor?: string }` — serialized records (BigInt sizes as
-   * strings) plus a cursor for the next page when more exist.
+   * @output `{ items: BackupRecord[], nextCursor: string | null, hasMore: boolean }` — serialized
+   * records (BigInt sizes as strings), keyset paged (`keysetPage`).
    */
   list: protectedProcedure
     .use(requirePermission('maintenance:read'))
-    .input(BackupListInputSchema.optional())
+    .input(BackupListInputSchema.prefault({}))
     .query(async ({ ctx, input }) => {
-      const limit = input?.limit ?? 50;
-      const items = await ctx.prisma.backupRecord.findMany({
-        select: BACKUP_SELECT,
-        orderBy: { createdAt: 'desc' },
-        take: limit + 1,
-        ...(input?.cursor ? { cursor: { id: input.cursor }, skip: 1 } : {}),
-      });
-
-      const hasMore = items.length > limit;
-      const results = hasMore ? items.slice(0, limit) : items;
-
-      return {
-        items: results.map(serializeRecord),
-        nextCursor: hasMore ? results[results.length - 1]?.id : undefined,
-      };
+      const page = await keysetPage(
+        BACKUP_ORDER,
+        input,
+        {},
+        q => ctx.prisma.backupRecord.findMany({ ...q, select: BACKUP_SELECT }),
+      );
+      return { ...page, items: page.items.map(serializeRecord) };
     }),
 
   /**

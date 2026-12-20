@@ -9,6 +9,7 @@ import { partialWithoutDefaults } from '../utils/zod.js';
 
 import { HardDeleteConfirmSchema } from './confirmation.js';
 import { intInRange } from './number.js';
+import { listLimit, ListCursorSchema } from './pagination.js';
 
 /** The largest minimum order quantity a vendor can record, in pairs. */
 const VENDOR_MOQ_MAX = 100_000;
@@ -62,8 +63,8 @@ export const VendorUpdateInputSchema = z.object({
 export const VendorListInputSchema = z.object({
   search: z.string().optional(),
   isActive: z.boolean().optional(),
-  cursor: z.uuid().optional(),
-  limit: z.number().min(1).max(100).default(100),
+  cursor: ListCursorSchema.optional(),
+  limit: listLimit(100, 100),
 });
 
 /** Full vendor record as returned by the API. */

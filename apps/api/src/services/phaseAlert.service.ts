@@ -821,18 +821,18 @@ export async function computeCriticalityForLayout(
 
 /**
  * Saturation heatmap data (Phase 6.1): counts rows per criticality band, grouped by brand and
- * product category, across every brand's collection layout for the given season. Brands with no
- * layout yet are skipped.
+ * product category, across the collection layouts of `brandIds` (null: every brand) for the given
+ * season. Brands with no layout yet are skipped.
  */
 export async function computeSaturationHeatmap(
   seasonId: string,
-  brandIds: string[],
+  brandIds: string[] | null,
   now: Date,
   prisma: PrismaClient
 ) {
   const [layouts, alert] = await Promise.all([
     prisma.collectionLayout.findMany({
-      where: { seasonId, brandId: { in: brandIds } },
+      where: { seasonId, ...(brandIds === null ? {} : { brandId: { in: brandIds } }) },
       select: { id: true, brandId: true },
     }),
     resolveAlertContext(prisma),

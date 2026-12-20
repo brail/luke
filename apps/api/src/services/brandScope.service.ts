@@ -187,6 +187,20 @@ export async function filterAllowedBrandIds(
   return requestedBrandIds.filter(id => allowed.includes(id));
 }
 
+/**
+ * The brands a record-based filter offers (#252; CLAUDE.md, soft delete pattern): the accessible
+ * active brands, and the accessible retired ones `hasRecords` still finds, told apart by `isActive`.
+ * The whole set, by name: a filter never stops at a page.
+ */
+export async function listFilterBrands(ctx: BrandScopeCtx, hasRecords: Prisma.BrandWhereInput) {
+  const allowed = await allowedBrandIds(ctx);
+  return ctx.prisma.brand.findMany({
+    where: { ...(allowed === null ? {} : { id: { in: allowed } }), OR: [{ isActive: true }, hasRecords] },
+    select: { id: true, code: true, name: true, isActive: true },
+    orderBy: [{ name: 'asc' }, { id: 'asc' }],
+  });
+}
+
 // ─── Per-resource resolvers ─────────────────────────────────────────────────────
 //
 // Each one resolves the `brandId` starting from the resource's id, verifies

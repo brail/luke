@@ -2,29 +2,36 @@ import { randomUUID } from 'crypto';
 
 import { z } from 'zod';
 
-import { CALENDAR_EVENT_KEYS, CalendarInstantSchema, CATEGORY_LEVEL_EVENT_KEY, notificationCategoryEnum } from '@luke/core';
+import { CALENDAR_EVENT_KEYS, CATEGORY_LEVEL_EVENT_KEY, ListCursorSchema, notificationCategoryEnum } from '@luke/core';
+import type { Prisma } from '@luke/db';
 
 import { SessionEndedError } from '../lib/error';
+import { keysetPage, type KeysetOrder } from '../lib/keysetCursor';
 import { pingRecipients, preferencesOf, receives } from '../lib/notifications';
 import { sseStore } from '../lib/sseStore';
 import { selfProcedure, router } from '../lib/trpc';
 
 const CATEGORIES = notificationCategoryEnum.options;
 
+/** The notification list's sort: newest first, id as the tie-breaker within a millisecond. */
+const NOTIFICATION_ORDER: KeysetOrder = [
+  { field: 'createdAt', direction: 'desc', kind: 'date' },
+  { field: 'id', direction: 'desc', kind: 'id' },
+];
+
 export const notificationsRouter = router({
   /**
-   * Lists notifications for the current user with cursor-based pagination.
+   * Lists notifications for the current user, newest first, keyset paged (`keysetPage`).
    *
    * @auth {authenticated}
    * @input {{ limit?: number, cursor?: string, unreadOnly?: boolean, includeArchived?: boolean, category?: notificationCategoryEnum }}
-   * @output {{ items: Notification[], nextCursor: string | null }}
+   * @output {{ items: Notification[], nextCursor: string | null, hasMore: boolean }}
    */
   list: selfProcedure
     .input(
       z.object({
         limit: z.number().int().min(1).max(50).default(20),
-        // The last item's `createdAt`, sent back: an instant, refused before it reaches the query.
-        cursor: CalendarInstantSchema.optional(),
+        cursor: ListCursorSchema.optional(),
         unreadOnly: z.boolean().optional(),
         includeArchived: z.boolean().optional(),
         category: notificationCategoryEnum.optional(),
@@ -32,36 +39,29 @@ export const notificationsRouter = router({
     )
     .query(async ({ ctx, input }) => {
       const { limit, cursor, unreadOnly, includeArchived, category } = input;
-      const userId = ctx.session.user.id;
+      const where: Prisma.NotificationWhereInput = {
+        userId: ctx.session.user.id,
+        ...(includeArchived ? {} : { isArchived: false }),
+        ...(unreadOnly ? { isRead: false } : {}),
+        ...(category ? { category } : {}),
+      };
 
-      const items = await ctx.prisma.notification.findMany({
-        where: {
-          userId,
-          ...(includeArchived ? {} : { isArchived: false }),
-          ...(unreadOnly ? { isRead: false } : {}),
-          ...(category ? { category } : {}),
-          ...(cursor ? { createdAt: { lt: new Date(cursor) } } : {}),
-        },
-        orderBy: { createdAt: 'desc' },
-        take: limit + 1,
-        select: {
-          id: true,
-          category: true,
-          title: true,
-          message: true,
-          link: true,
-          isRead: true,
-          readAt: true,
-          isArchived: true,
-          createdAt: true,
-        },
-      });
-
-      const hasMore = items.length > limit;
-      const page = hasMore ? items.slice(0, limit) : items;
-      const nextCursor = hasMore ? page[page.length - 1].createdAt.toISOString() : null;
-
-      return { items: page, nextCursor };
+      return keysetPage(NOTIFICATION_ORDER, { cursor, limit }, where, q =>
+        ctx.prisma.notification.findMany({
+          ...q,
+          select: {
+            id: true,
+            category: true,
+            title: true,
+            message: true,
+            link: true,
+            isRead: true,
+            readAt: true,
+            isArchived: true,
+            createdAt: true,
+          },
+        }),
+      );
     }),
 
   /**

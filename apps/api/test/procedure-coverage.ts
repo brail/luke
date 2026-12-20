@@ -89,8 +89,8 @@ export const UNCOVERED_NAMESPACES: Record<string, UncoveredDeclaration> = {
   },
   maintenance: {
     reason:
-      'backup.list, getById, prepareExport and checkRestoreCompatibility have no test yet; backup.create, delete, runMigrationBridge and restore run with their jobs and pg tools spied (the real restore would replace the worker database) in the restore-preflight and backup-restore-exclusion specs (#248, #308); backup.updateScheduleConfig, which only writes AppConfig, is covered, backup.getScheduleConfig by the AppConfig-defaults spec, and mode.getStatus and the four mode mutations by maintenanceModeAccess.integration.spec.ts, which restores the inactive state after each test',
-    uncovered: 4,
+      'backup.getById, prepareExport and checkRestoreCompatibility have no test yet; backup.list is walked by the list-paging spec; backup.create, delete, runMigrationBridge and restore run with their jobs and pg tools spied (the real restore would replace the worker database) in the restore-preflight and backup-restore-exclusion specs (#248, #308); backup.updateScheduleConfig, which only writes AppConfig, is covered, backup.getScheduleConfig by the AppConfig-defaults spec, and mode.getStatus and the four mode mutations by maintenanceModeAccess.integration.spec.ts, which restores the inactive state after each test',
+    uncovered: 3,
   },
   system: {
     reason:
@@ -113,14 +113,9 @@ export const UNCOVERED_NAMESPACES: Record<string, UncoveredDeclaration> = {
       '`getSeasonProgress` and `getKpiStats` from the brand-scope spec (`getSeasonProgress` also from the season-progress spec), `upsertTask` from the dashboard-tasks spec, `getForexRates` (with Frankfurter stubbed) from the forex spec, `getWeeklySales` (a viewer refused) from the sales-sync permission spec and its availability gate and last completion (#253, #319) from the portfolio-filters spec; config and the other task procedures remain',
     uncovered: 4,
   },
-  season: {
-    reason:
-      'hardDelete by hardDeleteAdminOnly; create, update, remove, restore and unlink by masterDataEditorReadOnly; list has no test yet',
-    uncovered: 1,
-  },
   phaseAlert: {
     reason:
-      'criticalityForRow and bottleneckByEvent are invoked by collectionRowCompletion.integration.spec.ts (the outcome of a completed row, and excluding completed rows from the bottleneck index), saturationHeatmap by the brand-scope spec, seasonPhaseOrder by its own spec (order and brand scope), criticalityForLayout by the visibility spec; the thresholds get/update pair remains uncovered',
+      'criticalityForRow and bottleneckByEvent are invoked by collectionRowCompletion.integration.spec.ts (the outcome of a completed row, and excluding completed rows from the bottleneck index), saturationHeatmap by the brand-scope and option-sources specs, heatmapBrands by the option-sources spec, seasonPhaseOrder by its own spec (order and brand scope), criticalityForLayout by the visibility spec; the thresholds get/update pair remains uncovered',
     uncovered: 2,
   },
   catalog: {

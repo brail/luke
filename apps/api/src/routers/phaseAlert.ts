@@ -12,7 +12,9 @@ import { saveConfig } from '../lib/configManager';
 import { requirePermission } from '../lib/permissions';
 import { router, protectedProcedure } from '../lib/trpc';
 import {
+  allowedBrandIds,
   filterAllowedBrandIds,
+  listFilterBrands,
   resolveLayoutBrandAccess,
   resolveRowBrandAccess,
 } from '../services/brandScope.service';
@@ -133,20 +135,35 @@ export const phaseAlertRouter = router({
     }),
 
   /**
-   * Saturation heatmap (Phase 6.1): row counts per criticality band, grouped by brand and
-   * product category, across the requested brands' layouts for the given season. Brands outside the
-   * caller's scope are dropped, as in a filterable view (`seasonCalendar.listMilestones`).
+   * The brands the saturation heatmap's filter offers for a season (#252): the caller's active brands
+   * and the retired ones with a collection layout in it, marked by `isActive` (`listFilterBrands`).
    *
    * @auth {collection_alert:read}
-   * @input {{ seasonId: string, brandIds: string[] }} — at most 100, the page's `brand.list` limit.
+   * @input {{ seasonId: string }}
+   * @output {{ id, code, name, isActive }[]} — by name.
+   */
+  heatmapBrands: protectedProcedure
+    .use(requirePermission('collection_alert:read'))
+    .input(z.object({ seasonId: z.uuid() }))
+    .query(({ input, ctx }) => listFilterBrands(ctx, { collectionLayouts: { some: { seasonId: input.seasonId } } })),
+
+  /**
+   * Saturation heatmap (Phase 6.1): row counts per criticality band, grouped by brand and
+   * product category, across the brands' layouts for the given season. With no `brandIds`, every
+   * brand the caller may see; brands outside the caller's scope are dropped, as in a filterable view
+   * (`seasonCalendar.listMilestones`).
+   *
+   * @auth {collection_alert:read}
+   * @input {{ seasonId: string, brandIds?: string[] }} — a chosen subset, at most 1000.
    * @output {{ brandId, productCategory, label, color, emphasis, count }[]}
    */
   saturationHeatmap: protectedProcedure
     .use(requirePermission('collection_alert:read'))
-    .input(z.object({ seasonId: z.uuid(), brandIds: z.array(z.uuid()).min(1).max(100) }))
+    .input(z.object({ seasonId: z.uuid(), brandIds: z.array(z.uuid()).min(1).max(1000).optional() }))
     .query(async ({ input, ctx }) => {
-      const brandIds = await filterAllowedBrandIds(ctx, input.brandIds);
-      if (brandIds.length === 0) return [];
+      // null: unrestricted, every brand.
+      const brandIds = input.brandIds ? await filterAllowedBrandIds(ctx, input.brandIds) : await allowedBrandIds(ctx);
+      if (brandIds?.length === 0) return [];
       return computeSaturationHeatmap(input.seasonId, brandIds, new Date(), ctx.prisma);
     }),
 

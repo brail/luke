@@ -57,6 +57,7 @@ import {
   callerEventVisibility,
   filterAllowedBrandIds,
   getAllowedFunctionBrands,
+  listFilterBrands,
   resolveCalendarBrandAccess,
   resolveEventBrandAccess,
   resolvePlanningGroupBrandAccess,
@@ -181,6 +182,19 @@ async function notifyShareChanges(
 
 export const seasonCalendarRouter = router({
   // ─── Calendar management ────────────────────────────────────────────────────
+
+  /**
+   * The brands the calendar's brand filter offers for a season (#252): the caller's active brands and
+   * the retired ones with a season calendar in it, marked by `isActive` (`listFilterBrands`).
+   *
+   * @auth season_calendar:read
+   * @input { seasonId }
+   * @output { id, code, name, isActive }[] — by name.
+   */
+  filterBrands: protectedProcedure
+    .use(requirePermission('season_calendar:read'))
+    .input(z.object({ seasonId: z.uuid() }))
+    .query(({ input, ctx }) => listFilterBrands(ctx, { seasonCalendars: { some: { seasonId: input.seasonId } } })),
 
   /**
    * Returns the season calendar of a brand/season pair, or `null` when it has none yet. Reads only.

@@ -8,6 +8,7 @@ import { z } from 'zod';
 import { partialWithoutDefaults } from '../utils/zod.js';
 
 import { HardDeleteConfirmSchema } from './confirmation.js';
+import { listLimit, ListCursorSchema } from './pagination.js';
 
 /** Input schema for creating a season. Code must be alphanumeric, max 10 chars (NAV constraint). */
 export const SeasonInputSchema = z.object({
@@ -50,8 +51,8 @@ export const SeasonHardDeleteInputSchema = SeasonIdSchema.extend(HardDeleteConfi
 export const SeasonListInputSchema = z.object({
   isActive: z.boolean().optional(),
   search: z.string().optional(),
-  cursor: z.uuid().optional(),
-  limit: z.number().min(1).max(100).default(50),
+  cursor: ListCursorSchema.optional(),
+  limit: listLimit(100, 50),
 });
 
 /** Input schema for partially updating a season. */

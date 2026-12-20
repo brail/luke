@@ -21,6 +21,7 @@ import type { Prisma } from '@luke/db';
 import { logAudit } from '../lib/auditLog';
 import { runInBackground } from '../lib/backgroundWork';
 import { isUniqueViolation } from '../lib/error';
+import { keysetPage, type KeysetOrder } from '../lib/keysetCursor';
 import { confirmPendingFile } from '../lib/pendingFile';
 import { requirePermission } from '../lib/permissions';
 import { withRateLimit } from '../lib/ratelimit';
@@ -41,6 +42,12 @@ const BRAND_SELECT = {
   createdAt: true,
   updatedAt: true,
 } as const;
+
+/** The admin brand list's sort: most recently changed first, id as the tie-breaker. */
+const BRAND_ORDER: KeysetOrder = [
+  { field: 'updatedAt', direction: 'desc', kind: 'date' },
+  { field: 'id', direction: 'asc', kind: 'id' },
+];
 
 function buildWhereClause(filters: { isActive?: boolean; search?: string }): Prisma.BrandWhereInput {
   const where: Prisma.BrandWhereInput = {};
@@ -69,35 +76,27 @@ export const brandRouter = router({
    */
   list: protectedProcedure
     .use(requirePermission('brands:read'))
-    .input(BrandListInputSchema.optional())
+    .input(BrandListInputSchema.prefault({}))
     .query(async ({ ctx, input }) => {
-      const cursor = input?.cursor;
-      const limit = input?.limit ?? 50;
-
-      const where = buildWhereClause(input || {});
+      const where = buildWhereClause(input);
       const allowedBrandIds = await getUserAllowedBrandIds(ctx.session.user.id, ctx.prisma, ctx.session.user.role as Role);
       if (allowedBrandIds !== null) {
         where.id = { in: allowedBrandIds };
       }
 
-      const items = await ctx.prisma.brand.findMany({
+      const page = await keysetPage(
+        BRAND_ORDER,
+        input,
         where,
-        take: limit + 1,
-        cursor: cursor ? { id: cursor } : undefined,
-        orderBy: [{ updatedAt: 'desc' }, { id: 'asc' }],
-        select: BRAND_SELECT,
-      });
+        q => ctx.prisma.brand.findMany({ ...q, select: BRAND_SELECT }),
+      );
 
-      const hasMore = items.length > limit;
-      const results = hasMore ? items.slice(0, limit) : items;
-      const nextCursor = hasMore ? results[results.length - 1].id : null;
-
-      const resolve = results.some(b => b.logoKey) ? await makeUrlResolver(ctx.prisma) : null;
-      const withUrls = results.map(b => ({
+      const resolve = page.items.some(b => b.logoKey) ? await makeUrlResolver(ctx.prisma) : null;
+      const withUrls = page.items.map(b => ({
         ...b,
         logoUrl: b.logoKey && resolve ? resolve('brand-logos', b.logoKey) : null,
       }));
-      return { items: withUrls, nextCursor, hasMore: !!nextCursor };
+      return { ...page, items: withUrls };
     }),
 
   /**

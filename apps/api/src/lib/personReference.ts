@@ -11,3 +11,10 @@ export const PERSON_REFERENCE_SELECT = {
   firstName: true,
   lastName: true,
 } as const satisfies Prisma.UserSelect;
+
+/** How a list of person references is sorted: by last name, first name, then id for namesakes. */
+export const PERSON_REFERENCE_ORDER = [
+  { lastName: 'asc' },
+  { firstName: 'asc' },
+  { id: 'asc' },
+] as const satisfies Prisma.UserOrderByWithRelationInput[];

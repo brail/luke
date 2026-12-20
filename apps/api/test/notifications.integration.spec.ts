@@ -1,7 +1,7 @@
 /**
- * The notification list pages with a cursor the client sends back — the last item's `createdAt`, an
- * instant. A malformed cursor reached `new Date(cursor)` and failed the query as a server error, and
- * so did a fractional page size.
+ * The notification list pages with an opaque cursor the client sends back (the last item's
+ * `createdAt` and id, keyset paged: `listPaging.integration.spec.ts`). A malformed cursor once reached
+ * `new Date(cursor)` and failed the query as a server error, and so did a fractional page size.
  */
 
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
@@ -24,7 +24,7 @@ beforeAll(async () => {
 });
 
 describe('notifications.list — paging', () => {
-  it('refuses a cursor that is not an instant, and a fractional page size', async () => {
+  it('refuses a malformed cursor, and a fractional page size', async () => {
     await expect(caller.notifications.list({ cursor: 'x' })).rejects.toMatchObject({ code: 'BAD_REQUEST' });
     await expect(caller.notifications.list({ limit: 2.5 })).rejects.toMatchObject({ code: 'BAD_REQUEST' });
   });
@@ -38,7 +38,7 @@ describe('notifications.list — paging', () => {
     });
 
     const first = await caller.notifications.list({ limit: 1 });
-    expect([first.items.map(n => n.title), first.nextCursor]).toEqual([['Seconda'], '2026-07-01T11:00:00.000Z']);
+    expect([first.items.map(n => n.title), first.hasMore]).toEqual([['Seconda'], true]);
     const next = await caller.notifications.list({ limit: 1, cursor: first.nextCursor ?? undefined });
     expect(next.items.map(n => n.title)).toEqual(['Prima']);
   });
