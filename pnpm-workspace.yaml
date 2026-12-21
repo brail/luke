@@ -64,3 +64,8 @@ overrides:
   # in 8.23.0. Dev only (vitest browser mode); `pnpm update` keeps 8.22.0 although
   # @vitest/browser's `^8.22.0` admits the fix. Capped below 9. Remove once vitest moves past it.
   ws@<8.23.0: '>=8.23.0 <9'
+  # GHSA-f763-mv98-7rv9: SQL injection through text-protocol escaping against a MySQL server in
+  # NO_BACKSLASH_ESCAPES mode, fixed in 3.25.0. Reached only through the prisma CLI, which pins
+  # mysql2 to an exact 3.24.4 (Luke never connects to MySQL). Capped below 4. Remove once prisma
+  # declares a fixed mysql2.
+  mysql2@<3.25.0: '>=3.25.0 <4'
