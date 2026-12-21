@@ -1123,7 +1123,7 @@ export async function buildProgressLabelMap(
     select: { id: true, label: true, isActive: true },
   });
   // A retired phase prints marked, as every view shows it (#251).
-  return new Map(items.map(p => [p.id, markedLabel(p)]));
+  return new Map(items.map(p => [p.id, markedLabel('phase', p)]));
 }
 
 /**
@@ -1138,7 +1138,7 @@ export async function buildCatalogLabelMap(prisma: PrismaClient) {
   const labels = new Map<string, Map<string, string>>();
   // A deactivated item prints marked, as a retired phase does (#251).
   for (const i of items) {
-    labels.set(i.type, (labels.get(i.type) ?? new Map()).set(i.value, markedLabel(i)));
+    labels.set(i.type, (labels.get(i.type) ?? new Map()).set(i.value, markedLabel('catalogItem', i)));
   }
   // Generic so a non-null value types as `string`: `V | string` collapses to it.
   return <V extends string | null>(type: CollectionCatalogType, value: V): V | string =>

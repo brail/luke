@@ -518,7 +518,7 @@ export default function CollectionControlPage() {
                 return (
                   <div key={phaseValue} className="space-y-2 rounded-md border border-border p-4">
                     <div className="flex items-center justify-between">
-                      <h4 className="font-medium">{phase ? markedLabel(phase) : phaseValue}</h4>
+                      <h4 className="font-medium">{phase ? markedLabel('phase', phase) : phaseValue}</h4>
                       <Button
                         type="button"
                         variant="ghost"

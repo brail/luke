@@ -82,7 +82,7 @@ export function withHeldOption(catalog: Catalog, type: CollectionCatalogType, he
   const active = options ?? NO_ITEMS;
   if (!held || active.some(o => o.value === held)) return active;
   const label = catalog.label(type, held);
-  return [...active, { value: held, label: options ? inactiveLabel(label) : label }];
+  return [...active, { value: held, label: options ? inactiveLabel('catalogItem', label) : label }];
 }
 
 /** A phase as a picker or a filter offers it: its label already marked when it is retired. */
@@ -108,7 +108,7 @@ export function offeredPhases(
     .filter(id => !activeIds.has(id))
     .map(id => {
       const phase = phaseById.get(id);
-      return { id, label: phase ? markedLabel(phase) : 'Fase sconosciuta' };
+      return { id, label: phase ? markedLabel('phase', phase) : 'Fase sconosciuta' };
     })
     .sort((a, b) => rank(a.id) - rank(b.id) || a.label.localeCompare(b.label));
   return [...active.map(p => ({ id: p.id, label: p.label })), ...others];

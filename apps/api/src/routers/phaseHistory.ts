@@ -101,7 +101,7 @@ export const phaseHistoryRouter = router({
         if (next && next.rowId === current.rowId) {
           const days = (next.reachedAt.getTime() - current.reachedAt.getTime()) / MS_PER_DAY;
           // A retired phase is labelled marked, as every summary shows it (#251).
-          const bucket = durationsByPhase.get(current.phaseId) ?? { label: markedLabel(current.phase), days: [] };
+          const bucket = durationsByPhase.get(current.phaseId) ?? { label: markedLabel('phase', current.phase), days: [] };
           bucket.days.push(days);
           durationsByPhase.set(current.phaseId, bucket);
         }

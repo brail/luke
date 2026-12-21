@@ -908,7 +908,7 @@ export function CollectionGroupSection({
                       {show('progress') && (
                         <TableCell>
                           <div className="flex flex-col items-start gap-0.5">
-                            {rowPhase && <PhaseBadge label={markedLabel(rowPhase)} color={rowPhase.color} />}
+                            {rowPhase && <PhaseBadge label={markedLabel('phase', rowPhase)} color={rowPhase.color} />}
                             {(() => {
                               const criticality = criticalityByRowId.get(row.id);
                               if (!criticality) return null;

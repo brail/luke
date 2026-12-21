@@ -7,7 +7,9 @@ import { toast } from 'sonner';
 import {
   buildAuditLogExportUrl,
   getAuditActionLabel,
+  markedLabel,
   CalendarDateSchema,
+  fullName,
   type AuditLogExportFormat,
   type AuditLogResult,
 } from '@luke/core';
@@ -198,8 +200,8 @@ export default function AuditLogPage() {
                 <SelectItem value={ALL_VALUE}>Tutti gli utenti</SelectItem>
                 {actors.map(u => (
                   <SelectItem key={u.id} value={u.id}>
-                    {u.firstName} {u.lastName}
-                    {u.isActive === false && ' (disattivato)'}
+                    {/* `isActive` is null when the caller may not see account status: left unmarked. */}
+                    {markedLabel('user', { label: fullName(u), isActive: u.isActive !== false })}
                   </SelectItem>
                 ))}
               </SelectContent>

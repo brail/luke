@@ -97,8 +97,8 @@ describe('offeredPhases', () => {
   });
 
   it('marks a label only when the phase is retired', () => {
-    expect(markedLabel({ label: 'Design', isActive: true })).toBe('Design');
-    expect(markedLabel({ label: 'Archivio', isActive: false })).toBe('Archivio (non attiva)');
+    expect(markedLabel('phase', { label: 'Design', isActive: true })).toBe('Design');
+    expect(markedLabel('phase', { label: 'Archivio', isActive: false })).toBe('Archivio (non attiva)');
   });
 });
 

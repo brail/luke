@@ -1,8 +1,8 @@
-import { inactiveLabel } from '@luke/core';
+import { markedLabel } from '@luke/core';
 
 /** A company function's name, marked when it is no longer active. */
 export function functionLabel(fn: { name: string; isActive: boolean }): string {
-  return fn.isActive ? fn.name : inactiveLabel(fn.name);
+  return markedLabel('companyFunction', { label: fn.name, isActive: fn.isActive });
 }
 
 /**

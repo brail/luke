@@ -578,7 +578,7 @@ export function CalendarEventDialog({
           </DialogHeader>
           <div className="space-y-4 py-2">
             <div className="flex flex-wrap gap-1.5">
-              {phase && <PhaseBadge label={markedLabel(phase)} color={phase.color} />}
+              {phase && <PhaseBadge label={markedLabel('phase', phase)} color={phase.color} />}
               {relevanceLabel && <Badge variant="outline" className="text-muted-foreground">{relevanceLabel}</Badge>}
               {event.cancelledAt && <Badge variant="destructive">Annullato</Badge>}
               {event.planningGroupName && (

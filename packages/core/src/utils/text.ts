@@ -18,11 +18,27 @@ export function versionLabel(version: string): string {
 }
 
 /**
- * The label of a value no longer active (a retired phase, a deactivated catalog item or company
- * function) that records still hold: every view, picker and export marks it the same way (#251).
+ * The phrase marking a value no longer active that records still hold, per kind of value: the
+ * grammatical gender follows the Italian noun each kind displays as (`fase`, `voce`, `funzione` are
+ * feminine, `brand` masculine), and a user is deactivated rather than retired.
  */
-export const inactiveLabel = (label: string) => `${label} (non attiva)`;
+const INACTIVE_PHRASES = {
+  phase: '(non attiva)',
+  catalogItem: '(non attiva)',
+  companyFunction: '(non attiva)',
+  brand: '(non attivo)',
+  user: '(disattivato)',
+} as const;
+
+export type InactiveKind = keyof typeof INACTIVE_PHRASES;
+
+/**
+ * The label of a value no longer active (a retired phase, a deactivated catalog item, company
+ * function, brand or user) that records still hold: every view, picker and export marks it the
+ * same way (#251).
+ */
+export const inactiveLabel = (kind: InactiveKind, label: string) => `${label} ${INACTIVE_PHRASES[kind]}`;
 
 /** A label as every view and export shows it: marked with `inactiveLabel` when no longer active (#251). */
-export const markedLabel = (value: { label: string; isActive: boolean }) =>
-  value.isActive ? value.label : inactiveLabel(value.label);
+export const markedLabel = (kind: InactiveKind, value: { label: string; isActive: boolean }) =>
+  value.isActive ? value.label : inactiveLabel(kind, value.label);

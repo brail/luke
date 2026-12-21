@@ -4,7 +4,7 @@ import { Calendar, CalendarClock, CalendarPlus, RefreshCw, Copy, Plus, List, Gan
 import { useState, useMemo, useEffect, useCallback } from 'react';
 import { toast } from 'sonner';
 
-import type { CalendarDate } from '@luke/core';
+import { markedLabel, type CalendarDate } from '@luke/core';
 
 import { ConfirmDialog } from '../../../components/ConfirmDialog';
 import { FullscreenOverlay } from '../../../components/FullscreenOverlay';
@@ -409,8 +409,7 @@ export default function CalendarPage() {
                   className={cn('w-2 h-2 rounded-full shrink-0', selected && 'bg-white/60')}
                   style={selected ? undefined : { background: resolveBrandColor(b.id, brandColorMap) }}
                 />
-                {b.name}
-                {!b.isActive && ' (disattivato)'}
+                {markedLabel('brand', { label: b.name, isActive: b.isActive })}
               </button>
             );
           })}

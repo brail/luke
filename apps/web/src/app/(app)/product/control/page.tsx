@@ -2,7 +2,7 @@
 
 import { useMemo, useState } from 'react';
 
-import { formatCalendarDate, NUMERIC_DATE } from '@luke/core';
+import { formatCalendarDate, markedLabel, NUMERIC_DATE } from '@luke/core';
 
 import { PageHeader } from '../../../../components/PageHeader';
 import { Badge } from '../../../../components/ui/badge';
@@ -170,8 +170,7 @@ function SaturationTab() {
                   className="w-2 h-2 rounded-full shrink-0"
                   style={{ background: selected ? 'rgba(255,255,255,0.6)' : resolveBrandColor(b.id, brandColorMap) }}
                 />
-                {b.name}
-                {!b.isActive && ' (disattivato)'}
+                {markedLabel('brand', { label: b.name, isActive: b.isActive })}
               </button>
             );
           })}
@@ -202,8 +201,7 @@ function SaturationTab() {
                   return (
                     <tr key={brandId} className="border-b last:border-0">
                       <td className={cn('px-3 py-2 font-medium', rowBrand?.isActive === false && 'opacity-50')}>
-                        {rowBrand?.name ?? brandId}
-                        {rowBrand?.isActive === false && ' (disattivato)'}
+                        {rowBrand ? markedLabel('brand', { label: rowBrand.name, isActive: rowBrand.isActive }) : brandId}
                       </td>
                       {categories.map(cat => {
                         const cellData = cellsByKey.get(`${brandId}::${cat.value}`) ?? [];
