@@ -44,7 +44,7 @@ export const seasonRouter = router({
    * Lists seasons with optional filters and cursor-based pagination.
    *
    * @auth {seasons:read}
-   * @input {SeasonListInputSchema} — optional: isActive, search, limit, cursor.
+   * @input {SeasonListInputSchema} — optional: includeInactive (active only without it), search, limit, cursor.
    * @output {{ items: Season[], nextCursor: string | null, hasMore: boolean }}
    */
   list: protectedProcedure
@@ -52,7 +52,7 @@ export const seasonRouter = router({
     .input(SeasonListInputSchema.prefault({}))
     .query(async ({ ctx, input }) => {
       const where: Prisma.SeasonWhereInput = {};
-      if (input.isActive !== undefined) where.isActive = input.isActive;
+      if (!input.includeInactive) where.isActive = true;
       if (input.search) {
         where.OR = [
           { code: { contains: input.search, mode: 'insensitive' } },

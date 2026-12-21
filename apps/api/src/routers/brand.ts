@@ -49,12 +49,10 @@ const BRAND_ORDER: KeysetOrder = [
   { field: 'id', direction: 'asc', kind: 'id' },
 ];
 
-function buildWhereClause(filters: { isActive?: boolean; search?: string }): Prisma.BrandWhereInput {
+function buildWhereClause(filters: { includeInactive?: boolean; search?: string }): Prisma.BrandWhereInput {
   const where: Prisma.BrandWhereInput = {};
 
-  if (typeof filters.isActive === 'boolean') {
-    where.isActive = filters.isActive;
-  }
+  if (!filters.includeInactive) where.isActive = true;
 
   if (filters.search && filters.search.trim()) {
     where.OR = [
@@ -71,7 +69,7 @@ export const brandRouter = router({
    * Lists brands with optional filters and cursor-based pagination, scoped to the user's allowed brands.
    *
    * @auth {brands:read}
-   * @input {BrandListInputSchema} — optional cursor, limit, isActive filter, search string.
+   * @input {BrandListInputSchema} — optional cursor, limit, includeInactive (active only without it), search string.
    * @output {{ items: Brand[], nextCursor: string | null, hasMore: boolean }} — paginated brand list with resolved logoUrl.
    */
   list: protectedProcedure

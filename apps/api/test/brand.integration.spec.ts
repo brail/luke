@@ -413,7 +413,7 @@ describe('Brand Router', () => {
       expect(result.items[0].code).toBe('NIKE');
     });
 
-    it('should filter brands by isActive status', async () => {
+    it('lists active brands by default, every brand with includeInactive', async () => {
       // Create an inactive brand
       await testContext.prisma.brand.create({
         data: {
@@ -425,11 +425,11 @@ describe('Brand Router', () => {
 
       const caller = appRouter.createCaller(testContext).brand;
 
-      const activeBrands = await caller.list({ isActive: true });
-      const inactiveBrands = await caller.list({ isActive: false });
+      const activeBrands = await caller.list();
+      const allBrands = await caller.list({ includeInactive: true });
 
       expect(activeBrands.items).toHaveLength(1);
-      expect(inactiveBrands.items).toHaveLength(1);
+      expect(allBrands.items).toHaveLength(2);
     });
 
     it('should handle empty search results', async () => {
@@ -590,15 +590,15 @@ describe('Brand Router', () => {
       expect(softDeletedBrand).toBeDefined();
       expect(softDeletedBrand?.isActive).toBe(false);
 
-      // Verify it doesn't appear in active lists
-      const activeBrands = await caller.list({ isActive: true });
-      const inactiveBrands = await caller.list({ isActive: false });
+      // Left out of the default list, listed for an administration view
+      const activeBrands = await caller.list();
+      const allBrands = await caller.list({ includeInactive: true });
 
       expect(
         activeBrands.items.find(b => b.id === brandToSoftDelete.id)
       ).toBeUndefined();
       expect(
-        inactiveBrands.items.find(b => b.id === brandToSoftDelete.id)
+        allBrands.items.find(b => b.id === brandToSoftDelete.id)
       ).toBeDefined();
     });
 

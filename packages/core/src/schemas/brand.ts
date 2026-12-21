@@ -83,10 +83,10 @@ export const BrandSchema = z.object({
   updatedAt: z.date(),
 });
 
-/** Input schema for listing brands with optional search, active filter, and cursor pagination. */
+/** Input schema for listing brands: optional search, `includeInactive` for administration views, cursor pagination. */
 export const BrandListInputSchema = z.object({
-  /** Filter for active/inactive brands */
-  isActive: z.boolean().optional(),
+  /** Administration views: every row, the inactive ones too; active only without it (soft delete pattern). */
+  includeInactive: z.boolean().optional(),
 
   /** Search term for name or code */
   search: z.string().optional(),

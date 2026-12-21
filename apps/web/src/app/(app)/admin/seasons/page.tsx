@@ -36,7 +36,7 @@ export default function SeasonsPage() {
   const { can } = usePermission();
 
   const seasonsQuery = trpc.season.list.useInfiniteQuery(
-    { search: searchTerm || undefined, isActive: includeInactive ? undefined : true },
+    { search: searchTerm || undefined, includeInactive },
     { getNextPageParam: lastPage => lastPage.nextCursor ?? undefined },
   );
   const { isLoading, error, refetch } = seasonsQuery;

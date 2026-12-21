@@ -40,7 +40,7 @@ export default function BrandsPage() {
   const { can } = usePermission();
 
   const brandsQuery = trpc.brand.list.useInfiniteQuery(
-    { search: searchTerm || undefined, isActive: includeInactive ? undefined : true },
+    { search: searchTerm || undefined, includeInactive },
     { getNextPageParam: lastPage => lastPage.nextCursor ?? undefined },
   );
   const { isLoading, error, refetch } = brandsQuery;

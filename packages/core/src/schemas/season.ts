@@ -47,9 +47,10 @@ export const SeasonIdSchema = z.object({
 /** Input schema for permanently deleting a season — an id alone is not enough. */
 export const SeasonHardDeleteInputSchema = SeasonIdSchema.extend(HardDeleteConfirmSchema.shape);
 
-/** Input schema for listing seasons with optional search, active filter, and cursor pagination. */
+/** Input schema for listing seasons: optional search, `includeInactive` for administration views, cursor pagination. */
 export const SeasonListInputSchema = z.object({
-  isActive: z.boolean().optional(),
+  /** Administration views: every row, the inactive ones too; active only without it (soft delete pattern). */
+  includeInactive: z.boolean().optional(),
   search: z.string().optional(),
   cursor: ListCursorSchema.optional(),
   limit: listLimit(100, 50),

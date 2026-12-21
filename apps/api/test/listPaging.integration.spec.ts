@@ -151,10 +151,26 @@ describe('brand.list', () => {
       ],
     });
 
-    const input = { search: `ALPHA${tag}`, isActive: true } as const;
+    const input = { search: `ALPHA${tag}` } as const; // active only, the default
     const all = (await admin.brand.list({ ...input, limit: 100 })).items.map(b => b.id);
     expect(all).toHaveLength(4);
     expect(await walk(cursor => admin.brand.list({ ...input, limit: 2, cursor }))).toEqual(all);
+  });
+});
+
+// Soft delete pattern (CLAUDE.md, #359): the season list holds the active rows unless an administration
+// view asks for every row with `includeInactive`; an absent filter used to list the retired ones too.
+// `brand.list` is held to it in brand.integration.spec.ts.
+describe('season.list', () => {
+  it('lists the active seasons by default, every season with includeInactive', async () => {
+    const admin = await createCallerAs('admin');
+    const tag = uid();
+    await prisma.season.createMany({ data: [true, false].map((isActive, i) => ({ code: `SD${tag}${i}`, name: `SD ${tag} ${i}`, year: 2030, isActive })) });
+    const codes = async (includeInactive?: boolean) =>
+      (await admin.season.list({ search: `SD${tag}`, includeInactive })).items.map(s => s.code).sort();
+
+    expect(await codes()).toEqual([`SD${tag}0`]);
+    expect(await codes(true)).toEqual([`SD${tag}0`, `SD${tag}1`]);
   });
 });
 
