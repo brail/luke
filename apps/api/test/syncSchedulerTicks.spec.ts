@@ -18,13 +18,20 @@ import type { PrismaClient } from '@luke/db';
 import { getPool, runNavSync, syncKimoNow, syncPortafoglioNow } from '@luke/nav';
 
 import { registerKimoSyncScheduler, triggerKimoSyncNow } from '../src/lib/kimoSyncScheduler';
+import { resetScheduledNavWarningsForTests } from '../src/lib/navConfig';
 import { pauseNavPool, resumeNavPool } from '../src/lib/navPoolGate';
 import { registerNavSyncScheduler } from '../src/lib/navSyncScheduler';
 import { registerPortafoglioSyncScheduler, triggerPortafoglioSyncNow } from '../src/lib/portafoglioSyncScheduler';
 
-const { maintenanceCheck, lockCheck, notifyAdmins, syncEnabled, InvalidStoredConfigError } = vi.hoisted(() => ({
+const { maintenanceCheck, lockCheck, notifyAdmins, syncEnabled, InvalidStoredConfigError, navDbConfig, NavConfigIncompleteError } = vi.hoisted(() => ({
   syncEnabled: vi.fn(async (): Promise<boolean> => true),
   InvalidStoredConfigError: class InvalidStoredConfigError extends Error {},
+  navDbConfig: vi.fn(async (): Promise<unknown> => ({ company: 'C' })),
+  NavConfigIncompleteError: class NavConfigIncompleteError extends Error {
+    constructor(readonly invalidKey?: string) {
+      super('incomplete');
+    }
+  },
   maintenanceCheck: vi.fn(async () => false),
   // Resolves `'busy'` for a lock another run holds: the manual trigger then never reaches the run.
   lockCheck: vi.fn(async (): Promise<unknown> => undefined),
@@ -58,7 +65,8 @@ vi.mock('../src/lib/configManager', () => ({
 }));
 vi.mock('@luke/nav', () => ({
   closePool: vi.fn(),
-  getNavDbConfig: vi.fn(async () => ({ company: 'C' })),
+  getNavDbConfig: navDbConfig,
+  NavConfigIncompleteError,
   getPool: vi.fn(async () => ({})),
   KIMO_STATE_TABLE: 'nav_kimo_sales_header',
   PORTAFOGLIO_STATE_TABLE: 'nav_pf_sales_header',
@@ -80,6 +88,7 @@ describe.each(SCHEDULERS)('$name sync scheduler', ({ register, sync }) => {
   beforeEach(() => {
     vi.useFakeTimers();
     vi.clearAllMocks();
+    resetScheduledNavWarningsForTests();
     fastify = Fastify();
   });
   afterEach(async () => {
@@ -111,6 +120,64 @@ describe.each(SCHEDULERS)('$name sync scheduler', ({ register, sync }) => {
     lockCheck.mockResolvedValue(undefined); // the database is back
     await vi.advanceTimersByTimeAsync(TICK_MS);
     await vi.waitFor(() => expect(sync).toHaveBeenCalled());
+  });
+
+  // #364: the host is set and another NAV field is missing: a setting to finish, not a failed sync.
+  // Every due tick used to record a replica failure and tell the admins the sync failed; now one
+  // warning and one notice that the scheduled syncs are suspended (owner, 2026-12-21).
+  it('skips a due run while the NAV configuration is incomplete, warning and telling the admins once', async () => {
+    const upsert = vi.fn(async () => ({}));
+    // Only the calls the schedulers make; `intervalMinutes: 0` makes every tick due.
+    const prisma = {
+      navSyncFilter: { findUnique: async () => ({ autoSyncEnabled: true, intervalMinutes: 0 }), update: async () => ({}) },
+      navPfSyncState: { findUnique: async () => null, upsert },
+    } as unknown as PrismaClient;
+    navDbConfig.mockRejectedValue(new NavConfigIncompleteError()); // a field missing
+    const logWarn = vi.spyOn(fastify.log, 'warn');
+    register(fastify, prisma);
+    try {
+      await fastify.ready(); // first tick
+      await vi.advanceTimersByTimeAsync(TICK_MS); // second tick
+      await vi.waitFor(() => expect(navDbConfig.mock.calls.length).toBeGreaterThan(1));
+
+      expect(sync).not.toHaveBeenCalled();
+      expect(upsert).not.toHaveBeenCalled();
+      expect(notifyAdmins).toHaveBeenCalledOnce();
+      expect(notifyAdmins).toHaveBeenCalledWith(prisma, expect.objectContaining({ title: 'Sincronizzazioni NAV sospese' }));
+      expect(logWarn).toHaveBeenCalledTimes(1);
+    } finally {
+      navDbConfig.mockResolvedValue({ company: 'C' });
+    }
+  });
+
+  it('tells the admins at the next skip when the notice could not be sent', async () => {
+    const prisma = {
+      navSyncFilter: { findUnique: async () => ({ autoSyncEnabled: true, intervalMinutes: 0 }), update: async () => ({}) },
+      navPfSyncState: { findUnique: async () => null, upsert: async () => ({}) },
+    } as unknown as PrismaClient; // Only the calls the schedulers make.
+    navDbConfig.mockRejectedValue(new NavConfigIncompleteError()); // a field missing
+    notifyAdmins.mockRejectedValueOnce(new Error('database down'));
+    register(fastify, prisma);
+    try {
+      await fastify.ready(); // first tick: the notice fails
+      await vi.advanceTimersByTimeAsync(TICK_MS); // second tick: sent
+      await vi.waitFor(() => expect(notifyAdmins).toHaveBeenCalledTimes(2));
+    } finally {
+      navDbConfig.mockResolvedValue({ company: 'C' });
+    }
+  });
+
+  // A stored value its schema refuses is a broken setting, not an unfinished one: the run reports it.
+  it('still runs, and lets the run report it, when a stored NAV value is invalid', async () => {
+    const prisma = {
+      navSyncFilter: { findUnique: async () => ({ autoSyncEnabled: true, intervalMinutes: 0 }), update: async () => ({}) },
+      navPfSyncState: { findUnique: async () => null, upsert: async () => ({}) },
+    } as unknown as PrismaClient; // Only the calls the schedulers make.
+    navDbConfig.mockRejectedValueOnce(new NavConfigIncompleteError('integrations.nav.port'));
+    register(fastify, prisma);
+
+    await fastify.ready(); // first tick: the check refuses the port, the run starts anyway
+    await vi.waitFor(() => expect(lockCheck).toHaveBeenCalled());
   });
 
   it('runs no sync while a NAV settings change holds the gate, and runs it at the next tick', async () => {

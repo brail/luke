@@ -26,6 +26,7 @@ import { getConfig, getStoredConfigOrDefault, InvalidStoredConfigError } from '.
 import { toErrorMessage } from './error';
 import { navLogger } from './logger';
 import { guardMaintenance } from './maintenanceMode';
+import { navReadyForScheduledRun } from './navConfig';
 import { runOnNavPool } from './navPoolGate';
 import { isRunDue } from './navSyncCadence';
 import { notifyAdmins, notifyDeduped, SYSTEM_FAILURE_DEDUP_MS } from './notifications';
@@ -118,21 +119,26 @@ export function registerNavSyncScheduler(
       return;
     }
 
+    const due: NavMasterDataEntity[] = [];
     for (const entity of ENTITIES) {
       if (isRunning[entity]) continue;
 
       const filter = await prisma.navSyncFilter.findUnique({ where: { entity } });
       if (!filter?.autoSyncEnabled) continue;
 
-      if (isRunDue(filter.lastSyncAt, filter.intervalMinutes ?? NAV_SYNC_DEFAULT_INTERVAL_MINUTES[entity])) {
-        // Through the pool gate, then locked around syncEntity (not the outer tick): syncEntity is
-        // fire-and-forget from here, so the tick itself returns almost instantly — the gate and the
-        // lock must span the actual sync work. A run the gate, the lock or a restore keeps out
-        // records nothing, so it runs at the next tick.
-        // nosemgrep: luke-detached-work -- the tick's run, claimed by withSchedulerLock (a restore waits for it); the timer stops at preClose
-        runOnNavPool(withSchedulerLock(prisma, `nav-sync:${entity}`, () => syncEntity(entity)))
-          .catch(err => fastify.log.error({ err, entity }, 'NAV sync scheduler: sync could not start'));
-      }
+      if (isRunDue(filter.lastSyncAt, filter.intervalMinutes ?? NAV_SYNC_DEFAULT_INTERVAL_MINUTES[entity])) due.push(entity);
+    }
+    // The whole configuration only when a run is due: an incomplete one skips it, recording nothing.
+    if (due.length === 0 || !(await navReadyForScheduledRun(prisma, 'NAV sync scheduler', fastify.log))) return;
+
+    for (const entity of due) {
+      // Through the pool gate, then locked around syncEntity (not the outer tick): syncEntity is
+      // fire-and-forget from here, so the tick itself returns almost instantly — the gate and the
+      // lock must span the actual sync work. A run the gate, the lock or a restore keeps out
+      // records nothing, so it runs at the next tick.
+      // nosemgrep: luke-detached-work -- the tick's run, claimed by withSchedulerLock (a restore waits for it); the timer stops at preClose
+      runOnNavPool(withSchedulerLock(prisma, `nav-sync:${entity}`, () => syncEntity(entity)))
+        .catch(err => fastify.log.error({ err, entity }, 'NAV sync scheduler: sync could not start'));
     }
   };
 

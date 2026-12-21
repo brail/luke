@@ -23,6 +23,7 @@ import { getConfig } from './configManager';
 import { toErrorMessage } from './error';
 import { navLogger } from './logger';
 import { guardMaintenance } from './maintenanceMode';
+import { navReadyForScheduledRun } from './navConfig';
 import { runOnNavPool } from './navPoolGate';
 import { isRunDue, readReplicaAttempt } from './navSyncCadence';
 import { notifyAdmins, notifyDeduped, SYSTEM_FAILURE_DEDUP_MS } from './notifications';
@@ -136,6 +137,8 @@ export function registerPortafoglioSyncScheduler(
 
     // From the stored last attempt, so a restart, a restore or another instance keeps the cadence (#311).
     if (!isRunDue(await readReplicaAttempt(prisma, PORTAFOGLIO_STATE_TABLE), config.intervalMinutes ?? NAV_SYNC_DEFAULT_INTERVAL_MINUTES.portafoglio)) return;
+
+    if (!(await navReadyForScheduledRun(prisma, 'Portafoglio sync scheduler', fastify.log))) return;
 
     // Gate, then lock, around _runSync (not the outer tick): _runSync is fire-and-forget from here,
     // so the tick returns almost instantly — the gate and the lock must span the actual sync work.

@@ -207,9 +207,16 @@ The gate is per process: another API instance closes its own pool when it reads
 the new settings.
 
 If `integrations.nav.host` is not configured, the scheduler skips the tick
-silently, without logging errors (expected behavior on a fresh install). It
-also skips the tick when `integrations.nav.syncEnabled` is `false` or holds a
-value the registry refuses. A seeded
+silently, without logging errors (expected behavior on a fresh install). With
+the host set and another connection field missing, a due run is skipped too
+and no failure is recorded: the first skip warns once and tells the admins
+once that the scheduled syncs are suspended (`Sincronizzazioni NAV sospese`,
+deduplicated across schedulers and restarts for six hours), then nothing until
+the configuration is complete again. A stored value its schema refuses, or one
+that does not decrypt, still lets the run start and report its failure
+(`navReadyForScheduledRun`, also used by the portfolio and KIMO replica
+schedulers). The master-data scheduler also skips the tick when
+`integrations.nav.syncEnabled` is `false` or holds a value the registry refuses. A seeded
 database carries the placeholder host, so there only `syncEnabled` stops the
 scheduler.
 
