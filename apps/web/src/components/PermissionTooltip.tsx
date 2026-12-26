@@ -21,7 +21,8 @@ interface PermissionTooltipProps {
  * Explanatory tooltip for a control disabled by a missing permission, when that control is not a
  * `Button` — a native `<button>`, a `Checkbox`, a whole group of controls. For a `Button`, use
  * `PermissionButton` instead: it also applies the `opacity-50 cursor-not-allowed` styling this
- * component leaves to the caller.
+ * component leaves to the caller. For a dropdown menu item, use `PermissionMenuItem`: the arrow
+ * keys do not reach a span inside a menu.
  *
  * Renders `children` untouched when the permission is there, so the tooltip and the extra tab stop
  * only exist in the state they explain.

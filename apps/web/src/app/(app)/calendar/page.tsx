@@ -8,6 +8,8 @@ import { markedLabel, type CalendarDate } from '@luke/core';
 
 import { ConfirmDialog } from '../../../components/ConfirmDialog';
 import { FullscreenOverlay } from '../../../components/FullscreenOverlay';
+import { PermissionButton } from '../../../components/PermissionButton';
+import { PermissionMenuItem } from '../../../components/PermissionMenuItem';
 import { Badge } from '../../../components/ui/badge';
 import { Button } from '../../../components/ui/button';
 import { Card, CardContent } from '../../../components/ui/card';
@@ -217,10 +219,8 @@ export default function CalendarPage() {
     onError: err => toast.error(getTrpcErrorMessage(err, { CONFLICT: 'Il gruppo non è congelato' })),
   });
 
-  const canSync = can('season_calendar:sync');
   const canUpdate = can('season_calendar:update');
   const canFreeze = can('season_calendar:freeze');
-  const canUnfreeze = can('season_calendar:unfreeze');
 
   // ─── Planning vs maintenance state ───────────────────────────────────────
   // Derived from PlanningGroup.frozenAt (no new endpoint — planningGroup.list already returns it
@@ -240,7 +240,7 @@ export default function CalendarPage() {
     .map(g => g.frozenAt)
     .filter((d): d is string => !!d)
     .sort((a, b) => new Date(b).getTime() - new Date(a).getTime())[0] ?? null;
-  const showFreezeInBar = canFreeze && seasonState === 'planning';
+  const showFreezeInBar = seasonState === 'planning';
 
   const handleDayClickTimed = useCallback((date: CalendarDate, time: string) => setCreateAt({ date, time }), []);
   const onDayClickTimedProp = canUpdate ? handleDayClickTimed : undefined;
@@ -263,9 +263,7 @@ export default function CalendarPage() {
     [filteredMilestones]
   );
 
-  const { data: holidayCountries = [] } = trpc.holidays.listCountries.useQuery(undefined, { staleTime: 60 * 60 * 1000 });
-  const holidayCountryCodes = useMemo(() => holidayCountries.map(c => c.code), [holidayCountries]);
-  const holidayDates = useHolidays(holidayCountryCodes);
+  const { holidays: holidayDates, failed: holidaysFailed } = useHolidays();
 
   // From every event, not only those the function chips show: a notification link may open a hidden one.
   const activeEvent = useMemo(
@@ -307,15 +305,13 @@ export default function CalendarPage() {
 
   const actionBar = (
     <div className="flex gap-2 items-center">
-      {canUpdate && (
-        <Button size="sm" onClick={() => setCreateAt({})} disabled={!calendar}>
-          <Plus size={14} className="mr-1" />Nuovo evento
-        </Button>
-      )}
+      <PermissionButton hasPermission={canUpdate} tooltip="Non hai i permessi per creare eventi" size="sm" onClick={() => setCreateAt({})} disabled={!calendar}>
+        <Plus size={14} className="mr-1" />Nuovo evento
+      </PermissionButton>
       {showFreezeInBar && (
-        <Button size="sm" variant="outline" onClick={() => setPickerAction('freeze')} disabled={!calendar}>
+        <PermissionButton hasPermission={canFreeze} tooltip="Non hai i permessi per congelare la pianificazione" size="sm" variant="outline" onClick={() => setPickerAction('freeze')} disabled={!calendar}>
           <Snowflake size={14} className="mr-1" />Congela pianificazione
-        </Button>
+        </PermissionButton>
       )}
       <div className="flex border rounded-md overflow-hidden">
         <Button variant={view === 'month' ? 'default' : 'ghost'} size="sm" className="rounded-none border-0" onClick={() => setView('month')} title="Mese"><CalendarDays size={14} /></Button>
@@ -334,46 +330,35 @@ export default function CalendarPage() {
             <CalendarPlus size={13} className="mr-2" />Iscriviti ai calendari Google
           </DropdownMenuItem>
           <DropdownMenuSeparator />
-          {canUpdate && (
-            <>
-              <DropdownMenuItem onClick={() => setCloneOpen(true)} disabled={!calendar}>
-                <Copy size={13} className="mr-2" />Clona da…
-              </DropdownMenuItem>
-              <DropdownMenuItem onClick={() => setTemplateOpen(true)} disabled={!calendar}>
-                Applica template
-              </DropdownMenuItem>
-              <DropdownMenuItem onClick={() => setManageGroupsOpen(true)} disabled={!calendar}>
-                Gruppi di pianificazione
-              </DropdownMenuItem>
-              {canFreeze && !showFreezeInBar && (
-                <DropdownMenuItem onClick={() => setPickerAction('freeze')} disabled={!calendar}>
-                  <Snowflake size={13} className="mr-2" />
-                  Congela pianificazione
-                </DropdownMenuItem>
-              )}
-              {canFreeze && (
-                <DropdownMenuItem onClick={() => setPickerAction('amend')} disabled={!calendar}>
-                  <Snowflake size={13} className="mr-2" />
-                  Aggiorna congelamento
-                </DropdownMenuItem>
-              )}
-            </>
+          <PermissionMenuItem hasPermission={canUpdate} tooltip="Non hai i permessi per clonare un calendario" onClick={() => setCloneOpen(true)} disabled={!calendar}>
+            <Copy size={13} className="mr-2" />Clona da…
+          </PermissionMenuItem>
+          <PermissionMenuItem hasPermission={canUpdate} tooltip="Non hai i permessi per applicare un template" onClick={() => setTemplateOpen(true)} disabled={!calendar}>
+            Applica template
+          </PermissionMenuItem>
+          <PermissionMenuItem hasPermission={canUpdate} tooltip="Non hai i permessi per gestire i gruppi di pianificazione" onClick={() => setManageGroupsOpen(true)} disabled={!calendar}>
+            Gruppi di pianificazione
+          </PermissionMenuItem>
+          {!showFreezeInBar && (
+            <PermissionMenuItem hasPermission={canFreeze} tooltip="Non hai i permessi per congelare la pianificazione" onClick={() => setPickerAction('freeze')} disabled={!calendar}>
+              <Snowflake size={13} className="mr-2" />Congela pianificazione
+            </PermissionMenuItem>
           )}
-          {canUnfreeze && (
-            <DropdownMenuItem onClick={() => setPickerAction('unfreeze')} disabled={!calendar}>
-              <Snowflake size={13} className="mr-2" />
-              Forza scongelamento (admin)
-            </DropdownMenuItem>
-          )}
-          {(canUpdate || canUnfreeze) && <DropdownMenuSeparator />}
-          {canSync && (
-            <DropdownMenuItem
-              onClick={() => calendar && triggerSyncMutation.mutate({ calendarId: calendar.id })}
-              disabled={!calendar || triggerSyncMutation.isPending}
-            >
-              <RefreshCw size={13} className={cn('mr-2', triggerSyncMutation.isPending && 'animate-spin')} />Sincronizza
-            </DropdownMenuItem>
-          )}
+          <PermissionMenuItem hasPermission={canFreeze} tooltip="Non hai i permessi per aggiornare il congelamento" onClick={() => setPickerAction('amend')} disabled={!calendar}>
+            <Snowflake size={13} className="mr-2" />Aggiorna congelamento
+          </PermissionMenuItem>
+          <PermissionMenuItem hasPermission={can('season_calendar:unfreeze')} tooltip="Solo un admin può scongelare la pianificazione" onClick={() => setPickerAction('unfreeze')} disabled={!calendar}>
+            <Snowflake size={13} className="mr-2" />Forza scongelamento (admin)
+          </PermissionMenuItem>
+          <DropdownMenuSeparator />
+          <PermissionMenuItem
+            hasPermission={can('season_calendar:sync')}
+            tooltip="Non hai i permessi per sincronizzare il calendario"
+            onClick={() => calendar && triggerSyncMutation.mutate({ calendarId: calendar.id })}
+            disabled={!calendar || triggerSyncMutation.isPending}
+          >
+            <RefreshCw size={13} className={cn('mr-2', triggerSyncMutation.isPending && 'animate-spin')} />Sincronizza
+          </PermissionMenuItem>
         </DropdownMenuContent>
       </DropdownMenu>
     </div>
@@ -488,6 +473,9 @@ export default function CalendarPage() {
         />
       )}
       {filterStrip}
+      {holidaysFailed && (
+        <p role="alert" className="mb-3 text-sm text-destructive">Festività non caricate: riprova più tardi.</p>
+      )}
       <Card>
         <CardContent className="p-0">
           {calendarLoading || milestonesLoading || !zone || !viewDay ? (
@@ -745,6 +733,7 @@ export default function CalendarPage() {
           seasonId={season?.id ?? ''}
           events={postApplyWizard.events}
           holidayDates={holidayDates}
+          holidaysFailed={holidaysFailed}
         />
       )}
 

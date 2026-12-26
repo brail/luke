@@ -48,6 +48,8 @@ interface Props {
   /** Events just created by the `applyTemplate` call for `planningGroupId` that the user can list — not the whole calendar. */
   events: CalendarEventItem[];
   holidayDates: HolidayMap;
+  /** The holidays could not load: `holidayDates` being empty does not mean there are none. */
+  holidaysFailed: boolean;
 }
 
 /**
@@ -61,7 +63,7 @@ interface Props {
  * Draft dates are client-only until the user advances past a step — no autosave per keystroke —
  * so back/forth navigation never leaves a half-written state.
  */
-export function PlanningWizard({ open, onClose, onFrozen, calendarId, planningGroupId, brandId, seasonId, zone: openingZone, events, holidayDates }: Props) {
+export function PlanningWizard({ open, onClose, onFrozen, calendarId, planningGroupId, brandId, seasonId, zone: openingZone, events, holidayDates, holidaysFailed }: Props) {
   // The zone the wizard opened with (ADR-035 (superseded by ADR-036)): the drafts are read in it once, so a profile change
   // while it is open neither reorders the steps nor turns a draft into an unrequested move.
   const [zone] = useState(openingZone);
@@ -130,7 +132,7 @@ export function PlanningWizard({ open, onClose, onFrozen, calendarId, planningGr
     const groupRows = (layout?.groups.flatMap(g => g.rows) ?? []).filter(r => r.planningGroupId === planningGroupId);
     return [...new Set(groupRows.map(r => r.vendorId).filter((v): v is string => !!v))];
   }, [layout, planningGroupId]);
-  const closedDates = useVendorClosures(relevantVendorIds, seasonId);
+  const { closedDates, failed: closuresFailed } = useVendorClosures(relevantVendorIds, seasonId);
 
   const utils = trpc.useUtils();
   const updateMilestone = trpc.seasonCalendar.updateMilestone.useMutation({
@@ -261,6 +263,17 @@ export function PlanningWizard({ open, onClose, onFrozen, calendarId, planningGr
                   </Tooltip>
                 )}
               </p>
+
+              {holidaysFailed && (
+                <p role="alert" className="text-sm text-destructive">
+                  Festività non caricate: riprova più tardi.
+                </p>
+              )}
+              {closuresFailed && (
+                <p role="alert" className="text-sm text-destructive">
+                  Chiusure dei fornitori non caricate: riprova più tardi.
+                </p>
+              )}
 
               <EventStep
                 event={currentEvent}

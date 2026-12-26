@@ -21,7 +21,7 @@ import {
 } from './ClusterMoqCharts';
 import { ClusterOverview } from './ClusterOverview';
 import { EmptyContextCard } from './EmptyContextCard';
-import { QueryStateMessage } from './QueryStateMessage';
+import { MissingLayoutMessage, QueryStateMessage } from './QueryStateMessage';
 
 const INCOMPLETE_ROWS_HINT =
   "Le righe incomplete sono contate in Qualità Dato (Statistiche Collezione); i fornitori senza minimo per colore sono nell'anagrafica fornitori.";
@@ -46,19 +46,12 @@ export function ClusterMoqCoverage() {
     return (
       <Card>
         <CardContent>
-          {layout === undefined ? (
-            // A background refetch that fails keeps the loaded layout: the error replaces only a missing one.
-            isError ? (
-              <QueryStateMessage variant="error" message="Errore nel caricamento del Collection Layout — riprova più tardi" />
-            ) : (
-              <QueryStateMessage variant="loading" message="Caricamento…" />
-            )
+          {!layout ? (
+            <MissingLayoutMessage layout={layout} isError={isError} />
           ) : (
             <QueryStateMessage
               variant="empty"
-              message={layout === null
-                ? 'Nessun Collection Layout per questo brand e stagione'
-                : `Nessuna riga completa: servono strategy, posizionamento, SKU e Qty Forecast e un fornitore con il minimo per colore. ${INCOMPLETE_ROWS_HINT}`}
+              message={`Nessuna riga completa: servono strategy, posizionamento, SKU e Qty Forecast e un fornitore con il minimo per colore. ${INCOMPLETE_ROWS_HINT}`}
             />
           )}
         </CardContent>

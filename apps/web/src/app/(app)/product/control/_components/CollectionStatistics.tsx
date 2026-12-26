@@ -4,6 +4,7 @@ import { useMemo } from 'react';
 
 import type { RouterOutputs } from '@luke/api';
 
+import { Card, CardContent } from '../../../../../components/ui/card';
 import { useAppContext } from '../../../../../contexts/AppContextProvider';
 import { trpc } from '../../../../../lib/trpc';
 import { useControlLayout } from '../_hooks/useControlLayout';
@@ -12,6 +13,7 @@ import { DataQualityScoreboard } from './DataQualityScoreboard';
 import { EmptyContextCard } from './EmptyContextCard';
 import { MarginBreakdownCard } from './MarginBreakdownCard';
 import { PositioningMarginCrosstab } from './PositioningMarginCrosstab';
+import { MissingLayoutMessage } from './QueryStateMessage';
 import { RetailPriceDistributionCard } from './RetailPriceDistributionCard';
 import { VendorEfficiencyCard } from './VendorEfficiencyCard';
 
@@ -35,9 +37,9 @@ export interface CollectionStatsCardProps {
  */
 export function CollectionStatistics() {
   const { brand, season } = useAppContext();
-  const { layout, enabled, contextLoading } = useControlLayout();
+  const { layout, isError, enabled, contextLoading } = useControlLayout();
 
-  const { data: parameterSets = [] } = trpc.pricing.parameterSets.list.useQuery(
+  const { data: parameterSets = [], isLoadingError: parameterSetsFailed } = trpc.pricing.parameterSets.list.useQuery(
     { brandId: brand?.id ?? '', seasonId: season?.id ?? '' },
     { enabled: !!brand?.id && !!season?.id }
   );
@@ -51,7 +53,13 @@ export function CollectionStatistics() {
   }
 
   if (!layout) {
-    return null;
+    return (
+      <Card>
+        <CardContent>
+          <MissingLayoutMessage layout={layout} isError={isError} />
+        </CardContent>
+      </Card>
+    );
   }
 
   if (allRows.length === 0) {
@@ -60,6 +68,11 @@ export function CollectionStatistics() {
 
   return (
     <div className="space-y-4">
+      {parameterSetsFailed && (
+        <p role="alert" className="text-sm text-destructive">
+          Set di parametri non caricati: i margini non sono calcolati. Riprova più tardi.
+        </p>
+      )}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
         <RetailPriceDistributionCard rows={allRows} parameterSets={parameterSets} />
         <MarginBreakdownCard rows={allRows} parameterSets={parameterSets} />

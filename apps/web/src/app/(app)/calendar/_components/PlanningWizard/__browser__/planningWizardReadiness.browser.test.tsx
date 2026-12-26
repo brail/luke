@@ -66,6 +66,7 @@ const {
   releaseMock,
   updateMilestoneMock,
   layoutQueryState,
+  closuresQuery,
   toastErrorMock,
 } = vi.hoisted(() => ({
   acquireManyMock: vi.fn<(input: { entities: unknown }) => Promise<{ expiresAt: string }[]>>(
@@ -91,6 +92,7 @@ const {
     isError: false,
     error: null as unknown,
   },
+  closuresQuery: { data: [] as never[] | undefined, isLoadingError: false },
   toastErrorMock: vi.fn(),
 }));
 
@@ -115,7 +117,7 @@ vi.mock('../../../../../../lib/trpc', () => ({
         useMutation: () => ({ mutateAsync: updateMilestoneMock, isPending: false }),
       },
     },
-    holidays: { listVendorClosuresBatch: { useQuery: () => ({ data: [] }) } },
+    holidays: { listVendorClosuresBatch: { useQuery: () => closuresQuery } },
     // Reached only by a CONFLICT on save, which these tests never produce.
     useUtils: () => ({ seasonCalendar: { listMilestones: { invalidate: async () => undefined } } }),
   },
@@ -129,7 +131,7 @@ vi.mock('sonner', () => ({ toast: { error: toastErrorMock, success: vi.fn() } })
 // Real `PlanningWizard` renders a `Tooltip` once the lock is acquired (the session-expiry hint) —
 // `TooltipProvider` is mounted once app-wide in `components/Providers.tsx`; a real render outside
 // it throws, so it is provided here the same way `PermissionControls.browser.test.tsx` does.
-function wizardElement(onClose: () => void = () => undefined) {
+function wizardElement(onClose: () => void = () => undefined, holidaysFailed = false) {
   return (
     <TooltipProvider delayDuration={0}>
       <PlanningWizard
@@ -143,6 +145,7 @@ function wizardElement(onClose: () => void = () => undefined) {
         seasonId={SEASON_ID}
         events={EVENTS}
         holidayDates={new Map()}
+        holidaysFailed={holidaysFailed}
       />
     </TooltipProvider>
   );
@@ -164,6 +167,7 @@ describe('PlanningWizard — readiness gating at the component boundary', () => 
 
   afterEach(() => {
     vi.restoreAllMocks();
+    Object.assign(closuresQuery, { data: [], isLoadingError: false });
   });
 
   test('cold layout pending → not usable: no event content, Next and Indietro disabled', async () => {
@@ -215,6 +219,21 @@ describe('PlanningWizard — readiness gating at the component boundary', () => 
     await expect.element(screen.getByRole('button', { name: 'Avanti' })).toBeEnabled();
     await expect.element(screen.getByRole('button', { name: 'Indietro' })).toBeDisabled(); // step 0
     expect(screen.container.textContent).not.toContain('Preparazione sessione');
+    expect(screen.container.textContent).not.toContain('Chiusure dei fornitori non caricate');
+  });
+
+  test('vendor closures and holidays that fail to load are named, and planning goes on (#129)', async () => {
+    Object.assign(closuresQuery, { data: undefined, isLoadingError: true });
+    setLayoutQuery({ status: 'success', data: null, isPending: false, isError: false, error: null });
+    acquireManyMock.mockResolvedValueOnce([
+      { expiresAt: new Date(Date.now() + 60_000).toISOString() },
+    ]);
+
+    const screen = await render(wizardElement(undefined, true));
+
+    await expect.element(screen.getByText('Festività non caricate: riprova più tardi.')).toBeVisible();
+    await expect.element(screen.getByText('Chiusure dei fornitori non caricate: riprova più tardi.')).toBeVisible();
+    await expect.element(screen.getByRole('button', { name: 'Avanti' })).toBeEnabled();
   });
 });
 
