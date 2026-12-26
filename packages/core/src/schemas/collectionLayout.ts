@@ -1,5 +1,6 @@
 import { z } from 'zod';
 
+import { boundedArray, INPUT_LIST_MAX } from './pagination.js';
 import { MandatoryReasonSchema } from './reason.js';
 
 /**
@@ -93,8 +94,7 @@ export type CollectionGroupInput = z.infer<typeof CollectionGroupInputSchema>;
 export const CollectionLayoutSettingsSchema = z.object({
   skuBudget: z.number().int().min(0).optional().nullable(),
   // null = no saved preference: COLLECTION_COLUMNS_DEFAULT_HIDDEN applies.
-  hiddenColumns: z
-    .array(CollectionColumnKeySchema)
+  hiddenColumns: boundedArray(CollectionColumnKeySchema, COLLECTION_TABLE_COLUMNS.length)
     .refine(keys => new Set(keys).size === keys.length, 'Colonna ripetuta')
     .refine(
       keys => COLLECTION_TABLE_COLUMNS.length - keys.length <= COLLECTION_COLUMNS_MAX_VISIBLE,
@@ -102,8 +102,7 @@ export const CollectionLayoutSettingsSchema = z.object({
     )
     .optional()
     .nullable(),
-  availableGenders: z
-    .array(z.enum(COLLECTION_GENDER))
+  availableGenders: boundedArray(z.enum(COLLECTION_GENDER), COLLECTION_GENDER.length)
     .min(1)
     .refine(genders => new Set(genders).size === genders.length, 'Gender ripetuto')
     .optional(),
@@ -146,7 +145,7 @@ export const CollectionLayoutRowInputSchema = z.object({
   // Optional — pricing
   toolingQuotation: z.number().positive().optional().nullable(),
   // Optional — sub-flows buffered in the drawer, committed atomically with the row save
-  quotations: z.array(z.lazy(() => CollectionRowQuotationDraftSchema)).optional(),
+  quotations: boundedArray(z.lazy(() => CollectionRowQuotationDraftSchema), INPUT_LIST_MAX.quotations).optional(),
   // Transient, never persisted to a column — only to enrich the audit log when phaseId really changes
   phaseChangeNote: z.string().max(500).optional().nullable(),
 });
@@ -214,7 +213,7 @@ export const CollectionCatalogItemInputSchema = z.object({
   value: z.string().min(1).max(100),
   label: z.string().min(1).max(200),
   order: z.number().int().min(0).optional(),
-  iso9001Categories: z.array(z.enum(ISO9001_CATEGORIES)).optional().nullable(),
+  iso9001Categories: boundedArray(z.enum(ISO9001_CATEGORIES), ISO9001_CATEGORIES.length).optional().nullable(),
 });
 export type CollectionCatalogItemInput = z.infer<
   typeof CollectionCatalogItemInputSchema

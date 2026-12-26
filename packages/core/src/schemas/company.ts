@@ -1,5 +1,7 @@
 import { z } from 'zod';
 
+import { boundedArray, INPUT_LIST_MAX } from './pagination.js';
+
 /** Well-known function slugs seeded on first install. Used to guard against accidental deletion. */
 export const COMPANY_FUNCTION_SEED_SLUGS = ['product', 'sales', 'sourcing'] as const;
 export type CompanyFunctionSeedSlug = (typeof COMPANY_FUNCTION_SEED_SLUGS)[number];
@@ -43,7 +45,7 @@ export const CompanyTeamInputSchema = z.object({
   name: z.string().min(1).max(80),
   description,
   isActive: z.boolean().optional(),
-  brandIds: z.array(z.uuid()).optional(),
+  brandIds: boundedArray(z.uuid(), INPUT_LIST_MAX.records).optional(),
 });
 export type CompanyTeamInput = z.infer<typeof CompanyTeamInputSchema>;
 
@@ -59,7 +61,7 @@ export type CompanyTeamUpdateInput = z.infer<typeof CompanyTeamUpdateInputSchema
 /** Input schema for adding one or more users to a team with a specified role. */
 export const CompanyTeamMembershipInputSchema = z.object({
   teamId: z.uuid(),
-  userIds: z.array(z.uuid()).min(1),
+  userIds: boundedArray(z.uuid(), INPUT_LIST_MAX.records).min(1),
   role: CompanyTeamMemberRoleEnum.optional().default('MEMBER'),
 });
 export type CompanyTeamMembershipInput = z.infer<typeof CompanyTeamMembershipInputSchema>;
@@ -67,7 +69,7 @@ export type CompanyTeamMembershipInput = z.infer<typeof CompanyTeamMembershipInp
 /** Input schema for removing one or more users from a team. */
 export const CompanyTeamMembershipRemoveInputSchema = z.object({
   teamId: z.uuid(),
-  userIds: z.array(z.uuid()).min(1),
+  userIds: boundedArray(z.uuid(), INPUT_LIST_MAX.records).min(1),
 });
 export type CompanyTeamMembershipRemoveInput = z.infer<typeof CompanyTeamMembershipRemoveInputSchema>;
 

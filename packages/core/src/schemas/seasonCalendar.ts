@@ -4,6 +4,7 @@ import { calendarDaysBetween } from '../utils/dateUtils.js';
 import { partialWithoutDefaults } from '../utils/zod.js';
 
 import { CalendarDateSchema, CalendarInstantSchema } from './dates.js';
+import { boundedArray, INPUT_LIST_MAX } from './pagination.js';
 import { MandatoryReasonSchema } from './reason.js';
 
 /** The fields of a vendor closure, unrefined so the dialog can pick from them (Zod 4 refuses `.pick`
@@ -68,7 +69,7 @@ export const CalendarEventBaseSchema = z.object({
   allDay:                       z.boolean().default(false),
   publishExternally:            z.boolean().default(true),
   templateItemId:               z.uuid().optional(),
-  visibilityFunctionIds:        z.array(z.uuid()).min(1, 'Seleziona almeno una funzione'),
+  visibilityFunctionIds:        boundedArray(z.uuid(), INPUT_LIST_MAX.functions).min(1, 'Seleziona almeno una funzione'),
 });
 
 export type CalendarEventInput = z.infer<typeof CalendarEventBaseSchema>;
@@ -154,7 +155,7 @@ const ConfirmHidesFromCallerSchema = z.boolean().optional();
  * not the whole list, so a share someone else added meanwhile stays. Omitted is no change (no default:
  * an update input fills in nothing, #225).
  */
-const ShareUserIdsSchema = z.array(z.uuid()).optional();
+const ShareUserIdsSchema = boundedArray(z.uuid(), INPUT_LIST_MAX.records).optional();
 
 /** What `seasonCalendar.createMilestone` accepts: the event, and the people it is shared with from the start. */
 export const CalendarEventCreateInputSchema = CalendarEventBaseSchema.extend({
@@ -249,7 +250,7 @@ export const MilestoneTemplateItemBaseSchema = z.object({
   durationDays:         z.number().int().min(1).default(1),
   allDay:               z.boolean().default(true),
   publishExternally:    z.boolean().default(true),
-  visibilityFunctionIds: z.array(z.uuid()).min(1, 'Seleziona almeno una funzione'),
+  visibilityFunctionIds: boundedArray(z.uuid(), INPUT_LIST_MAX.functions).min(1, 'Seleziona almeno una funzione'),
 });
 
 /** `offsetDays` is relative to the template's anchor date. */
@@ -276,7 +277,7 @@ export const CloneSeasonCalendarInputSchema = z.object({
   sourceSeasonId: z.uuid(),
   targetBrandId: z.uuid(),
   targetSeasonId: z.uuid(),
-  sourcePlanningGroupIds: z.array(z.uuid()).min(1),
+  sourcePlanningGroupIds: boundedArray(z.uuid(), INPUT_LIST_MAX.functions).min(1),
   dateShiftDays: z.number().int(),
   /** When false (default), only active (non-cancelled) events are cloned. */
   includeCancelled: z.boolean().default(false),

@@ -11,6 +11,8 @@ import { TRPCError } from '@trpc/server';
 import { z } from 'zod';
 
 import {
+  boundedArray,
+  INPUT_LIST_MAX,
   CompanyProfileInputSchema,
   CompanyFunctionInputSchema,
   CompanyFunctionUpdateInputSchema,
@@ -283,7 +285,7 @@ const companyFunctionRouter = router({
   reorder: protectedProcedure
     .use(requirePermission('company_function:update'))
     .use(withRateLimit('companyStructureMutations'))
-    .input(z.object({ orderedIds: z.array(z.uuid()) }))
+    .input(z.object({ orderedIds: boundedArray(z.uuid(), INPUT_LIST_MAX.functions) }))
     .mutation(async ({ ctx, input }) => {
       await ctx.prisma.$transaction(async tx => {
         // Every row first, `ORDER BY id`: the order calendar writers lock functions in
@@ -301,7 +303,7 @@ const companyFunctionRouter = router({
         action: 'COMPANY_FUNCTION_REORDERED',
         targetType: 'CompanyFunction',
         result: 'SUCCESS',
-        metadata: { orderedIds: input.orderedIds },
+        metadata: { count: input.orderedIds.length },
       });
 
       return { ok: true };

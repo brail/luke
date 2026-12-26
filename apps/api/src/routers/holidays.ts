@@ -1,7 +1,7 @@
 import { TRPCError } from '@trpc/server';
 import { z } from 'zod';
 
-import { NagerHolidaysSchema, parseCalendarDate, utcMidnightOf, VendorClosureUpsertInputSchema } from '@luke/core';
+import { boundedArray, INPUT_LIST_MAX, NagerHolidaysSchema, parseCalendarDate, utcMidnightOf, VendorClosureUpsertInputSchema } from '@luke/core';
 import { outboundFetch } from '@luke/core/server';
 import { Prisma } from '@luke/db';
 
@@ -180,7 +180,7 @@ export const holidaysRouter = router({
   listHolidays: protectedProcedure
     .use(requirePermission('season_calendar:read'))
     .input(z.object({
-      countryCodes: z.array(z.string().length(2)).optional(),
+      countryCodes: boundedArray(z.string().length(2), INPUT_LIST_MAX.countries).optional(),
       year: z.number().int().min(2020).max(2040).optional(),
     }))
     .query(async ({ input, ctx }) => {
@@ -284,7 +284,7 @@ export const holidaysRouter = router({
     .input(z.object({
       vendorId: z.uuid(),
       seasonId: z.uuid(),
-      countryCodes: z.array(z.string().length(2)).min(1),
+      countryCodes: boundedArray(z.string().length(2), INPUT_LIST_MAX.countries).min(1),
     }))
     .mutation(async ({ input, ctx }) => {
       const [vendor, season] = await Promise.all([
@@ -401,7 +401,7 @@ export const holidaysRouter = router({
   confirmVendorClosures: protectedProcedure
     .use(requirePermission('season_calendar:configure'))
     .input(z.object({
-      ids: z.array(z.uuid()).min(1),
+      ids: boundedArray(z.uuid(), INPUT_LIST_MAX.records).min(1),
     }))
     .mutation(async ({ input, ctx }) => {
       const now = new Date();

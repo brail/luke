@@ -1,5 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 
+import { INPUT_LIST_MAX } from '@luke/core';
+
 import {
   bindInClause,
   buildNavSyncFilter,
@@ -60,6 +62,16 @@ describe('buildNavSyncFilter', () => {
     const { req, inputs } = fakeRequest();
     result.bindParams(req);
     expect(inputs).toEqual([['ex0', 'V9']]);
+  });
+
+  it.each(['whitelist', 'exclude'])('a %s of the most codes a filter takes stays under the 2,100 parameters SQL Server allows', mode => {
+    const navNos = Array.from({ length: INPUT_LIST_MAX.navCodes }, (_, i) => `V${i}`);
+    const result = buildNavSyncFilter({ mode, navNos, active: true }, logger, 'vendor');
+    if (result.shouldSkip) throw new Error('expected predicates');
+    const { req, inputs } = fakeRequest();
+    result.bindParams(req);
+    expect(inputs).toHaveLength(navNos.length);
+    expect(inputs.length).toBeLessThan(2100);
   });
 
   it.each([

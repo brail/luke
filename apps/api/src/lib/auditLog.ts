@@ -261,7 +261,6 @@ const SAFE_KEY_LIST = [
   'toSeasonId',
   'previousNavBrandId',
   'previousNavSeasonId',
-  'orderedIds',
   'oldLogoKey',
 
   // Generic descriptors of the affected entity

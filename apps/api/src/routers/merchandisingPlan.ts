@@ -16,6 +16,8 @@ import { TRPCError } from '@trpc/server';
 import { z } from 'zod';
 
 import {
+  boundedArray,
+  INPUT_LIST_MAX,
   MerchandisingPlanRowInputSchema,
   MerchandisingComponentInputSchema,
   MerchandisingSpecsheetInputSchema,
@@ -352,7 +354,7 @@ export const merchandisingPlanRouter = router({
     .input(
       z.object({
         planId: z.uuid(),
-        rows: z.array(z.object({ id: z.uuid(), order: z.number().int() })),
+        rows: boundedArray(z.object({ id: z.uuid(), order: z.number().int() }), INPUT_LIST_MAX.rows),
       })
     )
     .mutation(async ({ input, ctx }) => {
@@ -446,7 +448,7 @@ export const merchandisingPlanRouter = router({
     .input(
       z.object({
         specsheetId: z.uuid(),
-        components: z.array(MerchandisingComponentInputSchema),
+        components: boundedArray(MerchandisingComponentInputSchema, INPUT_LIST_MAX.components),
       })
     )
     .mutation(async ({ input, ctx }) => {

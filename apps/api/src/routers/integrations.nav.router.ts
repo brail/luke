@@ -7,7 +7,7 @@
 import { TRPCError } from '@trpc/server';
 import { z } from 'zod';
 
-import { NAV_MASTER_DATA_ENTITIES, NAV_SYNC_ENTITIES, NavSyncScheduleInputSchema, calendarDateOf, isInstantInRange, navConfigSchema, type CalendarDate } from '@luke/core';
+import { INPUT_LIST_MAX, NAV_MASTER_DATA_ENTITIES, NAV_SYNC_ENTITIES, NavSyncScheduleInputSchema, boundedArray, calendarDateOf, isInstantInRange, navConfigSchema, type CalendarDate } from '@luke/core';
 import { createSyncRequest, getNavDbConfig, getPool, closePool, NavConfigIncompleteError, navConnectionChanged, navDateOrNull, runNavSync, testNavConnection, sanitizeCompany } from '@luke/nav';
 
 import { logAudit } from '../lib/auditLog';
@@ -252,7 +252,7 @@ const navSyncRouter = router({
     .input(z.object({
       entity: z.enum(NAV_SYNC_ENTITIES),
       mode: z.enum(['all', 'whitelist', 'exclude']),
-      navNos: z.array(z.string()),
+      navNos: boundedArray(z.string(), INPUT_LIST_MAX.navCodes),
       active: z.boolean().optional(),
     }))
     .mutation(async ({ input, ctx }) => {

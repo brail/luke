@@ -77,8 +77,8 @@ export const UNCOVERED_NAMESPACES: Record<string, UncoveredDeclaration> = {
   },
   integrations: {
     reason:
-      'saveLdapConfig, auth.saveStrategy, mail.saveConfig, google.saveConfig, google.disconnectOAuth and nav.saveConfig, which only write AppConfig (nav.saveConfig with the pool close spied), auth.getLdapConfig, auth.testLdapConnection and auth.testLdapSearch, with the directory client stubbed, google.exchangeOAuthCode, with the Google exchange spied, google.getOAuthUrl, which builds the URL and its state without contacting Google, google.getConfig, and google.testConnection with the connection spied, nav.brands.list and nav.seasons.list by screenReads.integration.spec.ts, nav.sync.run, with runNavSync spied, nav.testConnection and mail.test, with the connection spied, and nav.sync.getFilter, on its refusal to sales readers (salesSyncPermission), nav.sync.preview, on an unreadable password, and both getPasswordState queries; everything else talks to real external systems (NAV via mssql, Google OAuth, SMTP, S3 storage) and needs a fake layer before it can be tested',
-    uncovered: 6,
+      'saveLdapConfig, auth.saveStrategy, mail.saveConfig, google.saveConfig, google.disconnectOAuth and nav.saveConfig, which only write AppConfig (nav.saveConfig with the pool close spied), auth.getLdapConfig, auth.testLdapConnection and auth.testLdapSearch, with the directory client stubbed, google.exchangeOAuthCode, with the Google exchange spied, google.getOAuthUrl, which builds the URL and its state without contacting Google, google.getConfig, and google.testConnection with the connection spied, nav.brands.list and nav.seasons.list by screenReads.integration.spec.ts, nav.sync.run, with runNavSync spied, nav.testConnection and mail.test, with the connection spied, and nav.sync.getFilter, on its refusal to sales readers (salesSyncPermission), nav.sync.preview, on an unreadable password, nav.sync.saveFilter on a list over its bound (#363), and both getPasswordState queries; everything else talks to real external systems (NAV via mssql, Google OAuth, SMTP, S3 storage) and needs a fake layer before it can be tested',
+    uncovered: 5,
   },
 
   // ── Depend on an external system or on data the suite doesn't have ────────
@@ -110,13 +110,13 @@ export const UNCOVERED_NAMESPACES: Record<string, UncoveredDeclaration> = {
   },
   dashboard: {
     reason:
-      '`getSeasonProgress` and `getKpiStats` from the brand-scope spec (`getSeasonProgress` also from the season-progress spec), `upsertTask` from the dashboard-tasks spec, `getForexRates` (with Frankfurter stubbed) from the forex spec, `getWeeklySales` (a viewer refused) from the sales-sync permission spec and its availability gate and last completion (#253, #319) from the portfolio-filters spec; config and the other task procedures remain',
-    uncovered: 4,
+      '`getSeasonProgress` and `getKpiStats` from the brand-scope spec (`getSeasonProgress` also from the season-progress spec), `upsertTask` from the dashboard-tasks spec, `getForexRates` (with Frankfurter stubbed) from the forex spec, `getWeeklySales` (a viewer refused) from the sales-sync permission spec and its availability gate and last completion (#253, #319) from the portfolio-filters spec; getConfig and saveConfig from the list-bounds spec (#363); getTasks and deleteTask remain',
+    uncovered: 2,
   },
   phaseAlert: {
     reason:
-      'criticalityForRow and bottleneckByEvent are invoked by collectionRowCompletion.integration.spec.ts (the outcome of a completed row, and excluding completed rows from the bottleneck index), saturationHeatmap by the brand-scope and option-sources specs, heatmapBrands by the option-sources spec, seasonPhaseOrder by its own spec (order and brand scope), criticalityForLayout by the visibility spec; the thresholds get/update pair remains uncovered',
-    uncovered: 2,
+      'criticalityForRow and bottleneckByEvent are invoked by collectionRowCompletion.integration.spec.ts (the outcome of a completed row, and excluding completed rows from the bottleneck index), saturationHeatmap by the brand-scope and option-sources specs, heatmapBrands by the option-sources spec, seasonPhaseOrder by its own spec (order and brand scope), criticalityForLayout by the visibility spec; updateThresholds is refused over its bound by the list-bounds spec (#363); reading the thresholds remains uncovered',
+    uncovered: 1,
   },
   catalog: {
     reason:

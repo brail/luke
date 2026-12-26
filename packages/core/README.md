@@ -62,6 +62,7 @@ Shared, runtime-neutral contracts for the Luke monorepo: Zod schemas and their i
 
 <!-- luke-docs:start:concepts -->
 - **One schema, shared by every caller.** A contract is defined here once and imported by the API and web workspaces; request handlers and forms must not maintain parallel Zod definitions.
+- **Every list a procedure accepts has a maximum.** Use `boundedArray(item, max)` with a limit from `INPUT_LIST_MAX`, or the set's size for a closed set; `apps/api/test/inputArrayBounds.spec.ts` refuses an unbounded one.
 - **AppConfig has one registry.** `AppConfigRegistry` defines every runtime key and its validation. Defaults live in `APP_CONFIG_DEFAULTS`, and structured values use the shared JSON-schema helper so `safeParse` reports malformed JSON instead of leaking an exception.
 - **RBAC has two coordinated layers.** Static `resource:action` permissions answer whether an operation is allowed; dot-notation section access answers whether a navigation area is visible. Adding a section requires updating `sectionEnum`, `SECTION_TO_PERMISSION` and `SECTION_ACCESS_DEFAULTS` together.
 - **Browser-safe and server-only surfaces are separate.** The main entry point contains no Node-only crypto. Secrets derived from the master key and the database-backed RBAC configuration are available only from `@luke/core/server`.

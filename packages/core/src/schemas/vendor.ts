@@ -9,7 +9,7 @@ import { partialWithoutDefaults } from '../utils/zod.js';
 
 import { HardDeleteConfirmSchema } from './confirmation.js';
 import { intInRange } from './number.js';
-import { listLimit, ListCursorSchema } from './pagination.js';
+import { boundedArray, INPUT_LIST_MAX, listLimit, ListCursorSchema } from './pagination.js';
 
 /** The largest minimum order quantity a vendor can record, in pairs. */
 const VENDOR_MOQ_MAX = 100_000;
@@ -42,7 +42,7 @@ export const VendorInputSchema = z.object({
   moqPerModel: moq('modello').nullable().optional(),
   moqPerColor: moq('colore'),
   navVendorId: z.string().optional().nullable(),
-  enabledParameterSetIds: z.array(z.uuid()).optional(),
+  enabledParameterSetIds: boundedArray(z.uuid(), INPUT_LIST_MAX.records).optional(),
 });
 
 /** Schema for identifying a single vendor by UUID. */

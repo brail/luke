@@ -1,5 +1,7 @@
 import { z } from 'zod';
 
+import { boundedArray, INPUT_LIST_MAX } from './pagination.js';
+
 const WINDOW_UNIT_MS = { s: 1_000, m: 60_000, h: 3_600_000 } as const;
 type WindowUnit = keyof typeof WINDOW_UNIT_MS;
 const RATE_LIMIT_TIME_WINDOW = new RegExp(`^(\\d+)(${Object.keys(WINDOW_UNIT_MS).join('|')})$`);
@@ -139,7 +141,7 @@ export const AlertBandSchema = z.object({
 
 /** Ordered list of criticality bands for one scope (default or a specific Phase override). */
 export const AlertBandSetSchema = z.object({
-  bands: z.array(AlertBandSchema).min(1),
+  bands: boundedArray(AlertBandSchema, INPUT_LIST_MAX.alertBands).min(1),
 });
 
 /**

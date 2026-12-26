@@ -24,6 +24,8 @@ import { z } from 'zod';
 
 
 import {
+  boundedArray,
+  INPUT_LIST_MAX,
   CalendarEventCreateInputSchema,
   CalendarEventUpdateInputSchema,
   CloneSeasonCalendarInputSchema,
@@ -346,7 +348,7 @@ export const seasonCalendarRouter = router({
     .use(requirePermission('season_calendar:read'))
     .input(z.object({
       seasonId: z.uuid(),
-      brandIds: z.array(z.uuid()).min(1),
+      brandIds: boundedArray(z.uuid(), INPUT_LIST_MAX.records).min(1),
       functionId: z.uuid().optional(),
     }))
     .query(async ({ input, ctx }) => {
@@ -1127,7 +1129,7 @@ export const seasonCalendarRouter = router({
     .use(requirePermission('season_calendar:update'))
     // Rule 5: read only by the event dialog's save (`createMilestone`, `updateMilestone`), so it takes that
     // save's permission; with draft functions a reader could otherwise list whom any function reaches.
-    .input(z.object({ planningGroupId: z.uuid(), visibilityFunctionIds: z.array(z.uuid()), eventId: z.uuid().optional() }))
+    .input(z.object({ planningGroupId: z.uuid(), visibilityFunctionIds: boundedArray(z.uuid(), INPUT_LIST_MAX.functions), eventId: z.uuid().optional() }))
     .query(async ({ input, ctx }) => {
       const group = await resolvePlanningGroupBrandAccess(ctx, input.planningGroupId);
       const brandId = group.calendar.brandId;

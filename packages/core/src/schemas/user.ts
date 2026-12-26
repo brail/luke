@@ -3,8 +3,9 @@ import { z } from 'zod';
 import { Roles } from '../rbac.js';
 
 import { HardDeleteConfirmSchema } from './confirmation.js';
+import { boundedArray } from './pagination.js';
 import { passwordPrefilterSchema } from './password.js';
-import { SectionOverrideInputSchema } from './rbac.js';
+import { sectionEnum, SectionOverrideInputSchema } from './rbac.js';
 
 /**
  * A user's email address in the one form Luke stores and compares (#228): trimmed, lowercase, and
@@ -217,8 +218,7 @@ export const ApprovePendingUserInputSchema = UserIdSchema.extend({
   teamId: z.uuid(),
   email: MailableEmailSchema.optional(),
   role: z.enum(Roles).optional(),
-  sectionOverrides: z
-    .array(SectionOverrideInputSchema)
+  sectionOverrides: boundedArray(SectionOverrideInputSchema, sectionEnum.options.length)
     .refine(items => new Set(items.map(item => item.section)).size === items.length, 'Sezione ripetuta')
     .optional(),
 });

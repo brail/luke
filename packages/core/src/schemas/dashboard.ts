@@ -1,6 +1,7 @@
 import { z } from 'zod';
 
 import { CalendarDateSchema, TimeZoneSchema } from './dates.js';
+import { boundedArray } from './pagination.js';
 
 /** All registered dashboard widget identifiers. Each ID maps to a rendered widget component. */
 export const WIDGET_IDS = [
@@ -58,22 +59,23 @@ const WidgetSaveSchema = z.discriminatedUnion('id', [
 
 /**
  * The layout as `dashboard.saveConfig` accepts it: a clock zone or a forex pair the widget cannot
- * render is refused on save.
+ * render is refused on save, and so is a widget listed twice.
  */
-export const DashboardWidgetsSaveSchema = z.array(WidgetSaveSchema);
+export const DashboardWidgetsSaveSchema = boundedArray(WidgetSaveSchema, WIDGET_IDS.length)
+  .refine(widgets => new Set(widgets.map(w => w.id)).size === widgets.length, 'Widget ripetuto');
 
 /**
  * Ordered array of widget configuration items representing a user's full dashboard layout, as it
  * is read back. A widget's settings its own schema refuses (stored before it was checked on save)
- * are dropped, so the widget shows its defaults and the next save, which sends the whole layout,
- * is accepted.
+ * are dropped, and so is a widget's second entry (saves used to accept one): the next save, which sends
+ * the whole layout, is accepted.
  */
 export const DashboardWidgetsSchema = z.array(
   WidgetConfigItemSchema.transform(item => {
     const checked = WidgetSaveSchema.safeParse(item);
     return checked.success ? checked.data : { ...item, settings: undefined };
   }),
-);
+).transform(widgets => widgets.filter((w, i) => widgets.findIndex(other => other.id === w.id) === i));
 
 /**
  * Input schema for a personal dashboard task (to-do item with optional due date). The due date is a

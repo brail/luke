@@ -8,6 +8,8 @@ import { getHTTPStatusCodeFromError } from '@trpc/server/http';
 import { z } from 'zod';
 
 import {
+  boundedArray,
+  INPUT_LIST_MAX,
   AppConfigRegistry,
   CONFIG_ROUTER_PREFIXES,
   CONFIG_SECRET_PLACEHOLDER,
@@ -179,7 +181,7 @@ const ExportJsonSchema = z.object({
  * }
  */
 const ImportJsonSchema = z.object({
-  items: z.array(ConfigImportItemSchema),
+  items: boundedArray(ConfigImportItemSchema, INPUT_LIST_MAX.configItems),
 });
 
 /**

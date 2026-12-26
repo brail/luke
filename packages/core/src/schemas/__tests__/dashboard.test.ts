@@ -39,6 +39,11 @@ describe('DashboardWidgetsSaveSchema', () => {
     const widgets = [{ id: 'tasks' as const, enabled: false, position: 3, settings: { any: 1 } }];
     expect(DashboardWidgetsSaveSchema.parse(widgets)).toEqual(widgets);
   });
+
+  it('refuses a widget listed twice', () => {
+    const widget = { id: 'tasks', enabled: true, position: 0 };
+    expect(DashboardWidgetsSaveSchema.safeParse([widget, { ...widget, position: 1 }]).error?.issues[0]?.message).toBe('Widget ripetuto');
+  });
 });
 
 describe('DashboardWidgetsSchema, reading a stored layout back', () => {

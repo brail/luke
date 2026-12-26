@@ -6,7 +6,7 @@ import { useForm } from 'react-hook-form';
 import { toast } from 'sonner';
 import { z } from 'zod';
 
-import { CloneSeasonCalendarInputSchema } from '@luke/core';
+import { boundedArray, CloneSeasonCalendarInputSchema, INPUT_LIST_MAX } from '@luke/core';
 
 import { PlanningGroupListRow } from '../../../../components/PlanningGroupListRow';
 import { Button } from '../../../../components/ui/button';
@@ -51,8 +51,7 @@ const CloneFormSchema = CloneSeasonCalendarInputSchema
   .extend({
     sourceBrandId: z.uuid('Seleziona il brand sorgente'),
     sourceSeasonId: z.uuid('Seleziona la stagione sorgente'),
-    sourcePlanningGroupIds: z
-      .array(z.uuid())
+    sourcePlanningGroupIds: boundedArray(z.uuid(), INPUT_LIST_MAX.functions)
       .min(1, 'Seleziona almeno un gruppo di pianificazione'),
     dateShiftDays: z.string().regex(/^-?\d+$/, 'Inserisci un numero intero di giorni'),
   });

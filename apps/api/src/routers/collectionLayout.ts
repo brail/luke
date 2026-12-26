@@ -13,6 +13,8 @@ import { TRPCError } from '@trpc/server';
 import { z } from 'zod';
 
 import {
+  boundedArray,
+  INPUT_LIST_MAX,
   CollectionGroupInputSchema,
   CollectionLayoutRowDuplicateInputSchema,
   CollectionLayoutRowInputSchema,
@@ -484,7 +486,7 @@ const rowsRouter = router({
     .input(
       z.object({
         groupId: z.string(),
-        orderedIds: z.array(z.string()),
+        orderedIds: boundedArray(z.string(), INPUT_LIST_MAX.rows),
       })
     )
     .mutation(async ({ input, ctx }) => {
@@ -724,7 +726,7 @@ const exportRouter = router({
     .use(withRateLimit('exportGeneration'))
     .input(z.object({
       collectionLayoutId: z.uuid(),
-      rowIds: z.array(z.uuid()).optional(),
+      rowIds: boundedArray(z.uuid(), INPUT_LIST_MAX.rows).optional(),
     }))
     .mutation(async ({ ctx, input }) => {
       const layout = await ctx.prisma.collectionLayout.findUnique({
@@ -761,7 +763,7 @@ const exportRouter = router({
     .use(withRateLimit('exportGeneration'))
     .input(z.object({
       collectionLayoutId: z.uuid(),
-      rowIds: z.array(z.uuid()).optional(),
+      rowIds: boundedArray(z.uuid(), INPUT_LIST_MAX.rows).optional(),
     }))
     .mutation(async ({ ctx, input }) => {
       const layout = await ctx.prisma.collectionLayout.findUnique({
@@ -858,7 +860,7 @@ export const collectionLayoutRouter = router({
         fromSeasonId: z.uuid(),
         toBrandId: z.uuid(),
         toSeasonId: z.uuid(),
-        rows: z.array(z.object({ id: z.uuid(), copyQuotations: z.boolean() })).optional(),
+        rows: boundedArray(z.object({ id: z.uuid(), copyQuotations: z.boolean() }), INPUT_LIST_MAX.rows).optional(),
       })
     )
     .mutation(async ({ input, ctx }) => {

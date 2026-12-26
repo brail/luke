@@ -8,6 +8,7 @@ import { toast } from 'sonner';
 import { z } from 'zod';
 
 import {
+  boundedArray,
   COLLECTION_CATALOG_TYPES,
   CollectionCatalogItemInputSchema,
   ISO9001_CATEGORIES,
@@ -298,7 +299,7 @@ const CatalogFormBaseSchema = CollectionCatalogItemInputSchema
   .extend({
     value: z.string().min(1, 'Il valore è obbligatorio').max(100, 'Massimo 100 caratteri'),
     label: z.string().min(1, 'La label è obbligatoria').max(200, 'Massimo 200 caratteri'),
-    iso9001Categories: z.array(z.enum(ISO9001_CATEGORIES)),
+    iso9001Categories: boundedArray(z.enum(ISO9001_CATEGORIES), ISO9001_CATEGORIES.length),
   });
 
 interface CatalogFormData {
@@ -336,8 +337,7 @@ function CatalogItemDialog({
     () =>
       isRevisionType
         ? CatalogFormBaseSchema.extend({
-            iso9001Categories: z
-              .array(z.enum(ISO9001_CATEGORIES))
+            iso9001Categories: boundedArray(z.enum(ISO9001_CATEGORIES), ISO9001_CATEGORIES.length)
               .min(1, 'Selezionare almeno una categoria'),
           })
         : CatalogFormBaseSchema,

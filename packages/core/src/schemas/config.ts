@@ -21,6 +21,7 @@ import { LDAP_STRATEGIES, RoleMappingSchema, TrustedCertificatesSchema } from '.
 import { mailSmtpConfigSchema, smtpFromSchema } from './mail.js';
 import { MaintenanceModeStateSchema } from './maintenanceMode.js';
 import { navConfigSchema } from './nav.js';
+import { boundedArray } from './pagination.js';
 import { sectionAccessDefaultsSchema, sectionEnum } from './rbac.js';
 import { httpUrl } from './url.js';
 
@@ -89,7 +90,7 @@ export const AppConfigRegistry = {
   'app.defaultTimezone': TimeZoneSchema,
   'app.baseUrl':         httpUrl(),
   // Strict on save; `getRbacConfig` reads a stored list entry by entry (a retired name is dropped).
-  'app.sections.disabled': jsonConfigSchema(z.array(sectionEnum)),
+  'app.sections.disabled': jsonConfigSchema(boundedArray(sectionEnum, sectionEnum.options.length)),
   'app.context.defaults':  jsonConfigSchema(AppContextDefaultsSchema),
 
   // ── Auth ─────────────────────────────────────────────────────────────────

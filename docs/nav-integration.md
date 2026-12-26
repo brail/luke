@@ -329,7 +329,9 @@ The codes are the NAV `No_` for vendors and `Code` for brands and seasons.
 
 Filters are applied inside the NAV query, as an `IN` / `NOT IN` predicate, not
 after the records have been fetched. An entity with no filter row, with
-`active = false`, or with an empty whitelist is skipped entirely.
+`active = false`, or with an empty whitelist is skipped entirely. A filter takes
+at most `INPUT_LIST_MAX.navCodes` codes: each is a parameter of one SQL Server
+request, which allows 2,100.
 
 ---
 
