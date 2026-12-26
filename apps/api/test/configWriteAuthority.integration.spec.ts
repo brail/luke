@@ -159,6 +159,11 @@ describe('AppConfig write authority', () => {
         ],
       });
 
+      // No read of this router gives the secret back (ADR-060).
+      const listed = await caller.config.list({ q: 'auth.ldap.bindPassword' });
+      expect(listed.items).toMatchObject([{ key: 'auth.ldap.bindPassword', isEncrypted: true, valuePreview: null }]);
+      expect(JSON.stringify([exported, listed])).not.toContain('real-secret');
+
       expect(await getConfig(testPrisma, 'auth.ldap.bindPassword')).toBe('real-secret');
       expect(await testPrisma.appConfig.findUnique({ where: { key: 'auth.ldap.bindDN' } })).toBeNull();
       expect(result.successCount).toBe(1);

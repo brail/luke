@@ -35,7 +35,7 @@ _Last reviewed: 2026-12-11_
 - The API's global request limit counts a request for its user when its bearer authenticates (`requestSession`, revocation included, checked once per request) and for its client address otherwise; a user's requests fall in three lanes by path — `essential` (`ESSENTIAL_PROCEDURES`), `background` (`BACKGROUND_PROCEDURES`) and `normal`, a mixed batch or unrecognised path included. [ADR-051](../051-request-limits-per-user-and-per-address-in-three-lanes.md)
 - Its numbers are `rateLimit.global` (`perUser`, `perIp`, `essentialPerUser`, `backgroundPerUser`, a one-minute window, bounds in `GlobalRateLimitSchema`); an invalid value falls back to the defaults, the defaults apply until the first background read and the last values read when a read fails, a revocation check that fails or exceeds one second keys by the signed identity, development multiplies them by 20 and exempts loopback, and the key has no product writer. [ADR-051](../051-request-limits-per-user-and-per-address-in-three-lanes.md)
 - A refusal is a 429 with `Retry-After` and a body `{ error, message, code: 'TOO_MANY_REQUESTS', retryAfterSeconds, traceId }` without the address, logged once at `warn` with lane, user or address and procedures, never the query string. [ADR-051](../051-request-limits-per-user-and-per-address-in-three-lanes.md)
-- Reading a decrypted value through the config router requires `config:update`; `config:read` returns stored and masked values only. [ADR-034](../034-outbound-boundary-for-sensitive-data-and-masked-configuration-reads.md) (Secrets and sensitive data)
+- The config router returns stored and masked values only, never a decrypted one. [ADR-060](../060-outbound-boundary-the-config-router-never-returns-a-decrypted-value.md) (Secrets and sensitive data)
 
 ## Records
 
@@ -46,4 +46,4 @@ _Last reviewed: 2026-12-11_
 | [046](../046-web-server-refuses-tls-verification-switched-off.md) | in force |
 | [051](../051-request-limits-per-user-and-per-address-in-three-lanes.md) | in force |
 | [054](../054-google-calendar-sync-owned-labelled-and-convergent.md) | related — in force under Calendar |
-| [034](../034-outbound-boundary-for-sensitive-data-and-masked-configuration-reads.md) ([errata](../034-outbound-boundary-for-sensitive-data-and-masked-configuration-reads.md#errata)) | related — carried by 050 under Secrets and sensitive data |
+| [060](../060-outbound-boundary-the-config-router-never-returns-a-decrypted-value.md) | related — in force under Secrets and sensitive data |

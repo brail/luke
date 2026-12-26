@@ -88,20 +88,6 @@ describe('a manual permission guard logs the denial', () => {
     ).rejects.toMatchObject({ code: 'FORBIDDEN' });
     expect(warn).toHaveBeenCalledWith(...denial(user, { deniedPermissions: ['season_calendar:update'] }));
   });
-
-  // No role holds `config:read` without `config:update` today: `can` is narrowed to make one.
-  describe('config, a raw value without config:update', () => {
-    beforeEach(() => denyOnly('config:update'));
-
-    it('viewValue in raw mode', async () => {
-      const { user, warn, caller } = await callerAs('admin');
-
-      await expect(caller.config.viewValue({ key: 'app.baseUrl', mode: 'raw' })).rejects.toMatchObject({
-        code: 'FORBIDDEN',
-      });
-      expect(warn).toHaveBeenCalledWith(...denial(user, { deniedPermissions: ['config:update'] }));
-    });
-  });
 });
 
 describe('nothing is logged as a denial when nothing was denied', () => {

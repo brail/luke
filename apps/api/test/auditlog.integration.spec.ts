@@ -465,36 +465,6 @@ describe('AuditLog Integration', () => {
     });
   });
 
-  describe('CONFIG_VIEW_VALUE with targetId', () => {
-    it('should log targetId when a raw value is viewed', async () => {
-      const { session } = await createTestUser('admin');
-      const caller = createCallerWithSession(session);
-
-      // First create a config
-      await caller.config.set({
-        key: 'auth.ldap.bindPassword',
-        value: 'secret123',
-        encrypt: true,
-      });
-
-      // Then view it in raw mode
-      await caller.config.viewValue({
-        key: 'auth.ldap.bindPassword',
-        mode: 'raw',
-      });
-
-      const auditLogs = await testPrisma.auditLog.findMany({
-        where: {
-          action: 'CONFIG_VIEW_VALUE',
-          targetId: 'auth.ldap.bindPassword',
-        },
-      });
-
-      expect(auditLogs).toHaveLength(1);
-      expect(auditLogs[0].targetId).toBe('auth.ldap.bindPassword');
-    });
-  });
-
   describe('CONFIG_UPSERT for LDAP', () => {
     it('should log one aggregated event for an LDAP save', async () => {
       const { user: admin, session } = await createTestUser('admin');

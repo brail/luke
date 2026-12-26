@@ -66,7 +66,7 @@ Decisions in force, by area ([ADR-047](047-documentation-architecture-decisions-
 | [047](047-documentation-architecture-decisions-in-force-index-by-area-and-short-records.md) | Documentation Architecture: Decisions in Force per Area, an Index by Area and Short Records | Accepted |
 | [048](048-session-revocation-signing-out-always-ends-the-browser-session.md) | Session Revocation: Signing Out Always Ends the Browser Session | Superseded by [052](052-session-revocation-pushed-and-one-sign-out-signal.md) |
 | [049](049-resource-action-permissions-previews-dialog-reads-and-the-phase-catalog-on-read.md) | Resource:Action Permissions: Previews, Dialog Reads and the Phase Catalog on Read | Accepted |
-| [050](050-outbound-boundary-audit-addresses-only-with-users-read.md) | Outbound Boundary: Audit Addresses Only With users:read | Accepted |
+| [050](050-outbound-boundary-audit-addresses-only-with-users-read.md) | Outbound Boundary: Audit Addresses Only With users:read | Superseded by [060](060-outbound-boundary-the-config-router-never-returns-a-decrypted-value.md) |
 | [051](051-request-limits-per-user-and-per-address-in-three-lanes.md) | Request Limits: Per User and Per Address, in Three Lanes | Accepted |
 | [052](052-session-revocation-pushed-and-one-sign-out-signal.md) | Session Revocation: Pushed at Once, with One Sign-Out Signal | Accepted |
 | [054](054-google-calendar-sync-owned-labelled-and-convergent.md) | Google Calendar Sync: Owned, Labelled and Convergent | Accepted |
@@ -75,6 +75,7 @@ Decisions in force, by area ([ADR-047](047-documentation-architecture-decisions-
 | [057](057-stored-files-deleted-after-commit-and-swept-on-request.md) | Stored Files Deleted After Commit, and Swept on Request | Accepted |
 | [058](058-non-production-instances-refuse-outbound-calls-unless-allowed.md) | Non-production Instances Refuse Outbound Calls Unless the Stack Allows Them | Accepted |
 | [059](059-a-restore-closes-the-instance-and-a-crash-during-it-comes-back-closed.md) | A Restore Closes the Instance, and a Crash During It Comes Back Closed | Accepted |
+| [060](060-outbound-boundary-the-config-router-never-returns-a-decrypted-value.md) | Outbound Boundary: the Config Router Never Returns a Decrypted Value | Accepted |
 
-_Last updated: 2026-12-13_
+_Last updated: 2026-12-26_
 <!-- luke-docs:end:adr-index -->

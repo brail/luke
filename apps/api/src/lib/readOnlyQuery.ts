@@ -4,8 +4,8 @@
  *
  * `readOnlyQueries` runs every query in a read-only scope; `withReadOnlyQueries` wraps the API's
  * Prisma client so that a write made in that scope is refused, whichever function makes it. A trusted
- * writer whose row records a read and changes no state (`logAudit`, for `CONFIG_VIEW_VALUE`) steps out
- * of the scope itself, through `outsideReadOnlyScope`.
+ * writer whose row records a read and changes no state (`logAudit`) steps out of the scope itself,
+ * through `outsideReadOnlyScope`.
  */
 import { AsyncLocalStorage } from 'node:async_hooks';
 

@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted
+Superseded by [060 — Outbound Boundary: the Config Router Never Returns a Decrypted Value](060-outbound-boundary-the-config-router-never-returns-a-decrypted-value.md)
 
 ## Context
 

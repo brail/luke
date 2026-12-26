@@ -280,7 +280,7 @@ const SAFE_KEY_LIST = [
 
   // Identity of the affected account. PII, deliberately kept: an audit trail that cannot say
   // *who* was deleted or reset is not an audit trail. Audit reads require `audit:read_all`, and
-  // an address in them `users:read` too (`maskAuditAddresses`, ADR-050).
+  // an address in them `users:read` too (`maskAuditAddresses`, ADR-050 (superseded by ADR-060)).
   'userEmail',
   'deletedUsername',
   'deletedEmail',
@@ -398,7 +398,7 @@ const ADDRESS_PATTERN = /[^\s@<>"'(),;:]+@[^\s@<>"'(),;:]+\.[^\s@<>"'(),;:]+/g;
  * A copy of stored audit metadata with every address replaced by `ADDRESS_MASK`, in any string at
  * any depth: dedicated keys (`email`, `userEmail`, `deletedEmail`), free text, objects, arrays and
  * map values alike. By value, not by key name, so an address under any key is caught. A read-time
- * filter for a caller without `users:read` (ADR-050); the stored row is not touched.
+ * filter for a caller without `users:read` (ADR-050 (superseded by ADR-060)); the stored row is not touched.
  */
 export function maskAuditAddresses(value: unknown): unknown {
   // `includes` first: the pattern backtracks on a long run with no `@`.
@@ -684,8 +684,8 @@ export async function logAudit(
   const log = ctx.req?.log ?? ctx.logger ?? fallbackLogger;
 
   try {
-    // A read's audit row (`CONFIG_VIEW_VALUE`) records it and changes no state: written past the
-    // read-only query guard (ADR-056).
+    // A read's audit row records it and changes no state: written past the read-only query guard
+    // (ADR-056).
     await outsideReadOnlyScope(async () => await (options.tx ?? ctx.prisma).auditLog.create({ data }));
   } catch (error) {
     emit(() => log.error({ traceId: ctx.traceId, err: error, action: params.action }, 'Failed to log audit event'));

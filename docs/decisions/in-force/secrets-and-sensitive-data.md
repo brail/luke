@@ -2,7 +2,7 @@
 
 > Current guidance, kept up to date; not a decision record. The ADRs linked here decide: where this page and an Accepted ADR disagree, the ADR holds.
 
-_Last reviewed: 2026-11-22_
+_Last reviewed: 2026-12-26_
 
 ## Rules in force
 
@@ -24,7 +24,7 @@ _Last reviewed: 2026-11-22_
 - An explicit `select` is the preferred form, particularly where a nested `include` would pull a guarded field into memory, but not a requirement, since `count`, `aggregate` and the `*Many` writes take no projection: the defect is a guarded value crossing the boundary. [ADR-034](../034-outbound-boundary-for-sensitive-data-and-masked-configuration-reads.md)
 - `auditLog.list` (`audit:read_all`) returns `AuditLog.metadata` as stored, filtered on write by `sanitizeMetadata`, which consults `FREE_TEXT_KEYS`, `MAP_VALUED_KEYS` and `SAFE_KEY_LIST` before the secret-name pattern, redacts an unlisted scalar and walks an unlisted object or array, the allowlist being bound to a type and refused at run time outside production. [ADR-034](../034-outbound-boundary-for-sensitive-data-and-masked-configuration-reads.md)
 - The audit list and its export show another user's address — `actorEmail`, `subjectEmail`, the export's `Email` column, and every address-shaped substring of the metadata, masked by value at any depth as `[REDACTED: users:read]` — only to a caller who also holds `users:read`, the caller's own included; the request is not refused, the stored rows do not change, and the export re-reads its requester when the link is used (403 once `audit:read_all` is lost, the account is inactive or its sessions were revoked). [ADR-050](../050-outbound-boundary-audit-addresses-only-with-users-read.md)
-- Reading a decrypted configuration value requires `config:update`, stronger than the `config:read` that reads stored and masked values: `config.viewValue` masks an encrypted value as `[ENCRYPTED]` and its raw mode requires `config:update` and writes an audit row. [ADR-034](../034-outbound-boundary-for-sensitive-data-and-masked-configuration-reads.md)
+- The config router returns no decrypted value, whatever the caller's permission; a page that must show one needs a new decision. [ADR-060](../060-outbound-boundary-the-config-router-never-returns-a-decrypted-value.md)
 - `config.getMultiple` (`config:read`) returns for each requested key, in the order asked, `found`, `isEncrypted` and the stored value or `null` for an encrypted key, with no decrypting mode, and `config.list` (`config:read`) returns `valuePreview`, `null` for an encrypted key and the stored value in full otherwise. [ADR-034](../034-outbound-boundary-for-sensitive-data-and-masked-configuration-reads.md#errata)
 - `config.exportJson` (`config:update`) never decrypts: an encrypted key exports as `[ENCRYPTED]`, the rest in full when `includeValues` is set and as `null` otherwise. [ADR-034](../034-outbound-boundary-for-sensitive-data-and-masked-configuration-reads.md)
 - Integration settings return no stored secret: `storage.getConfig` (`config:read` and the `settings.storage` section) answers `hasSecretKey` and `secretKeyUnreadable` and returns the S3 access key decrypted by choice, LDAP responds through schemas without its password, and `integrations.google.getConfig`, `integrations.nav.getPasswordState` and `integrations.mail.getPasswordState` decrypt through `getConfigForForm` only to answer `has*` and `*Unreadable` flags. [ADR-034](../034-outbound-boundary-for-sensitive-data-and-masked-configuration-reads.md#errata)
@@ -37,6 +37,7 @@ _Last reviewed: 2026-11-22_
 | ADR | Role |
 | --- | --- |
 | [020](../020-master-key-scope-and-rotation-limits.md) ([errata](../020-master-key-scope-and-rotation-limits.md#errata)) | in force |
-| [050](../050-outbound-boundary-audit-addresses-only-with-users-read.md) | in force |
+| [060](../060-outbound-boundary-the-config-router-never-returns-a-decrypted-value.md) | in force |
+| [050](../050-outbound-boundary-audit-addresses-only-with-users-read.md) | carried by 060 |
 | [034](../034-outbound-boundary-for-sensitive-data-and-masked-configuration-reads.md) ([errata](../034-outbound-boundary-for-sensitive-data-and-masked-configuration-reads.md#errata)) | carried by 050 |
 | [018](../018-runtime-configuration-and-bootstrap-environment.md) ([errata](../018-runtime-configuration-and-bootstrap-environment.md#errata)) | related — in force under Runtime configuration |

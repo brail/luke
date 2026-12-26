@@ -164,7 +164,7 @@ export const auditLogRouter = router({
    *   plus page/limit.
    * @output {AuditLogListOutput} — paginated audit log entries with resolved actor name/email. The
    *   addresses (actor, subject, and those recorded in `metadata`) only for a caller who also holds
-   *   `users:read`; otherwise `null` and masked (ADR-050).
+   *   `users:read`; otherwise `null` and masked (ADR-050 (superseded by ADR-060)).
    */
   list: protectedProcedure
     .use(requirePermission('audit:read_all'))
@@ -187,7 +187,7 @@ export const auditLogRouter = router({
       // Attributes the actor-less rows (login/verify/reset) in one extra batched query
       // instead of leaving the whole pre-auth trail rendered as an anonymous "Sistema".
       const subjects = await resolveAuditSubjects(ctx.prisma, items);
-      // Another user's address needs `users:read` beside the audit (ADR-050); the caller's own too.
+      // Another user's address needs `users:read` beside the audit (ADR-050 (superseded by ADR-060)); the caller's own too.
       const withAddresses = can(ctx, 'users:read');
 
       return {
@@ -232,7 +232,7 @@ export const auditLogRouter = router({
     .mutation(async ({ ctx, input }) => {
       // The zone is fixed when the link is made: the export reads the days as the page does.
       const timeZone = await getUserTimeZone(ctx.prisma, ctx.session.user.id, ctx.logger);
-      // The requester, whom the download reads again: a permission lost meanwhile counts (ADR-050).
+      // The requester, whom the download reads again: a permission lost meanwhile counts (ADR-050 (superseded by ADR-060)).
       const token = signAuditLogExportToken({
         filters: input,
         timeZone,

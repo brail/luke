@@ -1,6 +1,6 @@
 /**
  * The audit trail shows another user's address only to a caller who also holds `users:read`
- * (#286, ADR-050): in the list (actor, subject, and the addresses recorded in a row's details) and
+ * (#286, ADR-050 (superseded by ADR-060)): in the list (actor, subject, and the addresses recorded in a row's details) and
  * in the export, in both formats. `audit:read_all` alone reads names and usernames. The filter acts at
  * read time and leaves the stored rows unchanged. The export re-reads its requester's permissions when
  * the link is used, not only when it is made.

@@ -82,13 +82,13 @@ async function* auditLogRows(
       // identify their subject. Both land in the same columns so the export stays one shape;
       // `Attribuzione` is what tells an auditor whether the identity is a proven actor or an
       // inferred subject.
-      // Masked before the subject is read from it: a username typed as an address stays masked (ADR-050).
+      // Masked before the subject is read from it: a username typed as an address stays masked (ADR-050 (superseded by ADR-060)).
       const subject = auditSubjectOf(withAddresses ? entry : { ...entry, metadata: maskAuditAddresses(entry.metadata) }, subjects);
       const attribution = entry.actorId ? 'utente' : subject.name ? 'soggetto' : 'sistema';
       yield [
         entry.createdAt.toISOString(),
         auditActorName(entry.actor) ?? subject.name ?? '',
-        // Another user's address only for a requester who holds `users:read` (ADR-050).
+        // Another user's address only for a requester who holds `users:read` (ADR-050 (superseded by ADR-060)).
         withAddresses ? (entry.actor?.email ?? subject.email ?? '') : '',
         attribution,
         getAuditActionLabel(entry.action),
@@ -170,7 +170,7 @@ export async function registerAuditLogExportDownloadRoute(
         return;
       }
 
-      // The requester's permissions as they are now, not as they were when the link was made (ADR-050).
+      // The requester's permissions as they are now, not as they were when the link was made (ADR-050 (superseded by ADR-060)).
       const requester = await prisma.user.findUnique({
         where: { id: payload.userId },
         select: { role: true, isActive: true, tokenVersion: true },

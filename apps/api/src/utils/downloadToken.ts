@@ -254,7 +254,7 @@ export interface AuditLogExportTokenPayload extends BaseTokenPayload {
   filters: AuditLogFilters;
   /** The requester's zone (`getUserTimeZone`), in which the filter's days are read. */
   timeZone: string;
-  /** The requester, whose permissions the download reads again before it streams (ADR-050). */
+  /** The requester, whose permissions the download reads again before it streams (ADR-050 (superseded by ADR-060)). */
   userId: string;
   /** The requester's `tokenVersion` when the link was made: a revocation since then ends the link. */
   tokenVersion?: number;

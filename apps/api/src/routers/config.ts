@@ -29,10 +29,9 @@ import {
   getConfigsMasked,
   listConfigsPaged,
   deleteConfig,
-  decryptValue,
 } from '../lib/configManager';
 import { withIdempotency } from '../lib/idempotencyTrpc';
-import { can, logAccessDenied, requirePermission } from '../lib/permissions';
+import { requirePermission } from '../lib/permissions';
 import { withRateLimit } from '../lib/ratelimit';
 import {
   router,
@@ -123,28 +122,6 @@ const ListConfigsSchema = z.object({
   page: z.number().int().min(1).default(1),
   /** Page size (5-100) */
   pageSize: z.number().int().min(5).max(100).default(20),
-});
-
-/**
- * Schema for viewing a configuration value in a safe mode
- *
- * @example
- * // Masked mode (requires config:read — admin only today)
- * { key: "auth.ldap.password", mode: "masked" }
- *
- * @example
- * // Raw mode (requires config:update, generates an audit log)
- * { key: "auth.ldap.password", mode: "raw" }
- */
-const ViewValueSchema = z.object({
-  /** Key of the configuration to view */
-  key: z.string().min(1),
-  /**
-   * Display mode:
-   * - 'masked': encrypted values show [ENCRYPTED]; requires config:read (admin only today)
-   * - 'raw': decrypts encrypted values, requires config:update and generates a mandatory audit log
-   */
-  mode: z.enum(['masked', 'raw']).default('masked'),
 });
 
 /**
@@ -285,77 +262,6 @@ export const configRouter = router({
     }),
 
   /**
-   * Views a config value in masked or raw mode; raw mode requires config:update and generates an audit log.
-   *
-   * @auth {config:read; config:update for mode=raw}
-   * @input {ViewValueSchema} — key, mode ("masked" | "raw").
-   * @output {{ key, value, isEncrypted, mode }} — value is [ENCRYPTED] in masked mode for secrets.
-   */
-  viewValue: protectedProcedure
-    .use(requirePermission('config:read'))
-    .input(ViewValueSchema)
-    .query(async ({ input, ctx }) => {
-      // A raw value is shown in the clear: it takes at least what writing it takes.
-      if (input.mode === 'raw' && !can(ctx, 'config:update')) {
-        logAccessDenied(ctx, { deniedPermissions: ['config:update'] });
-        throw new TRPCError({
-          code: 'FORBIDDEN',
-          message:
-            'Accesso negato: serve il permesso di modificare la configurazione per visualizzare valori raw',
-        });
-      }
-
-      const config = await ctx.prisma.appConfig.findUnique({
-        where: { key: input.key },
-      });
-
-      if (!config) {
-        throw new TRPCError({
-          code: 'NOT_FOUND',
-          message: `Configurazione '${input.key}' non trovata`,
-        });
-      }
-
-      let value: string;
-
-      if (input.mode === 'masked') {
-        // Masked mode: shows a placeholder if encrypted, otherwise the full value
-        value = config.isEncrypted ? CONFIG_SECRET_PLACEHOLDER : config.value;
-      } else {
-        // Raw mode: decrypts if encrypted, otherwise the normal value
-        if (config.isEncrypted) {
-          try {
-            value = decryptValue(config.value);
-          } catch (error) {
-            throw new TRPCError({
-              code: 'INTERNAL_SERVER_ERROR',
-              message: `Impossibile decifrare configurazione: ${input.key}`,
-              cause: error,
-            });
-          }
-        } else {
-          value = config.value;
-        }
-
-        // Audit log for raw viewing
-        await logAudit(ctx, {
-          action: 'CONFIG_VIEW_VALUE',
-          targetType: 'Config',
-          targetId: input.key,
-          result: 'SUCCESS',
-          metadata: { key: input.key, mode: 'raw' },
-        });
-      }
-
-      return {
-        key: input.key,
-        value,
-        isEncrypted: config.isEncrypted,
-        mode: input.mode,
-      };
-    }),
-
-  /**
    * Creates or updates a single AppConfig entry (upsert).
    *
    * @auth {config:update}
@@ -439,7 +345,7 @@ export const configRouter = router({
   /**
    * Fetches multiple AppConfig values in a single request, one result per requested key, in order.
    * `found` says whether the key is stored; an encrypted value comes back as `null`, as in `list`
-   * (`viewValue` is the audited way to read one), and `isEncrypted` says the `null` is masked.
+   * (no procedure of this router decrypts one), and `isEncrypted` says the `null` is masked.
    *
    * @auth {config:read}
    * @input {{ keys: string[] }} — list of config keys.

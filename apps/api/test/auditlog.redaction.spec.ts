@@ -474,7 +474,7 @@ describe('sanitizeMetadata', () => {
   });
 });
 
-describe('maskAuditAddresses (read-time filter, ADR-050)', () => {
+describe('maskAuditAddresses (read-time filter, ADR-050 (superseded by ADR-060))', () => {
   it('masks every address key at any depth: objects, arrays, map values', () => {
     const stored = {
       email: 'a@example.com',
