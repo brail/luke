@@ -9,7 +9,7 @@ import { ContextGate } from '../../components/context/ContextGate';
 import { ContextSelector } from '../../components/context/ContextSelector';
 import { DailyGreetingModal } from '../../components/DailyGreetingModal';
 import { HeartbeatTicker } from '../../components/HeartbeatTicker';
-import LoadingLogo from '../../components/LoadingLogo';
+import Logo from '../../components/Logo';
 import { NotificationDropdown } from '../../components/NotificationDropdown';
 import { ProfileLoadAlert } from '../../components/ProfileLoadAlert';
 import { SidebarProvider, SidebarTrigger, useSidebar } from '../../components/ui/sidebar';
@@ -37,7 +37,7 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
       <div className="flex h-screen items-center justify-center">
         <div className="text-center">
           <div className="mx-auto aspect-square w-24 max-w-full text-primary mb-4">
-            <LoadingLogo size="xl" className="w-full h-full object-contain" />
+            <Logo className="h-full w-full animate-logo-pulse" />
           </div>
           <p>Caricamento...</p>
         </div>

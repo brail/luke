@@ -1,6 +1,6 @@
 import React from 'react';
 
-/** The Luke icon, drawn by `LogoLockup`, which sizes and colours it through `className`. */
+/** The Luke icon. `LogoLockup` and the loading screen size, colour and animate it through `className`. */
 export default function Logo({ className }: { className?: string }) {
   return (
     <svg

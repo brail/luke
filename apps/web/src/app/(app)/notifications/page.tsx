@@ -4,9 +4,9 @@ import { useState } from 'react';
 
 import { notificationCategoryEnum, type NotificationCategory } from '@luke/core';
 
+import { LoadMoreButton } from '../../../components/LoadMoreButton';
 import { NotificationRow } from '../../../components/NotificationRow';
 import { PageHeader } from '../../../components/PageHeader';
-import { Button } from '../../../components/ui/button';
 import { Card, CardContent } from '../../../components/ui/card';
 import {
   Select,
@@ -106,17 +106,12 @@ export default function NotificationsPage() {
         </CardContent>
       </Card>
 
-      {hasNextPage && (
-        <div className="flex justify-center">
-          <Button
-            variant="outline"
-            onClick={() => fetchNextPage()}
-            disabled={isFetchingNextPage}
-          >
-            {isFetchingNextPage ? 'Caricamento...' : 'Carica altre'}
-          </Button>
-        </div>
-      )}
+      <LoadMoreButton
+        shown={notifications.length}
+        hasNextPage={hasNextPage}
+        isFetchingNextPage={isFetchingNextPage}
+        fetchNextPage={fetchNextPage}
+      />
     </div>
   );
 }
