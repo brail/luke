@@ -163,11 +163,11 @@ export default function BrandsPage() {
     setEditingBrand(null);
   };
 
-  const handleFormSubmit = async (data: BrandInput) => {
+  const handleFormSubmit = (data: BrandInput) => {
     if (editingBrand) {
-      await updateMutation.mutateAsync({ id: editingBrand.id, data });
+      updateMutation.mutate({ id: editingBrand.id, data });
     } else {
-      await createMutation.mutateAsync(data);
+      createMutation.mutate(data);
     }
   };
 

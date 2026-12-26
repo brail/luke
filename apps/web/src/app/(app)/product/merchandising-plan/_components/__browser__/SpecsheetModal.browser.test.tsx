@@ -13,6 +13,8 @@ import { SpecsheetModal } from '../SpecsheetModal';
 const h = vi.hoisted(() => ({
   fetch: vi.fn<(url: string, init: { method: string; headers: Record<string, string> }) => Promise<Response>>(),
   deleteImage: vi.fn(),
+  saveHeader: vi.fn(),
+  saveComponents: vi.fn(),
   specsheet: {
     id: 'spec-1',
     components: [],
@@ -31,8 +33,8 @@ vi.mock('../../../../../../lib/trpc', () => {
       useUtils: () => ({ merchandisingPlan: { getSpecsheet: { invalidate: vi.fn() } } }),
       merchandisingPlan: {
         getSpecsheet: { useQuery: () => ({ data: h.specsheet, isLoading: false }) },
-        upsertSpecsheet: mutation,
-        upsertComponents: mutation,
+        upsertSpecsheet: { useMutation: () => ({ mutateAsync: h.saveHeader, isPending: false }) },
+        upsertComponents: { useMutation: () => ({ mutateAsync: h.saveComponents, isPending: false }) },
         setDefaultImage: mutation,
         deleteImage: { useMutation: () => ({ mutate: h.deleteImage, isPending: false }) },
       },
@@ -46,6 +48,8 @@ const row = { id: 'row-1' } as ComponentProps<typeof SpecsheetModal>['row'];
 afterEach(() => {
   vi.unstubAllGlobals();
   h.deleteImage.mockReset();
+  h.saveHeader.mockReset();
+  h.saveComponents.mockReset();
   h.specsheet.images = [];
 });
 
@@ -82,4 +86,26 @@ test('deleting an image asks first; Annulla keeps it and the specsheet open', as
   await screen.getByRole('button', { name: 'Elimina' }).click();
   expect(h.deleteImage).toHaveBeenCalledTimes(1);
   expect(h.deleteImage).toHaveBeenCalledWith({ id: 'img-1' });
+});
+
+/** Each mutation's own `onError` toasts; the save used to reject as well, with nobody to catch it. */
+test.each([
+  ['header', () => h.saveHeader.mockRejectedValue(new Error('Rifiutato'))],
+  ['components', () => {
+    h.saveHeader.mockResolvedValue({ id: 'spec-1' });
+    h.saveComponents.mockRejectedValue(new Error('Rifiutato'));
+  }],
+])('a refused %s save keeps the specsheet open and rejects nowhere', async (_step, refuse) => {
+  refuse();
+  const onSaved = vi.fn();
+  const onOpenChange = vi.fn();
+  const screen = await render(<SpecsheetModal open onOpenChange={onOpenChange} row={row} canUpdate onSaved={onSaved} />);
+
+  await screen.getByRole('button', { name: 'Salva' }).click();
+
+  await expect.poll(() => h.saveHeader.mock.calls.length).toBe(1);
+  // Vitest fails the run on an unhandled rejection; the browser reports it in a later task.
+  await new Promise(resolve => setTimeout(resolve, 50));
+  expect(onSaved).not.toHaveBeenCalled();
+  expect(onOpenChange).not.toHaveBeenCalled();
 });

@@ -119,21 +119,6 @@ test('a success ends the attempt even when a second call went out meanwhile', as
   expect(keyOf(mutation.sent[2])).not.toBe(keyOf(mutation.sent[0]));
 });
 
-test('submitAsync keeps the attempt after a failure and ends it on success', async () => {
-  const { mutation, action } = await setup();
-
-  const failed = action().submitAsync({ label: 'Vendor' });
-  await mutation.fail(0);
-  await expect(failed).rejects.toBe(LOST);
-  const retried = action().submitAsync({ label: 'Vendor' });
-  await mutation.succeed(1);
-  await retried;
-  void action().submitAsync({ label: 'Vendor' });
-
-  expect(mutation.sent[1]).toBe(mutation.sent[0]);
-  expect(keyOf(mutation.sent[2])).not.toBe(keyOf(mutation.sent[0]));
-});
-
 test('resubmit sends the confirmed request under the same key, and a retry resends it', async () => {
   const { mutation, action } = await setup();
 

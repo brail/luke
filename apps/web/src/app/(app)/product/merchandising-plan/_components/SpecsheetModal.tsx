@@ -196,27 +196,31 @@ export function SpecsheetModal({ open, onOpenChange, row, canUpdate, onSaved }: 
       return;
     }
 
-    // 1. Upsert specsheet header
-    const ss = await upsertSpecsheetMutation.mutateAsync({
-      rowId: row.id,
-      madeIn: header.madeIn || null,
-      supplierName: header.supplierName || null,
-      notes: header.notes || null,
-    });
+    try {
+      // 1. Upsert specsheet header
+      const ss = await upsertSpecsheetMutation.mutateAsync({
+        rowId: row.id,
+        madeIn: header.madeIn || null,
+        supplierName: header.supplierName || null,
+        notes: header.notes || null,
+      });
 
-    // 2. Sostituisci componenti
-    await upsertComponentsMutation.mutateAsync({
-      specsheetId: ss.id,
-      components: components.map((c, i) => ({
-        section: c.section,
-        partNumber: c.partNumber || null,
-        component: c.component,
-        material: c.material || null,
-        color: c.color || null,
-        pantoneNotes: c.pantoneNotes || null,
-        order: i,
-      })),
-    });
+      // 2. Replace the components
+      await upsertComponentsMutation.mutateAsync({
+        specsheetId: ss.id,
+        components: components.map((c, i) => ({
+          section: c.section,
+          partNumber: c.partNumber || null,
+          component: c.component,
+          material: c.material || null,
+          color: c.color || null,
+          pantoneNotes: c.pantoneNotes || null,
+          order: i,
+        })),
+      });
+    } catch {
+      return; // Each mutation's `onError` has said why; the dialog keeps what was typed.
+    }
 
     toast.success('Specsheet salvata');
     utils.merchandisingPlan.getSpecsheet.invalidate({ rowId: row.id });

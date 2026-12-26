@@ -91,11 +91,11 @@ export default function VendorsPage() {
     onError: error => toast.error(getError(error)),
   });
 
-  const handleFormSubmit = async (data: VendorInput) => {
+  const handleFormSubmit = (data: VendorInput) => {
     if (editingVendor) {
-      await updateMutation.mutateAsync({ id: editingVendor.id, data });
+      updateMutation.mutate({ id: editingVendor.id, data });
     } else {
-      await createAction.submitAsync(data);
+      createAction.submit(data);
     }
   };
 

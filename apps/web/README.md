@@ -163,8 +163,11 @@ const { mutate: saveConfig, isPending } = useStandardMutation({
 });
 ```
 
-`onSuccess` and `onError` callbacks are available for logic that goes beyond the
-toast, such as closing a dialog or navigating.
+An `onSuccess` callback is available for logic that goes beyond the toast, such
+as closing a dialog or navigating. `mutate` never rejects, so code that depends
+on a success goes there, not after an `await`. A caller of
+`mutateAsync` handles the refusal itself: awaited with no `catch`, it surfaces a
+second time as an unhandled rejection.
 
 `useRefresh()` provides these helpers:
 

@@ -164,21 +164,14 @@ export function UserActionsMenu({
         {canUpdate && !user.emailVerifiedAt && (
           <>
             <DropdownMenuItem
-              onClick={async () => {
-                await sendVerify({ userId: user.id });
-              }}
+              onClick={() => sendVerify({ userId: user.id })}
               disabled={sendVerifyMutation.isPending}
             >
               <Mail className="mr-2 h-4 w-4" />
               Invia email verifica
             </DropdownMenuItem>
             <DropdownMenuItem
-              onClick={async () => {
-                await forceVerify({
-                  id: user.id,
-                  verified: true,
-                });
-              }}
+              onClick={() => forceVerify({ id: user.id, verified: true })}
               disabled={forceVerifyMutation.isPending}
             >
               <Shield className="mr-2 h-4 w-4" />
@@ -188,12 +181,7 @@ export function UserActionsMenu({
         )}
         {canUpdate && user.emailVerifiedAt && (
           <DropdownMenuItem
-            onClick={async () => {
-              await forceVerify({
-                id: user.id,
-                verified: false,
-              });
-            }}
+            onClick={() => forceVerify({ id: user.id, verified: false })}
             disabled={forceVerifyMutation.isPending}
           >
             <X className="mr-2 h-4 w-4" />

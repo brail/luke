@@ -418,6 +418,19 @@ describe('PlanningWizard — discovery failure before vs. after the session beca
     expect(screen.container.textContent).not.toContain(EVENTS[0]!.title);
   });
 
+  test('a refused move stays on its event, so the date can be corrected, and rejects nowhere', async () => {
+    const screen = await renderUsableWizard();
+    updateMilestoneMock.mockRejectedValueOnce(new Error('Rifiutato'));
+
+    await screen.getByLabelText('Data esatta').fill('2026-09-03');
+    await screen.getByRole('button', { name: 'Avanti' }).click();
+
+    await vi.waitFor(() => expect(updateMilestoneMock).toHaveBeenCalledTimes(1));
+    // Vitest fails the run on an unhandled rejection; the browser reports it in a later task.
+    await new Promise(resolve => setTimeout(resolve, 50));
+    await expect.element(screen.getByText(EVENTS[0]!.title)).toBeVisible();
+  });
+
   test('discovery error before the session was ever usable: closing skips the confirmation', async () => {
     // The sanctioned bypass, kept: `EventStep` never rendered, so no draft date can exist.
     setLayoutQuery({

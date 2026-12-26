@@ -56,7 +56,7 @@ interface VendorDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   vendor?: VendorItem | null;
-  onSubmit: (data: VendorInput) => Promise<void>;
+  onSubmit: (data: VendorInput) => void;
   isLoading: boolean;
 }
 
@@ -130,10 +130,6 @@ export function VendorDialog({
     }
   }, [open, vendor, form]);
 
-  const handleSubmit = async (data: VendorInput) => {
-    await onSubmit(data);
-  };
-
   const isNavLinked = !!vendor?.navVendorId;
   const title = vendor
     ? canEdit ? 'Modifica Fornitore' : 'Visualizza Fornitore'
@@ -155,7 +151,7 @@ export function VendorDialog({
               // A form rendered through a portal inside this one — the closures' dialog — bubbles
               // its submit here: only a submit of this form saves the vendor.
               if (e.target !== e.currentTarget) return;
-              void form.handleSubmit(handleSubmit, () => setTab('dati'))(e);
+              void form.handleSubmit(data => onSubmit(data), () => setTab('dati'))(e);
             }}
             className="flex flex-col min-h-0 flex-1"
           >

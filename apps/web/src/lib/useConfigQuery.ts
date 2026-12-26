@@ -46,8 +46,7 @@ export interface ConfigFormData {
  * Provides query data and mutation helpers for the AppConfig management UI.
  *
  * @param params - Filters, sorting, and pagination for the config list.
- * @returns Query state, raw mutation objects, and convenience helpers
- *   (`saveConfig`, `deleteConfig`, `invalidateQueries`).
+ * @returns Query state, `saveConfig`, `deleteConfig` and the aggregated `isAnyLoading`.
  */
 export function useConfigQuery(params: ConfigQueryParams = {}) {
   const utils = trpc.useUtils();
@@ -147,12 +146,10 @@ export function useConfigQuery(params: ConfigQueryParams = {}) {
   );
 
   /**
-   * Deletes a config entry by key.
+   * Deletes a config entry by key; the mutation's own callbacks report the outcome.
    */
   const deleteConfig = useCallback(
-    async (key: string) => {
-      return await deleteMutation.mutateAsync({ key });
-    },
+    (key: string) => deleteMutation.mutate({ key }),
     [deleteMutation]
   );
 
@@ -161,17 +158,10 @@ export function useConfigQuery(params: ConfigQueryParams = {}) {
     data: query.data,
     isLoading: query.isLoading,
     error: query.error,
-    refetch: query.refetch,
-
-    // Mutations
-    setMutation,
-    updateMutation,
-    deleteMutation,
 
     // Helper functions
     saveConfig,
     deleteConfig,
-    invalidateQueries,
 
     // Aggregated loading states
     isAnyLoading:

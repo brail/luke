@@ -51,9 +51,9 @@ function refusedByProcedure(error: unknown): boolean {
  *
  * `submitBuilt(entered, build)` compares what the user entered instead, and builds the payload once
  * per attempt: for a value read from a query, which must not change a retry (ApplyTemplate's
- * `force`). `submitAsync` returns the outcome, for a caller that awaits; `submit` leaves it to the
- * mutation's own callbacks. All go through `mutateAsync`, whose promise settles for every call:
- * `mutate`'s per-call callbacks run only for the latest call, so a success could go unseen.
+ * `force`). The outcome is left to the mutation's own callbacks. All go through `mutateAsync`, whose
+ * promise settles for every call: `mutate`'s per-call callbacks run only for the latest call, so a
+ * success could go unseen.
  * `resubmit(refused, change)` sends a refused payload again, changed, under the same key and as the
  * same attempt: for a request the server refused until the user confirmed (a refusal stores
  * nothing under the key), so a lost answer to the confirmed one still replays.
@@ -100,7 +100,6 @@ export function useIdempotentAction<TPayload extends object, TData>(
 
   return {
     submit: (payload: TPayload): void => fire(payloadFor(payload, () => payload)),
-    submitAsync: (payload: TPayload): Promise<TData> => send(payloadFor(payload, () => payload)),
     submitBuilt: <TEntered,>(entered: TEntered, build: (entered: TEntered) => TPayload): void =>
       fire(payloadFor(entered, () => build(entered))),
     resubmit: (refused: TPayload, change: (payload: TPayload) => TPayload): void => {

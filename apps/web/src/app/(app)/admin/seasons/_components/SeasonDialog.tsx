@@ -50,7 +50,7 @@ interface SeasonDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   season?: SeasonItem | null;
-  onSubmit: (data: SeasonFormData) => Promise<void>;
+  onSubmit: (data: SeasonFormData) => void;
   isLoading?: boolean;
 }
 
@@ -113,10 +113,6 @@ export function SeasonDialog({
     }
   }, [open, form, season]);
 
-  const handleSubmit = async (data: SeasonFormData) => {
-    await onSubmit(data);
-  };
-
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="sm:max-w-md">
@@ -126,7 +122,7 @@ export function SeasonDialog({
           </DialogTitle>
         </DialogHeader>
 
-        <form onSubmit={form.handleSubmit(handleSubmit)} className="space-y-4">
+        <form onSubmit={form.handleSubmit(data => onSubmit(data))} className="space-y-4">
           <div className="grid grid-cols-2 gap-4">
             <div className="space-y-2">
               <Label htmlFor="code" className="flex items-center gap-2">

@@ -123,13 +123,9 @@ export function ContextGate() {
     onError: () => toast.error('Errore durante la creazione della stagione'),
   });
 
-  const handleConfirm = async () => {
+  const handleConfirm = () => {
     if (selectedBrandId && selectedSeasonId) {
-      try {
-        await setContext({ brandId: selectedBrandId, seasonId: selectedSeasonId });
-      } catch {
-        // The error is already handled by useContextMutation
-      }
+      void setContext({ brandId: selectedBrandId, seasonId: selectedSeasonId });
     }
   };
 

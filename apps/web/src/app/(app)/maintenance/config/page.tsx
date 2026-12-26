@@ -99,11 +99,8 @@ export default function MaintenanceConfigPage() {
     setSelectedConfig(null);
   };
 
-  const handleConfirmDelete = async () => {
-    if (deleteConfigKey) {
-      await deleteConfig(deleteConfigKey);
-      setDeleteConfigKey(null);
-    }
+  const handleConfirmDelete = () => {
+    if (deleteConfigKey) deleteConfig(deleteConfigKey);
   };
 
   const handleSort = (field: 'key' | 'updatedAt') => {

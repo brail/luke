@@ -152,8 +152,7 @@ export function UserProfileForm({ user }: UserProfileFormProps) {
                 type="button"
                 onClick={() => {
                   if (!newEmail || !emailPassword) return;
-                  // The hook has toasted a refusal by the time it re-throws it; nothing else handles it.
-                  changeEmail({ newEmail, currentPassword: emailPassword }).catch(() => undefined);
+                  changeEmail({ newEmail, currentPassword: emailPassword });
                 }}
                 disabled={isChangingEmail || !newEmail || !emailPassword}
               >

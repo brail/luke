@@ -184,7 +184,11 @@ export function PlanningWizard({ open, onClose, onFrozen, calendarId, planningGr
     // duration); a start-only write used to leave a multi-day event's end behind.
     const moved = draft && moveEventTo(currentEvent, draft, zone);
     if (moved) {
-      await updateMilestone.mutateAsync({ id: currentEvent.id, data: { startAt: moved.startAt, endAt: moved.endAt ?? undefined }, expected: expectedDates(currentEvent) });
+      try {
+        await updateMilestone.mutateAsync({ id: currentEvent.id, data: { startAt: moved.startAt, endAt: moved.endAt ?? undefined }, expected: expectedDates(currentEvent) });
+      } catch {
+        return; // The mutation's `onError` has said why; the wizard stays on this event.
+      }
     }
 
     if (stepIndex < sortedEvents.length - 1) {

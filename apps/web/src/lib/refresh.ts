@@ -14,6 +14,7 @@ import { trpc } from './trpc';
  * const { mutate } = useStandardMutation({
  *   mutateFn: changeEmailMutation.mutateAsync,
  *   invalidate: refresh.me,
+ *   onErrorMessage: 'Error while changing the email',
  * });
  * ```
  */

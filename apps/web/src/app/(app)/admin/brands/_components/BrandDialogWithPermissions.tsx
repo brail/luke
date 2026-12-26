@@ -41,7 +41,6 @@ import {
 } from '../../../../../components/ui/select';
 import { Switch } from '../../../../../components/ui/switch';
 import { usePermission } from '../../../../../hooks/usePermission';
-import { debugError } from '../../../../../lib/debug';
 import { trpc } from '../../../../../lib/trpc';
 import { cn } from '../../../../../lib/utils';
 
@@ -63,7 +62,7 @@ interface BrandDialogWithPermissionsProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   brand?: BrandItem | null;
-  onSubmit: (data: BrandInput) => Promise<void>;
+  onSubmit: (data: BrandInput) => void;
   isLoading: boolean;
 }
 
@@ -265,30 +264,23 @@ export function BrandDialogWithPermissions({
   };
 
   // Form submit handler
-  const handleSubmit = async (data: BrandFormData) => {
+  const handleSubmit = (data: BrandFormData) => {
     if (!canEdit) {
       toast.error('Non hai i permessi per modificare i brand');
       return;
     }
 
-    try {
-      // Convert BrandFormData to BrandInput for the backend
-      const brandInput: BrandInput = {
-        code: data.code,
-        name: data.name,
-        // Send logoKey: null only when explicitly clearing.
-        // XHR upload already updates DB directly; fileObjectId handles new-brand logo flow.
-        ...(data.logoUrl === null ? { logoKey: null } : {}),
-        fileObjectId: pendingFileObjectId || undefined,
-        navBrandId: data.navBrandId ?? null,
-        isActive: data.isActive,
-      };
-
-      await onSubmit(brandInput);
-    } catch (error) {
-      debugError('Form submit error:', error);
-      throw error;
-    }
+    // Convert BrandFormData to BrandInput for the backend
+    onSubmit({
+      code: data.code,
+      name: data.name,
+      // Send logoKey: null only when explicitly clearing.
+      // XHR upload already updates DB directly; fileObjectId handles new-brand logo flow.
+      ...(data.logoUrl === null ? { logoKey: null } : {}),
+      fileObjectId: pendingFileObjectId || undefined,
+      navBrandId: data.navBrandId ?? null,
+      isActive: data.isActive,
+    });
   };
 
   const isFormDisabled = !canEdit;

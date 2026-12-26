@@ -142,11 +142,11 @@ export default function SeasonsPage() {
     setDeletingSeason(season);
   };
 
-  const handleFormSubmit = async (data: SeasonFormData) => {
+  const handleFormSubmit = (data: SeasonFormData) => {
     if (editingSeason) {
-      await updateMutation.mutateAsync({ id: editingSeason.id, data });
+      updateMutation.mutate({ id: editingSeason.id, data });
     } else {
-      await createMutation.mutateAsync(data);
+      createMutation.mutate(data);
     }
   };
 
