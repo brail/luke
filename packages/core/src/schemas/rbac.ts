@@ -2,6 +2,8 @@ import { z } from 'zod';
 
 import { Roles, type Role } from '../rbac.js';
 
+import { boundedArray } from './pagination.js';
+
 import type { Permission } from '../auth/permissions.js';
 
 /**
@@ -23,7 +25,6 @@ export const sectionEnum = z.enum([
   // Maintenance and its subsections
   'maintenance',
   'maintenance.config',
-  'maintenance.import_export',
   'maintenance.backup',
   'maintenance.mode',
   'maintenance.audit_log',
@@ -51,6 +52,22 @@ export const sectionEnum = z.enum([
 ]);
 export type Section = z.infer<typeof sectionEnum>;
 
+/**
+ * Sections removed from `sectionEnum` that a stored value may still name: a restore or an old export
+ * brings them back. The two stored-value schemas drop them, so such a value stays saveable; any other
+ * unknown name is refused.
+ */
+const RETIRED_SECTIONS: ReadonlySet<unknown> = new Set(['maintenance.import_export']);
+
+/** Whether `name` is a section that was removed. */
+export const isRetiredSection = (name: unknown): boolean => RETIRED_SECTIONS.has(name);
+
+/** The stored `app.sections.disabled` value: the sections the kill switch turns off. */
+export const disabledSectionsSchema = z.preprocess(
+  value => (Array.isArray(value) ? value.filter(name => !isRetiredSection(name)) : value),
+  boundedArray(sectionEnum, sectionEnum.options.length)
+);
+
 /** One section override as an administrator sends it: `true`/`false`, or `null` to remove it. */
 export const SectionOverrideInputSchema = z.object({
   section: sectionEnum,
@@ -64,14 +81,23 @@ export const SectionOverrideInputSchema = z.object({
 export const sectionDefaultSchema = z.enum(['auto', 'enabled', 'disabled']);
 export type SectionDefault = z.infer<typeof sectionDefaultSchema>;
 
+const roleSectionDefaultsSchema = z.partialRecord(sectionEnum, sectionDefaultSchema);
+
 /**
- * The stored `rbac.sectionAccessDefaults` value: per role, per section, a default over the static
- * `SECTION_ACCESS_DEFAULTS`. Partial at both levels — an omitted role or section keeps its static
- * value (ADR-027).
+ * Per role, per section, a default over the static `SECTION_ACCESS_DEFAULTS`. Partial at both levels:
+ * an omitted role or section keeps its static value (ADR-027).
  */
-export const sectionAccessDefaultsSchema = z.partialRecord(
+export const sectionAccessDefaultsSchema = z.partialRecord(z.enum(Roles), roleSectionDefaultsSchema);
+
+/** The same map as stored in `rbac.sectionAccessDefaults`, where a retired section may still appear. */
+export const storedSectionAccessDefaultsSchema = z.partialRecord(
   z.enum(Roles),
-  z.partialRecord(sectionEnum, sectionDefaultSchema)
+  z.preprocess(
+    value => (typeof value === 'object' && value !== null && !Array.isArray(value)
+      ? Object.fromEntries(Object.entries(value).filter(([name]) => !isRetiredSection(name)))
+      : value),
+    roleSectionDefaultsSchema
+  )
 );
 export type SectionAccessDefaults = z.infer<typeof sectionAccessDefaultsSchema>;
 
@@ -94,7 +120,6 @@ export const SECTION_TO_PERMISSION: Record<Section, Permission> = {
   'settings.collection_control': 'config:read',
   maintenance: 'maintenance:read',
   'maintenance.config': 'maintenance:read',
-  'maintenance.import_export': 'maintenance:read',
   'maintenance.backup': 'maintenance:read',
   'maintenance.mode': 'maintenance:read',
   'maintenance.audit_log': 'audit:read_all',
@@ -141,7 +166,6 @@ export const SECTION_ACCESS_DEFAULTS: Record<Role, Record<Section, boolean>> =
       'settings.collection_control': true,
       maintenance: true,
       'maintenance.config': true,
-      'maintenance.import_export': true,
       'maintenance.backup': true,
       'maintenance.mode': true,
       'maintenance.audit_log': true,
@@ -175,7 +199,6 @@ export const SECTION_ACCESS_DEFAULTS: Record<Role, Record<Section, boolean>> =
       'settings.collection_control': false,
       maintenance: false,
       'maintenance.config': false,
-      'maintenance.import_export': false,
       'maintenance.backup': false,
       'maintenance.mode': false,
       'maintenance.audit_log': false,
@@ -209,7 +232,6 @@ export const SECTION_ACCESS_DEFAULTS: Record<Role, Record<Section, boolean>> =
       'settings.collection_control': false,
       maintenance: false,
       'maintenance.config': false,
-      'maintenance.import_export': false,
       'maintenance.backup': false,
       'maintenance.mode': false,
       'maintenance.audit_log': false,

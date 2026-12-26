@@ -8,6 +8,7 @@ import { Roles, type Role } from '../rbac.js';
 import {
   SECTION_ACCESS_DEFAULTS,
   sectionDefaultSchema,
+  isRetiredSection,
   sectionEnum,
   type Section,
   type SectionAccessDefaults,
@@ -161,9 +162,10 @@ interface RbacConfig {
 }
 
 /**
- * The stored kill switch, entry by entry: an entry outside `sectionEnum` (a retired section, a
- * non-string) is dropped and reported by its position (`[2]`), so one stale entry never re-enables
- * the rest. Absent, or not a JSON array: nothing is disabled (see `getRbacConfig`).
+ * The stored kill switch, entry by entry: an entry outside `sectionEnum` (a typo, a non-string) is
+ * dropped and reported by its position (`[2]`), so one stale entry never re-enables the rest; a
+ * retired section, which a save accepts, is dropped silently. Absent, or not a JSON array: nothing is
+ * disabled (see `getRbacConfig`).
  */
 function readDisabledSections(raw: string | undefined): {
   sections: readonly Section[];
@@ -181,6 +183,7 @@ function readDisabledSections(raw: string | undefined): {
   const sections: Section[] = [];
   const ignored: string[] = [];
   parsed.forEach((entry: unknown, index) => {
+    if (isRetiredSection(entry)) return;
     const section = sectionEnum.safeParse(entry);
     if (section.success) sections.push(section.data);
     else ignored.push(`[${index}]`);

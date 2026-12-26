@@ -569,7 +569,6 @@ values in the environment table below, and no configuration file is read. Ration
 | `holidays.*` | National holidays and vendor closure periods |
 | `integrations.auth.*` | LDAP configuration and connection test |
 | `integrations.google.*` | Google Workspace configuration, OAuth 2.0 authorization flow, connection test and Google Calendar sync status |
-| `integrations.importExport.*` | Placeholder for data import and export: both procedures are stubs, not implemented |
 | `integrations.mail.*` | SMTP configuration and test email delivery |
 | `integrations.nav.*` | NAV configuration, manual sync trigger, sync logs |
 | `maintenance.backup.*` | Backup and restore of the application database |

@@ -15,6 +15,7 @@
 import { describe, it, expect, beforeEach } from 'vitest';
 
 import { CONFIG_SECRET_PLACEHOLDER } from '@luke/core';
+import { getRbacConfig } from '@luke/core/server';
 
 import { getConfig } from '../src/lib/configManager';
 
@@ -252,6 +253,30 @@ describe('AppConfig write authority', () => {
       // become a row the application can no longer remove.
       await caller.config.delete({ key: 'app.version' });
       expect(await testPrisma.appConfig.findUnique({ where: { key: 'app.version' } })).toBeNull();
+    });
+  });
+
+  describe('a stored kill switch naming a section that was removed', () => {
+    const STORED = '["maintenance.import_export","product.pricing"]';
+    const disabled = async () => (await getRbacConfig(testPrisma, { bypassCache: true })).disabledSections;
+
+    it('can be edited, exported and imported again, and keeps every other section off', async () => {
+      const caller = await createCallerAs('admin');
+      // As a full restore of an older backup leaves it.
+      await testPrisma.appConfig.create({ data: { key: 'app.sections.disabled', value: STORED, isEncrypted: false } });
+      expect(await disabled()).toEqual(['product.pricing']);
+
+      await caller.config.update({ key: 'app.sections.disabled', value: '["maintenance.import_export","product.pricing","sales.statistics"]' });
+      expect(await disabled()).toEqual(['product.pricing', 'sales.statistics']);
+
+      const result = await caller.config.importJson({ items: [{ key: 'app.sections.disabled', value: STORED }] });
+      expect(result).toMatchObject({ successCount: 1, errorCount: 0 });
+      expect(await disabled()).toEqual(['product.pricing']);
+    });
+
+    it('still refuses a section that never existed', async () => {
+      const caller = await createCallerAs('admin');
+      await expectToThrow(caller.config.set({ key: 'app.sections.disabled', value: '["product.prices"]' }), { code: 'BAD_REQUEST' });
     });
   });
 

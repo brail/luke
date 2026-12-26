@@ -99,6 +99,19 @@ describe('getRbacConfig — reporting what it ignored', () => {
     expect(handler).toHaveBeenCalledWith('app.sections.disabled', ['[0]', '[2]']);
   });
 
+  it('drops a retired section without reporting it: a saved value may still name it', async () => {
+    const handler = vi.fn();
+    setRbacConfigWarningHandler(handler);
+
+    const { disabledSections } = await getRbacConfig(
+      clientWith({ 'app.sections.disabled': '["maintenance.import_export","product.pricing"]' }),
+      { bypassCache: true }
+    );
+
+    expect(disabledSections).toEqual(['product.pricing']);
+    expect(handler).not.toHaveBeenCalled();
+  });
+
   it('disables nothing for an encrypted kill switch, and says why (#214)', async () => {
     const handler = vi.fn();
     setRbacConfigWarningHandler(handler);

@@ -21,8 +21,7 @@ import { LDAP_STRATEGIES, RoleMappingSchema, TrustedCertificatesSchema } from '.
 import { mailSmtpConfigSchema, smtpFromSchema } from './mail.js';
 import { MaintenanceModeStateSchema } from './maintenanceMode.js';
 import { navConfigSchema } from './nav.js';
-import { boundedArray } from './pagination.js';
-import { sectionAccessDefaultsSchema, sectionEnum } from './rbac.js';
+import { disabledSectionsSchema, storedSectionAccessDefaultsSchema } from './rbac.js';
 import { httpUrl } from './url.js';
 
 /**
@@ -89,8 +88,8 @@ export const AppConfigRegistry = {
    */
   'app.defaultTimezone': TimeZoneSchema,
   'app.baseUrl':         httpUrl(),
-  // Strict on save; `getRbacConfig` reads a stored list entry by entry (a retired name is dropped).
-  'app.sections.disabled': jsonConfigSchema(boundedArray(sectionEnum, sectionEnum.options.length)),
+  // Strict on save, a retired section aside, which is dropped; `getRbacConfig` reads a stored list entry by entry.
+  'app.sections.disabled': jsonConfigSchema(disabledSectionsSchema),
   'app.context.defaults':  jsonConfigSchema(AppContextDefaultsSchema),
 
   // ── Auth ─────────────────────────────────────────────────────────────────
@@ -104,7 +103,7 @@ export const AppConfigRegistry = {
   // What a valid row is. The reader (`getRbacConfig`) is more lenient on purpose: it keeps every
   // valid entry of a row this schema rejects, and the stored rows written under the previous reader
   // were made valid by migration `20261001220553_section_access_leaf_overrides` (ADR-027).
-  'rbac.sectionAccessDefaults': jsonConfigSchema(sectionAccessDefaultsSchema),
+  'rbac.sectionAccessDefaults': jsonConfigSchema(storedSectionAccessDefaultsSchema),
 
   // ── SMTP ─────────────────────────────────────────────────────────────────
   'smtp.host':   z.string().min(1),

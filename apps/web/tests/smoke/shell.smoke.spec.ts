@@ -42,7 +42,6 @@ const UNCOVERED_ROUTES: Record<string, string> = {
   '/admin/vendors': 'same CRUD pattern as /admin/brands, already covered',
   '/maintenance/backup': 'destructive operations, unfit for a smoke test',
   '/maintenance/config': 'destructive operations, unfit for a smoke test',
-  '/maintenance/import-export': 'destructive operations, unfit for a smoke test',
   '/maintenance/mode': 'turns maintenance on: it would block the rest of the suite',
   '/product/collection-layout/revisions': 'needs existing revisions',
   '/product/control': 'needs seeded collection data',

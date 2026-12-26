@@ -42,7 +42,6 @@ Authenticated group `(app)/`:
 - `/maintenance/audit-log` — audit trail browsing and export
 - `/maintenance/backup` — encrypted database backup and restore
 - `/maintenance/mode` — maintenance mode (write lock, user banner)
-- `/maintenance/import-export` — placeholder page for data import/export; the API procedures behind it are not implemented
 - `/profile` — user profile, preferences and security settings
 - `/notifications` — full notification history
 

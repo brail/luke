@@ -37,7 +37,6 @@ export function useMenuAccess() {
     // Maintenance
     const maintenanceItems = {
       config: s['maintenance.config'],
-      import_export: s['maintenance.import_export'],
       backup: s['maintenance.backup'],
       mode: s['maintenance.mode'],
       auditLog: s['maintenance.audit_log'],

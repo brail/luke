@@ -16,7 +16,6 @@ import {
   ChevronDown,
   LogOut,
   User,
-  FolderTree,
   Building2,
   CalendarDays,
   Calculator,
@@ -440,14 +439,6 @@ export default function AppSidebar() {
                         <Link href="/maintenance/config" className="flex items-center gap-2">
                           <ServerCog size={16} />
                           <span>Configurazioni</span>
-                        </Link>
-                      </DropdownMenuItem>
-                    )}
-                    {menuAccess.maintenanceItems.import_export && (
-                      <DropdownMenuItem asChild>
-                        <Link href="/maintenance/import-export" className="flex items-center gap-2">
-                          <FolderTree size={16} />
-                          <span>Import/Export</span>
                         </Link>
                       </DropdownMenuItem>
                     )}

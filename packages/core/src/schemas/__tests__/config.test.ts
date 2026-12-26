@@ -165,6 +165,15 @@ describe('the registry is consulted on the write path, not only on the read path
     expect(validateConfigValue('app.sections.disabled', JSON.stringify(Array(1000).fill('product.pricing'))).success).toBe(false);
   });
 
+  it('accepts and drops a retired section, still refusing an unknown one', () => {
+    // A stored list or map naming it, brought back by a restore or an old export, stays saveable.
+    expect(AppConfigRegistry['app.sections.disabled'].parse('["maintenance.import_export","product.pricing"]')).toEqual(['product.pricing']);
+    expect(validateConfigValue('app.sections.disabled', '["maintenance.import_export","pricing"]').success).toBe(false);
+    expect(AppConfigRegistry['rbac.sectionAccessDefaults'].parse('{"viewer":{"maintenance.import_export":"disabled","admin.brands":"enabled"}}'))
+      .toEqual({ viewer: { 'admin.brands': 'enabled' } });
+    expect(validateConfigValue('rbac.sectionAccessDefaults', '{"viewer":{"brands":"enabled"}}').success).toBe(false);
+  });
+
   it('refuses the empty string for keys whose absence means "not configured"', () => {
     // These four used to be written as `''` to mean unset, which no schema here can describe.
     // The write paths delete the key instead — see `integrations.google.router.ts`.
