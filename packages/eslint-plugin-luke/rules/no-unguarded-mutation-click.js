@@ -16,6 +16,8 @@
  * mutation, an `isLoading` the component does not turn into `disabled`, `onSelect` and keyboard handlers.
  */
 
+import { defOf } from './lib/scope.js';
+
 const MUTATE = new Set(['mutate', 'mutateAsync']);
 const isFunction = node => node?.type === 'ArrowFunctionExpression' || node?.type === 'FunctionExpression' || node?.type === 'FunctionDeclaration';
 
@@ -34,18 +36,9 @@ export default {
   create(context) {
     const { sourceCode } = context;
 
-    /** The variable definition `identifier` resolves to, if any. */
-    function defOf(identifier) {
-      for (let scope = sourceCode.getScope(identifier); scope; scope = scope.upper) {
-        const variable = scope.set.get(identifier.name);
-        if (variable) return variable.defs[0] ?? null;
-      }
-      return null;
-    }
-
     /** The same-file function `identifier` names: a declaration, a function const, or `useCallback(fn)`. */
     function functionOf(identifier) {
-      const def = defOf(identifier);
+      const def = defOf(sourceCode, identifier);
       if (def?.type === 'FunctionName') return def.node;
       const init = def?.type === 'Variable' ? def.node.init : null;
       if (isFunction(init)) return init;
@@ -59,7 +52,7 @@ export default {
         return !callee.computed && callee.property.type === 'Identifier' && MUTATE.has(callee.property.name);
       }
       if (callee.type !== 'Identifier') return false;
-      const def = defOf(callee);
+      const def = defOf(sourceCode, callee);
       const pattern = def?.type === 'Variable' ? def.node.id : null;
       return pattern?.type === 'ObjectPattern' && pattern.properties.some(p =>
         p.type === 'Property' && p.value.type === 'Identifier' && p.value.name === callee.name &&

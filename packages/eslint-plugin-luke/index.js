@@ -7,6 +7,7 @@ import noEffectInStateUpdater from './rules/no-effect-in-state-updater.js';
 import noImplicitZoneDate from './rules/no-implicit-zone-date.js';
 import noRawQueryClient from './rules/no-raw-query-client.js';
 import noRestrictedModuleReferences from './rules/no-restricted-module-references.js';
+import noUncaughtMutateAsync from './rules/no-uncaught-mutate-async.js';
 import noUncommentedAny from './rules/no-uncommented-any.js';
 import noUndeclaredWorkspaceImport from './rules/no-undeclared-workspace-import.js';
 import noUncommentedTailwindArbitrary from './rules/no-uncommented-tailwind-arbitrary.js';
@@ -24,6 +25,7 @@ export default {
     'no-implicit-zone-date': noImplicitZoneDate,
     'no-raw-query-client': noRawQueryClient,
     'no-restricted-module-references': noRestrictedModuleReferences,
+    'no-uncaught-mutate-async': noUncaughtMutateAsync,
     'no-uncommented-any': noUncommentedAny,
     'no-undeclared-workspace-import': noUndeclaredWorkspaceImport,
     'no-uncommented-tailwind-arbitrary': noUncommentedTailwindArbitrary,

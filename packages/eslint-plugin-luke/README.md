@@ -1,7 +1,7 @@
 # eslint-plugin-luke
 
 <!-- luke-docs:start:overview -->
-Internal ESLint plugin that turns constraints written in `CLAUDE.md` and paid for in `lessons.md` into rules the build refuses to pass, instead of conventions a reviewer has to remember. Twelve rules, covering TypeScript strictness, doc-comment placement, Zod partials, workspace dependency declarations, module boundaries, audit metadata, zone-implicit dates and five `apps/web` rules — four UI patterns and a secure-context guard.
+Internal ESLint plugin that turns constraints written in `CLAUDE.md` and paid for in `lessons.md` into rules the build refuses to pass, instead of conventions a reviewer has to remember. The rules cover TypeScript strictness, doc-comment placement, Zod partials, workspace dependency declarations, module boundaries, audit metadata, zone-implicit dates and `apps/web` patterns (UI, mutation handling and a secure-context guard).
 
 The plugin is enforcement only: the normative statement of each rule lives in `CLAUDE.md`, the lesson that produced it in `lessons.md`, and the file globs each rule runs on in the root `eslint.config.mjs`.
 <!-- luke-docs:end:overview -->
@@ -17,7 +17,7 @@ No workspace declares this package, and none may: `WORKSPACE_POLICY` in `tools/s
 ## Main Exports
 
 <!-- luke-docs:start:exports -->
-`index.js` has a single default export — `{ rules: { … } }` — holding the twelve rules below. A rule file that is not listed there is not loaded by anything.
+`index.js` has a single default export — `{ rules: { … } }` — holding the rules below. A rule file that is not listed there is not loaded by anything.
 
 ### Repository-wide (every workspace TypeScript file)
 
@@ -62,6 +62,7 @@ No workspace declares this package, and none may: `WORKSPACE_POLICY` in `tools/s
 | `@luke/no-bare-client-random-uuid` | Refuses a bare `crypto.randomUUID()` in a file carrying the `'use client'` directive: outside a secure context the method is undefined, so a page served over plain HTTP crashes. Requires the optional-call fallback used in `apps/web/src/lib/trpc.tsx` |
 | `@luke/no-effect-in-state-updater` | Refuses a mutation, `fetch`, `toast` or `router` call inside a function passed to a `useState` setter, nested callbacks included: React runs an updater twice in StrictMode, so the effect can happen twice (#307). Not seen: an effect behind another name, `utils.*.invalidate()`, a named updater, a setter passed as a prop, `useReducer` reducers |
 | `@luke/no-unguarded-mutation-click` | Refuses an element whose click runs a mutation (inline, through a same-file handler, or a destructured `mutate`) without `disabled` or `isLoading`: until the pending state renders, a double click runs it twice (#248). `type="submit"` and spread elements are exempt; what it follows and does not see is in the rule's header |
+| `@luke/no-uncaught-mutate-async` | Refuses `await x.mutateAsync(…)`, destructured or renamed included, outside a `try` with a `catch` and not returned: the refusal its `onError` already reported surfaces again as an unhandled rejection (#129). What it does not see is in the rule's header |
 <!-- luke-docs:end:exports -->
 
 ## Key Concepts
@@ -73,7 +74,7 @@ No workspace declares this package, and none may: `WORKSPACE_POLICY` in `tools/s
 - **Two rules share one view of what a module reference is.** `rules/lib/module-references.js` normalises every statically knowable form — `import`, `export … from`, `export *`, `import()`, a template literal with no interpolation, `require()`, `import x = require()`, `import('x').T` — into a single callback, marking the compiler-erased ones `typeOnly`. A rule that visits `ImportDeclaration` alone is silent on the rest, which is exactly what was measured before this existed. A specifier built from an expression is not judged: it is not statically knowable, and silence there is the honest answer.
 - **Rules that take options validate them with an object-form schema.** With ESLint's array form only the options that are present are checked, so a bare `'error'` reached `create` with no options at all and failed as a `TypeError` while loading the rule. `minItems` makes a missing option a configuration error ESLint reports as one, which is the difference between failing loudly and judging nothing.
 - **No build step, and the lint cache knows it.** Plain ESM JavaScript (`"type": "module"`, `exports` mapping `.` to `./index.js`), consumed directly through `workspace:*` — there is no `tsc`, no `dist`. Turbo's `lint` task lists `index.js` and `rules/**/*.js` as inputs, so editing a rule invalidates every workspace's cached lint result instead of leaving stale green ones behind.
-- **The rules have their own tests, and not all of them are covered.** `pnpm --filter eslint-plugin-luke test` runs `node --test` over `rules/__tests__/*.test.js` — the shared module-reference visitor, `no-restricted-module-references`, `no-undeclared-workspace-import`, `audit-metadata-object-literal`, `no-unreachable-disabled-tooltip`, `no-detached-jsdoc`, `no-implicit-zone-date`, `no-effect-in-state-updater` and `no-unguarded-mutation-click`. The other six rules are exercised only by the repository's own lint run.
+- **The rules have their own tests, and not all of them are covered.** `pnpm --filter eslint-plugin-luke test` runs `node --test` over `rules/__tests__/*.test.js` — the shared module-reference visitor, `no-restricted-module-references`, `no-undeclared-workspace-import`, `audit-metadata-object-literal`, `no-unreachable-disabled-tooltip`, `no-detached-jsdoc`, `no-implicit-zone-date`, `no-effect-in-state-updater`, `no-unguarded-mutation-click` and `no-uncaught-mutate-async`. The other six rules are exercised only by the repository's own lint run.
 <!-- luke-docs:end:concepts -->
 
 ## Usage Example

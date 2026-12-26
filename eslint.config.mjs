@@ -880,6 +880,12 @@ export default [
     rules: { '@luke/no-unguarded-mutation-click': 'error' },
   },
   {
+    // Unhandled-refusal backstop (#129): an awaited `mutateAsync` nobody catches rejects after its
+    // `onError` has shown the toast. Eight sites did.
+    files: WEB_SOURCE_FILES,
+    rules: { '@luke/no-uncaught-mutate-async': 'error' },
+  },
+  {
     // crypto.randomUUID() secure-context backstop — only 'use client' files run in the
     // browser; the rule itself checks for the directive, this just scopes it to apps/web.
     files: WEB_SOURCE_FILES,
