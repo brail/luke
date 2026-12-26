@@ -1,6 +1,6 @@
 /**
  * Integration test for Brand Logo Upload
- * Verifies file validation, magic bytes, and cleanup
+ * Verifies file validation, magic bytes, and the replacement of a stored logo
  *
  * Buffers come from `helpers/storageTestHelper`, like the other two specs
  * on logo: here they were written by hand one byte per row, and the same PNG signature
@@ -9,7 +9,8 @@
 
 import { describe, it, expect, beforeEach } from 'vitest';
 
-import { uploadBrandLogo } from '../src/services/brandLogo.service';
+import { appRouter } from '../src/routers/index';
+import { uploadTempBrandLogo } from '../src/services/brandLogo.service';
 
 import {
   createInvalidImageBuffer,
@@ -38,10 +39,9 @@ describe('Brand Logo Upload', () => {
     });
   });
 
-  /** Uploads `content` as the test brand logo. */
+  /** Uploads `content` as a pending logo. */
   function upload(filename: string, mimetype: string, content: Buffer) {
-    return uploadBrandLogo(testContext, {
-      brandId: testBrand.id,
+    return uploadTempBrandLogo(testContext, {
       file: createTestFile(filename, mimetype, content.length, content),
     });
   }
@@ -116,54 +116,21 @@ describe('Brand Logo Upload', () => {
     });
   });
 
-  describe('cleanup functionality', () => {
-    it('should cleanup old logo on new upload', async () => {
-      const first = await upload('first.png', 'image/png', createValidPngBuffer());
+  it('replacing the logo links the new file and deletes the old one', async () => {
+    const link = async (fileObjectId: string) => {
+      await appRouter.createCaller(testContext).brand.update({ id: testBrand.id, data: { fileObjectId } });
+      return (await testContext.prisma.brand.findUniqueOrThrow({ where: { id: testBrand.id } })).logoKey;
+    };
+    const file = (id: string) => testContext.prisma.fileObject.findUnique({ where: { id } });
 
-      // Verifies the first logo was saved
-      const brandAfterFirst = await testContext.prisma.brand.findUnique({
-        where: { id: testBrand.id },
-      });
-      expect(brandAfterFirst?.logoKey).toBe(first.key);
+    const first = await upload('first.png', 'image/png', createValidPngBuffer());
+    expect(await link(first.fileObjectId)).toBe((await file(first.fileObjectId)).key);
 
-      const second = await upload(
-        'second.jpg',
-        'image/jpeg',
-        createValidJpegBuffer()
-      );
+    const second = await upload('second.jpg', 'image/jpeg', createValidJpegBuffer());
+    expect(await link(second.fileObjectId)).toBe((await file(second.fileObjectId)).key);
 
-      // Verifies the second logo replaced the first
-      const brandAfterSecond = await testContext.prisma.brand.findUnique({
-        where: { id: testBrand.id },
-      });
-      expect(brandAfterSecond?.logoKey).toBe(second.key);
-      expect(brandAfterSecond?.logoKey).not.toBe(first.key);
-
-      // The old logo is cleaned up via `setImmediate` in uploadBrandLogo(), fire-and-forget
-      // (intentional — the upload response must not block on it). Left unawaited, its DB
-      // writes (FileObject delete + audit log insert) can still be in flight when the next
-      // test's beforeEach TRUNCATEs the tables, causing a Postgres deadlock (40P01). Poll
-      // until the cleanup has actually landed before this test hands control back.
-      await expect
-        .poll(
-          () => testContext.prisma.fileObject.findFirst({ where: { bucket: 'brand-logos', key: first.key } }),
-          { timeout: 5000 }
-        )
-        .toBeNull();
-    });
-  });
-
-  describe('transaction atomicity', () => {
-    it('should update brand logoKey atomically', async () => {
-      const result = await upload('test.png', 'image/png', createValidPngBuffer());
-
-      // Verifies the brand was updated with the new logoKey
-      const updatedBrand = await testContext.prisma.brand.findUnique({
-        where: { id: testBrand.id },
-      });
-
-      expect(updatedBrand?.logoKey).toBe(result.key);
-      expect(result.publicUrl).toMatch(/^\/api\/uploads\/brand-logos\//);
-    });
+    // The delete runs in the background, after the commit.
+    await expect.poll(() => file(first.fileObjectId), { timeout: 5000 }).toBeNull();
+    expect((await file(second.fileObjectId)).confirmedAt).not.toBeNull();
   });
 });

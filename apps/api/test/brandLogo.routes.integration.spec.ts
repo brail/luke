@@ -41,8 +41,8 @@ import { createContextForRole } from './helpers/testContext';
 // exercise now — see `seedLocalStorageConfig`.
 
 // `brandLogo.service` must NOT be mocked: it contains exactly the validations these
-// tests verify (file type, magic bytes, brand existence -> 404). Mocking it
-// always made it return success, making the 400/404 assertions impossible
+// tests verify (file type, magic bytes). Mocking it
+// always made it return success, making the 400 assertions impossible
 // to satisfy and meaningless. Only the underlying storage is mocked.
 
 // The auth mock must be here, not in `beforeEach` with `vi.doMock`:
@@ -75,7 +75,6 @@ vi.mock('../src/lib/auth', async importOriginal => {
 describe('Brand Logo Upload Integration', () => {
   let app: FastifyInstance;
   let testContext: any;
-  let testBrand: any;
   let authToken: string;
   let basePath: string;
 
@@ -86,14 +85,6 @@ describe('Brand Logo Upload Integration', () => {
     // is done by `createContextForRole`, before inserting the session user.
     testContext = await createContextForRole();
 
-    // Create a test brand
-    testBrand = await testContext.prisma.brand.create({
-      data: {
-        code: 'TEST_BRAND',
-        name: 'Test Brand',
-        isActive: true,
-      },
-    });
 
     // Mock JWT token for authentication
     authToken = 'mock-jwt-token';
@@ -114,7 +105,7 @@ describe('Brand Logo Upload Integration', () => {
     });
 
     // No `@fastify/rate-limit` registration here: the limiter under test is
-    // the one `brandLogoRoutes` registers itself (`brandLogo.routes.ts:75`). The
+    // the one `brandLogoRoutes` registers itself (`brandLogo.routes.ts`). The
     // plugin uses a `Symbol` for registration, so two registrations do not
     // deduplicate: the one that used to be here was a second, independent store of 100
     // that never came into play and made the limit look larger than
@@ -155,83 +146,6 @@ describe('Brand Logo Upload Integration', () => {
     type: 'text/plain',
   });
 
-  describe('POST /upload/brand-logo/:brandId', () => {
-    it('should upload brand logo successfully', async () => {
-      const response = await upload(`/upload/brand-logo/${testBrand.id}`, [pngPart('test-logo.png')]);
-
-      expect(response.statusCode).toBe(200);
-      const body = response.json();
-      expect(body).toHaveProperty('publicUrl');
-      expect(body).toHaveProperty('bucket');
-      expect(body).toHaveProperty('key');
-      expect(body.publicUrl).toMatch(/^\/api\/uploads\/brand-logos\//);
-      expect(body.bucket).toBe('brand-logos');
-    });
-
-    it('should reject request without authentication', async () => {
-      const response = await upload(`/upload/brand-logo/${testBrand.id}`, [pngPart('test-logo.png')], false);
-
-      expect(response.statusCode).toBe(401);
-    });
-
-    it('should reject request without file', async () => {
-      const response = await app.inject({
-        method: 'POST',
-        url: `/upload/brand-logo/${testBrand.id}`,
-        headers: { authorization: `Bearer ${authToken}` },
-      });
-
-      expect(response.statusCode).toBe(400);
-    });
-
-    it('should reject invalid file type', async () => {
-      const response = await upload(`/upload/brand-logo/${testBrand.id}`, [text('test.txt')]);
-
-      expect(response.statusCode).toBe(400);
-    });
-
-    it('should reject file too large', async () => {
-      const largeBuffer = Buffer.alloc(3 * 1024 * 1024); // 3MB
-
-      const response = await upload(`/upload/brand-logo/${testBrand.id}`, [pngPart('large.png', largeBuffer)]);
-
-      expect(response.statusCode).toBe(413);
-    });
-
-    it('should reject non-existent brand', async () => {
-      const nonExistentId = '00000000-0000-0000-0000-000000000000';
-
-      const response = await upload(`/upload/brand-logo/${nonExistentId}`, [pngPart('test.png')]);
-
-      expect(response.statusCode).toBe(404);
-    });
-
-    it('with several files attached it uses the first and ignores the rest', async () => {
-      // `req.file()` reads the first file part and stops: subsequent ones are
-      // never consumed, so busboy's `files: 1` limit never kicks in.
-      // This is the intended semantics for a single-logo endpoint -- the test expected
-      // a rejection that the code never implemented.
-      const response = await upload(`/upload/brand-logo/${testBrand.id}`, [pngPart('test1.png'), pngPart('test2.png')]);
-
-      expect(response.statusCode).toBe(200);
-      expect(response.json()).toHaveProperty('publicUrl');
-    });
-
-    it('rejects a file whose content does not match the declared type', async () => {
-      // The previous version attached a stream that emitted `error`: the
-      // client aborted the request before receiving a response and supertest
-      // failed with ECONNRESET -- it was measuring the harness, not the server.
-      //
-      // The verifiable contract is magic-byte validation: bytes that are not
-      // a PNG, declared as PNG, must be rejected with 400.
-      const notAnImage = Buffer.from('this is not a PNG');
-
-      const response = await upload(`/upload/brand-logo/${testBrand.id}`, [pngPart('corrupted.png', notAnImage)]);
-
-      expect(response.statusCode).toBe(400);
-    });
-  });
-
   describe('POST /upload/brand-logo/temp', () => {
     it('should upload temp logo successfully', async () => {
       const response = await upload('/upload/brand-logo/temp', [pngPart('temp-logo.png')]);
@@ -264,6 +178,18 @@ describe('Brand Logo Upload Integration', () => {
 
       expect(response.statusCode).toBe(400);
     });
+
+    it('should reject file too large', async () => {
+      const response = await upload('/upload/brand-logo/temp', [pngPart('large.png', Buffer.alloc(3 * 1024 * 1024))]);
+
+      expect(response.statusCode).toBe(413);
+    });
+
+    it('rejects a file whose content does not match the declared type', async () => {
+      const response = await upload('/upload/brand-logo/temp', [pngPart('corrupted.png', Buffer.from('this is not a PNG'))]);
+
+      expect(response.statusCode).toBe(400);
+    });
   });
 
   /**
@@ -278,7 +204,7 @@ describe('Brand Logo Upload Integration', () => {
    *
    * These requests go through `app.inject()` -- no socket, same Fastify lifecycle,
    * so the limiter still triggers -- and carry **no body**: the limiter
-   * counts on arrival, then `req.file()` throws and the handler responds 400. Zero
+   * counts on arrival, then reading the parts throws and the handler responds 400. Zero
    * queries. The URL must remain the real one: the limiter is hooked via `onRoute`,
    * so a nonexistent URL would not consume quota.
    */
@@ -287,7 +213,7 @@ describe('Brand Logo Upload Integration', () => {
     const consumeQuota = (ip = '127.0.0.1') =>
       app.inject({
         method: 'POST',
-        url: `/upload/brand-logo/${testBrand.id}`,
+        url: '/upload/brand-logo/temp',
         headers: { authorization: `Bearer ${authToken}` },
         remoteAddress: ip,
       });
@@ -296,7 +222,7 @@ describe('Brand Logo Upload Integration', () => {
       const res = await consumeQuota();
 
       // 30, not the 100 used in development: `test/setup.ts` sets NODE_ENV=test, so
-      // `isDevelopment()` is false in `brandLogo.routes.ts:76`.
+      // `isDevelopment()` is false in `brandLogo.routes.ts`.
       expect(res.headers['x-ratelimit-limit']).toBe('30');
       expect(res.headers['x-ratelimit-remaining']).toBe('29');
       expect(res.statusCode).toBe(400);
@@ -318,23 +244,14 @@ describe('Brand Logo Upload Integration', () => {
       expect(rejected.headers['x-ratelimit-remaining']).toBe('0');
     });
 
-    it('the budget falls back to the IP when the bearer is not a valid JWT, and the two routes share it', async () => {
+    it('the budget falls back to the IP when the bearer is not a valid JWT', async () => {
       // `authToken` is the string 'mock-jwt-token', not a JWT: `keyGenerator`
       // fails to verify it and falls back to `req.ip`. With a real bearer the
       // key would be the user id -- this test pins down the fallback, not the
       // normal behavior.
       const limit = Number((await consumeQuota('10.0.0.1')).headers['x-ratelimit-limit']);
       for (let i = 1; i < limit; i++) await consumeQuota('10.0.0.1');
-
-      // Same plugin scope, so same store: this is the encapsulation that the comment
-      // in `brandLogo.routes.ts:62` exists to protect.
-      const other = await app.inject({
-        method: 'POST',
-        url: '/upload/brand-logo/temp',
-        headers: { authorization: `Bearer ${authToken}` },
-        remoteAddress: '10.0.0.1',
-      });
-      expect(other.statusCode).toBe(429);
+      expect((await consumeQuota('10.0.0.1')).statusCode).toBe(429);
 
       // A different IP has its own budget: it reaches the handler's 400, not the 429.
       const elsewhere = await consumeQuota('10.0.0.2');
@@ -352,7 +269,7 @@ describe('Brand Logo Upload Integration', () => {
       await writeFile(join(basePath, 'brand-logos'), 'not a directory');
       resetStorageProvider();
 
-      const response = await upload(`/upload/brand-logo/${testBrand.id}`, [pngPart('test.png')]);
+      const response = await upload('/upload/brand-logo/temp', [pngPart('test.png')]);
 
       expect(response.statusCode).toBe(500);
     });
@@ -360,7 +277,7 @@ describe('Brand Logo Upload Integration', () => {
     it('should handle malformed multipart data', async () => {
       const response = await app.inject({
         method: 'POST',
-        url: `/upload/brand-logo/${testBrand.id}`,
+        url: '/upload/brand-logo/temp',
         headers: { authorization: `Bearer ${authToken}`, 'content-type': 'multipart/form-data' },
         payload: 'malformed data',
       });
@@ -374,7 +291,7 @@ describe('Brand Logo Upload Integration', () => {
       // An encoder drops an empty filename, so the part goes out without one. Typed
       // `application/octet-stream`, as a client sends an unnamed blob, busboy still reads it as a
       // file: the request reaches the type check, not the "no file" branch.
-      const response = await upload(`/upload/brand-logo/${testBrand.id}`, [
+      const response = await upload('/upload/brand-logo/temp', [
         { ...pngPart(''), type: 'application/octet-stream' },
       ]);
 
@@ -383,7 +300,7 @@ describe('Brand Logo Upload Integration', () => {
     });
 
     it('should handle filename with special characters', async () => {
-      const response = await upload(`/upload/brand-logo/${testBrand.id}`, [pngPart('test@#$%^&*().png')]);
+      const response = await upload('/upload/brand-logo/temp', [pngPart('test@#$%^&*().png')]);
 
       expect(response.statusCode).toBe(200);
       expect(response.json()).toHaveProperty('publicUrl');
@@ -398,7 +315,7 @@ describe('Brand Logo Upload Integration', () => {
       // The `key` returned here comes from the mocked storage, so it is not the
       // right observation point for the truncation: what this test
       // verifies is that a very long name does not make the request fail.
-      const response = await upload(`/upload/brand-logo/${testBrand.id}`, [pngPart(longFilename)]);
+      const response = await upload('/upload/brand-logo/temp', [pngPart(longFilename)]);
 
       expect(response.statusCode).toBe(200);
       expect(response.json()).toHaveProperty('publicUrl');

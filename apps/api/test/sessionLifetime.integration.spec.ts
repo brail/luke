@@ -57,7 +57,6 @@ const INACTIVE: MaintenanceModeState = {
 
 let prisma: PrismaClient;
 let app: FastifyInstance;
-let brandId: string;
 let ip = 0;
 
 beforeAll(async () => {
@@ -77,7 +76,6 @@ afterAll(async () => {
 beforeEach(async () => {
   prisma = await setupTestDb();
   rateLimitStore.clear();
-  brandId = (await prisma.brand.create({ data: { code: 'SESSION_LIFE', name: 'Session Life' } })).id;
 });
 
 afterEach(async () => {
@@ -112,7 +110,7 @@ async function callerWithBearer(token: string) {
 async function uploadStatus(token: string) {
   const response = await app.inject({
     method: 'POST',
-    url: `/upload/brand-logo/${brandId}`,
+    url: '/upload/brand-logo/temp',
     headers: { authorization: `Bearer ${token}`, 'content-type': 'multipart/form-data; boundary=b' },
     payload: '--b\r\nContent-Disposition: form-data; name="note"\r\n\r\nno file\r\n--b--\r\n',
   });

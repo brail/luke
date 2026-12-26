@@ -63,7 +63,7 @@ export async function uploadSpecsheetImage(
     throw new TRPCError({ code: 'UNAUTHORIZED', message: 'Devi essere autenticato' });
   }
 
-  const result = await ingestImageAsset(ctx, { kind: 'specsheet-image', file: params.file, pending: true });
+  const result = await ingestImageAsset(ctx, { kind: 'specsheet-image', file: params.file });
 
   // A catalog purge cascades over the specsheet without taking the lock (a plan row delete takes
   // it), so the specsheet can still go between the re-read and the insert; the whole transaction,

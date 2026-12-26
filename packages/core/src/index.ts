@@ -95,7 +95,6 @@ export { tlsVerificationOffProblem } from './runtime/tlsVerification.js';
 // Re-export network URL utilities
 export {
   buildApiUrl,
-  buildBrandLogoUploadUrl,
   buildCompanyLogoUploadUrl,
   buildCompanyLogoUrl,
   buildTempBrandLogoUploadUrl,

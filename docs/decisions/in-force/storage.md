@@ -2,7 +2,7 @@
 
 > Current guidance, kept up to date; not a decision record. The ADRs linked here decide: where this page and an Accepted ADR disagree, the ADR holds.
 
-_Last reviewed: 2026-12-13_
+_Last reviewed: 2026-12-27_
 
 ## Rules in force
 
@@ -13,7 +13,7 @@ _Last reviewed: 2026-12-13_
 - A client links a pending file by its `fileObjectId`: the brand and company inputs accept no logo key but `null`, which removes the logo, and a collection row's key comes only from a confirmed pending upload, `removePicture` clearing it. [ADR-031](../031-key-based-storage-two-phase-upload-and-presigned-buckets.md#errata)
 - `confirmPendingFile` links the file inside the `$transaction` that writes the entity — `brand.create`, `brand.update`, `collectionLayout.rows.create`, `collectionLayout.rows.update`, `company.profile.update`, and the specsheet-image upload's own locked transaction — returning the key only for a still-pending file of the same user in the expected bucket, and confirming its derivatives in the same call. [ADR-031](../031-key-based-storage-two-phase-upload-and-presigned-buckets.md)
 - A pending id that no longer resolves is refused with `BAD_REQUEST` and changes nothing, in brand, company and collection-row saves alike. [ADR-031](../031-key-based-storage-two-phase-upload-and-presigned-buckets.md#errata)
-- `/upload/brand-logo/:brandId` is the one upload that is not two-phase: it stores the file as confirmed and writes the brand outside any transaction, so a failed brand write leaves an orphan that only the manual sweep removes; a route that stores a file as confirmed must check that its entity exists before it uploads. [ADR-031](../031-key-based-storage-two-phase-upload-and-presigned-buckets.md), [ADR-057](../057-stored-files-deleted-after-commit-and-swept-on-request.md)
+- Every image upload is stored pending (`ingestImageAsset`): the save that links it confirms it, and one never linked is removed by `setupTempFileCleanup`. A route that would store a file as confirmed must first check that its entity exists. [ADR-031](../031-key-based-storage-two-phase-upload-and-presigned-buckets.md#errata), [ADR-057](../057-stored-files-deleted-after-commit-and-swept-on-request.md)
 - A client may presign only into a bucket of `PRESIGNED_UPLOAD_BUCKETS` (today `company-assets` alone), each carrying the permission of the procedure that links its files, which `storage.requestUpload` requires; making another bucket presignable is a decision about that permission. [ADR-031](../031-key-based-storage-two-phase-upload-and-presigned-buckets.md)
 - The bucket and key of a presigned upload come from the token `storage.requestUpload` signs, never from client input, the slot's user must be the caller, and `storage.confirmUpload` re-checks the slot's bucket against the list. [ADR-031](../031-key-based-storage-two-phase-upload-and-presigned-buckets.md)
 - `setupTempFileCleanup` runs at start and every 30 minutes, without a scheduler lock, and removes pending master files older than one hour in every `IMAGE_BUCKETS` bucket, their derivative objects first, keeping a master whose derivative could not be deleted for the next run; it never removes a confirmed file, which only the manual sweep does. [ADR-031](../031-key-based-storage-two-phase-upload-and-presigned-buckets.md), [ADR-057](../057-stored-files-deleted-after-commit-and-swept-on-request.md)

@@ -261,7 +261,6 @@ const SAFE_KEY_LIST = [
   'toSeasonId',
   'previousNavBrandId',
   'previousNavSeasonId',
-  'oldLogoKey',
 
   // Generic descriptors of the affected entity
   'type',
@@ -314,7 +313,6 @@ const SAFE_KEY_LIST = [
   'bucket',
   'size',
   'originalName',
-  'originalFilename',
   'logoChanged',
 
   // Integration connection settings (NAV, SMTP, Google). The connection identity is exactly

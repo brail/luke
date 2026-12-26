@@ -57,13 +57,16 @@ export interface IngestImageAssetResult {
  * failure past validation — an unprocessable photo must not fail the upload, it
  * just gets no preview until the background worker (or a human) sorts it out.
  *
+ * Always stored pending: the file exists but belongs to nothing yet. The save that links it confirms it
+ * (`confirmPendingFile`), so a save that never comes leaves nothing the pending clean-up misses.
+ *
  * Callers keep their own domain-specific audit log entry (targeting the Brand, the
  * CollectionLayoutRow, ...) — this function only covers the upload+pipeline
  * mechanics shared by every kind.
  */
 export async function ingestImageAsset(
   ctx: Context,
-  params: { kind: AssetKind; file: FileParams; pending?: boolean },
+  params: { kind: AssetKind; file: FileParams },
 ): Promise<IngestImageAssetResult> {
   const spec = ASSET_KINDS[params.kind];
   const sanitizedFilename = validateImageFile(params.file, spec);
@@ -74,7 +77,6 @@ export async function ingestImageAsset(
   }
 
   const normalized = await normalizeMaster(rawBuffer, params.file.mimetype, ctx.logger);
-  const masterConfirmedAt = params.pending ? null : new Date();
 
   const master = await putObject(ctx, {
     bucket: spec.bucket,
@@ -82,7 +84,6 @@ export async function ingestImageAsset(
     contentType: normalized.contentType,
     size: normalized.buffer.byteLength,
     stream: Readable.from(normalized.buffer),
-    pending: params.pending,
     pipelineVersion: ASSET_PIPELINE_VERSION,
     width: normalized.width ?? undefined,
     height: normalized.height ?? undefined,
@@ -127,7 +128,7 @@ export async function ingestImageAsset(
         width: derived.width,
         height: derived.height,
         createdBy: ctx.session?.user.id || 'system',
-        masterConfirmedAt,
+        masterConfirmedAt: null,
       });
 
       urls[spec.syncVariant] = resolve(spec.bucket, variantKey);

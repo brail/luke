@@ -16,17 +16,12 @@ import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 
 import { backgroundWorkIdle } from '../src/lib/backgroundWork';
 import { appRouter } from '../src/routers/index';
-import {
-  uploadBrandLogo,
-  uploadTempBrandLogo,
-} from '../src/services/brandLogo.service';
+import { uploadTempBrandLogo } from '../src/services/brandLogo.service';
 import { resetStorageProvider } from '../src/storage';
 
 import {
   createTestFile,
   createValidPngBuffer,
-  createValidJpegBuffer,
-  createInvalidImageBuffer,
   seedLocalStorageConfig,
 } from './helpers/storageTestHelper';
 import { createContextForRole } from './helpers/testContext';
@@ -58,216 +53,6 @@ describe('Brand Logo Upload Service', () => {
     await backgroundWorkIdle();
     resetStorageProvider();
     await rm(basePath, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
-  });
-
-  describe('uploadBrandLogo', () => {
-    let testBrand: any;
-
-    beforeEach(async () => {
-      // Creates a test brand
-      testBrand = await testContext.prisma.brand.create({
-        data: {
-          code: 'TEST_BRAND',
-          name: 'Test Brand',
-          isActive: true,
-        },
-      });
-    });
-
-    it('should upload valid PNG logo successfully', async () => {
-      const pngBuffer = createValidPngBuffer();
-      const testFile = createTestFile(
-        'test-logo.png',
-        'image/png',
-        pngBuffer.length,
-        pngBuffer
-      );
-
-      const result = await uploadBrandLogo(testContext, {
-        brandId: testBrand.id,
-        file: testFile,
-      });
-
-      expect(result.publicUrl).toMatch(/^\/api\/uploads\/brand-logos\//);
-      expect(result.bucket).toBe('brand-logos');
-      expect(result.key).toBeDefined();
-
-      // The DB stores the storage key, not the public URL (derived at runtime)
-      const updatedBrand = await testContext.prisma.brand.findUnique({
-        where: { id: testBrand.id },
-      });
-      expect(updatedBrand?.logoKey).toBe(result.key);
-    });
-
-    it('should upload valid JPEG logo successfully', async () => {
-      const jpegBuffer = createValidJpegBuffer();
-      const testFile = createTestFile(
-        'test-logo.jpg',
-        'image/jpeg',
-        jpegBuffer.length,
-        jpegBuffer
-      );
-
-      const result = await uploadBrandLogo(testContext, {
-        brandId: testBrand.id,
-        file: testFile,
-      });
-
-      expect(result.publicUrl).toMatch(/^\/api\/uploads\/brand-logos\//);
-    });
-
-    it('should reject invalid MIME type', async () => {
-      const testFile = createTestFile('test.txt', 'text/plain', 100);
-
-      await expect(
-        uploadBrandLogo(testContext, {
-          brandId: testBrand.id,
-          file: testFile,
-        })
-      ).rejects.toMatchObject({
-        code: 'BAD_REQUEST',
-        message:
-          'Tipo file non supportato. Usa: image/png, image/jpeg, image/jpg, image/webp',
-      });
-    });
-
-    it('should reject file too large', async () => {
-      const largeBuffer = Buffer.alloc(3 * 1024 * 1024); // 3MB
-      const testFile = createTestFile(
-        'large.png',
-        'image/png',
-        largeBuffer.length,
-        largeBuffer
-      );
-
-      await expect(
-        uploadBrandLogo(testContext, {
-          brandId: testBrand.id,
-          file: testFile,
-        })
-      ).rejects.toMatchObject({
-        code: 'BAD_REQUEST',
-        message: 'File troppo grande. Max 2MB',
-      });
-    });
-
-    it('should reject file with invalid magic bytes', async () => {
-      const invalidBuffer = createInvalidImageBuffer();
-      const testFile = createTestFile(
-        'fake-image.png',
-        'image/png',
-        invalidBuffer.length,
-        invalidBuffer
-      );
-
-      await expect(
-        uploadBrandLogo(testContext, {
-          brandId: testBrand.id,
-          file: testFile,
-        })
-      ).rejects.toMatchObject({
-        code: 'BAD_REQUEST',
-        message: 'File corrotto o tipo non valido',
-      });
-    });
-
-    it('should reject invalid file extension', async () => {
-      const pngBuffer = createValidPngBuffer();
-      const testFile = createTestFile(
-        'test.gif',
-        'image/png',
-        pngBuffer.length,
-        pngBuffer
-      );
-
-      await expect(
-        uploadBrandLogo(testContext, {
-          brandId: testBrand.id,
-          file: testFile,
-        })
-      ).rejects.toMatchObject({
-        code: 'BAD_REQUEST',
-        message: 'Estensione file non valida. Usa: .png, .jpg, .jpeg, .webp',
-      });
-    });
-
-    it('should reject non-existent brand', async () => {
-      const pngBuffer = createValidPngBuffer();
-      const testFile = createTestFile(
-        'test.png',
-        'image/png',
-        pngBuffer.length,
-        pngBuffer
-      );
-      const nonExistentId = '00000000-0000-0000-0000-000000000000';
-
-      await expect(
-        uploadBrandLogo(testContext, {
-          brandId: nonExistentId,
-          file: testFile,
-        })
-      ).rejects.toMatchObject({
-        code: 'NOT_FOUND',
-        message: 'Brand non trovato',
-      });
-    });
-
-    it('should replace existing logo and cleanup old file', async () => {
-      // First upload
-      const pngBuffer1 = createValidPngBuffer();
-      const testFile1 = createTestFile(
-        'logo1.png',
-        'image/png',
-        pngBuffer1.length,
-        pngBuffer1
-      );
-
-      const result1 = await uploadBrandLogo(testContext, {
-        brandId: testBrand.id,
-        file: testFile1,
-      });
-
-      // Second upload (replace)
-      const pngBuffer2 = createValidPngBuffer();
-      const testFile2 = createTestFile(
-        'logo2.png',
-        'image/png',
-        pngBuffer2.length,
-        pngBuffer2
-      );
-
-      const result2 = await uploadBrandLogo(testContext, {
-        brandId: testBrand.id,
-        file: testFile2,
-      });
-
-      expect(result2.publicUrl).not.toBe(result1.publicUrl);
-
-      // Verifies that the brand has the new logo
-      const updatedBrand = await testContext.prisma.brand.findUnique({
-        where: { id: testBrand.id },
-      });
-      expect(updatedBrand?.logoKey).toBe(result2.key);
-    });
-
-    it('should sanitize filename to prevent path traversal', async () => {
-      const pngBuffer = createValidPngBuffer();
-      const maliciousFile = createTestFile(
-        '../../../etc/passwd.png',
-        'image/png',
-        pngBuffer.length,
-        pngBuffer
-      );
-
-      const result = await uploadBrandLogo(testContext, {
-        brandId: testBrand.id,
-        file: maliciousFile,
-      });
-
-      // The filename should be sanitized
-      expect(result.publicUrl).not.toContain('../');
-      expect(result.publicUrl).not.toContain('etc/passwd');
-    });
   });
 
   describe('uploadTempBrandLogo', () => {
@@ -319,6 +104,16 @@ describe('Brand Logo Upload Service', () => {
         code: 'BAD_REQUEST',
         message: 'File troppo grande. Max 2MB',
       });
+    });
+
+    it('should sanitize filename to prevent path traversal', async () => {
+      const pngBuffer = createValidPngBuffer();
+      const result = await uploadTempBrandLogo(testContext, {
+        file: createTestFile('../../../etc/passwd.png', 'image/png', pngBuffer.length, pngBuffer),
+      });
+
+      expect(result.publicUrl).not.toContain('../');
+      expect(result.publicUrl).not.toContain('etc/passwd');
     });
   });
 
@@ -451,18 +246,6 @@ describe('Brand Logo Upload Service', () => {
   });
 
   describe('edge cases and error handling', () => {
-    let testBrand: any;
-
-    beforeEach(async () => {
-      testBrand = await testContext.prisma.brand.create({
-        data: {
-          code: 'TEST_BRAND',
-          name: 'Test Brand',
-          isActive: true,
-        },
-      });
-    });
-
     it('should handle empty filename gracefully', async () => {
       const pngBuffer = createValidPngBuffer();
       const testFile = createTestFile(
@@ -473,8 +256,7 @@ describe('Brand Logo Upload Service', () => {
       );
 
       await expect(
-        uploadBrandLogo(testContext, {
-          brandId: testBrand.id,
+        uploadTempBrandLogo(testContext, {
           file: testFile,
         })
       ).rejects.toThrow();
@@ -489,8 +271,7 @@ describe('Brand Logo Upload Service', () => {
       );
 
       await expect(
-        uploadBrandLogo(testContext, {
-          brandId: testBrand.id,
+        uploadTempBrandLogo(testContext, {
           file: testFile,
         })
       ).rejects.toThrow();
@@ -512,8 +293,7 @@ describe('Brand Logo Upload Service', () => {
       };
 
       await expect(
-        uploadBrandLogo(testContext, {
-          brandId: testBrand.id,
+        uploadTempBrandLogo(testContext, {
           file: testFile,
         })
       ).rejects.toThrow('Stream corrupted');

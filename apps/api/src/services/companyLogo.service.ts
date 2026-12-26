@@ -24,9 +24,6 @@ export async function uploadCompanyLogo(
   const result = await ingestImageAsset(ctx, {
     kind: 'company-asset',
     file: params.file,
-    // Pending: the file exists, but doesn't belong to the profile yet. It gets linked
-    // by `company.profile.update` passing the `fileObjectId`, never the key.
-    pending: true,
   });
 
   await logAudit(ctx, {

@@ -35,7 +35,6 @@ export async function uploadCollectionRowPicture(
   const result = await ingestImageAsset(ctx, {
     kind: 'collection-row-picture',
     file: params.file,
-    pending: true,
   });
 
   await logAudit(ctx, {
@@ -73,7 +72,6 @@ export async function uploadTempCollectionRowPicture(
   const result = await ingestImageAsset(ctx, {
     kind: 'collection-row-picture',
     file: params.file,
-    pending: true,
   });
   return { publicUrl: result.publicUrl, fileObjectId: result.fileObjectId };
 }

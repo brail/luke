@@ -37,20 +37,6 @@ export function buildApiUrl(path: string): string {
 }
 
 /**
- * Builds URL for brand logo upload
- *
- * @param brandId - Brand identifier
- * @returns Upload URL for brand logo
- *
- * @example
- * buildBrandLogoUploadUrl('brand-123')
- * // → '/upload/brand-logo/brand-123'
- */
-export function buildBrandLogoUploadUrl(brandId: string): string {
-  return buildApiUrl(`/upload/brand-logo/${brandId}`);
-}
-
-/**
  * Builds URL for temporary brand logo upload
  *
  * @returns Upload URL for temporary brand logo

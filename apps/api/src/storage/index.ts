@@ -259,7 +259,7 @@ function toStoredObjectMeta(row: FileObjectRow): StoredObjectMeta {
  * Uploads a file to the active storage provider and persists its metadata to the DB.
  *
  * Sanitizes the filename before upload and computes a SHA-256 checksum.
- * Creates a FileObject record (unconfirmed when `pending: true`) and writes an audit log entry.
+ * Creates an unconfirmed FileObject record (the save that links it confirms it) and writes an audit log entry.
  *
  * @returns Metadata of the stored object, including its generated key and checksum.
  */
@@ -271,8 +271,6 @@ export async function putObject(
     contentType?: string;
     size: number;
     stream: NodeJS.ReadableStream;
-    /** If true, confirmedAt = null (file is pending confirmation before linking to an entity) */
-    pending?: boolean;
     /** Explicit key to use instead of provider-generated (e.g. a derivative's deterministic key from `buildVariantKey`). */
     key?: string;
     /** Asset pipeline fields — set only when this row is part of the master/derivative tree (see `asset.service.ts`). */
@@ -309,7 +307,7 @@ export async function putObject(
       contentType: params.contentType || 'application/octet-stream',
       checksumSha256,
       createdBy: ctx.session?.user.id || 'system',
-      confirmedAt: params.pending ? null : new Date(),
+      confirmedAt: null,
       parentId: params.parentId,
       variant: params.variant,
       pipelineVersion: params.pipelineVersion,

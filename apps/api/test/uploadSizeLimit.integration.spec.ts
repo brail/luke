@@ -40,7 +40,6 @@ let app: FastifyInstance;
 const services = {
   rowTemp: vi.spyOn(rowPicture, 'uploadTempCollectionRowPicture'),
   row: vi.spyOn(rowPicture, 'uploadCollectionRowPicture'),
-  brand: vi.spyOn(brandLogo, 'uploadBrandLogo'),
   brandTemp: vi.spyOn(brandLogo, 'uploadTempBrandLogo'),
   company: vi.spyOn(companyLogo, 'uploadCompanyLogo'),
   specsheet: vi.spyOn(specsheetImage, 'uploadSpecsheetImage'),
@@ -86,7 +85,6 @@ async function post(url: string, parts: MultipartPart[]) {
 const singleFileRoutes = [
   { name: 'row picture, temp', url: '/upload/collection-row-picture/temp', max: ASSET_KINDS['collection-row-picture'].maxSizeBytes, service: services.rowTemp },
   { name: 'row picture', url: `/upload/collection-row-picture/${ID}`, max: ASSET_KINDS['collection-row-picture'].maxSizeBytes, service: services.row },
-  { name: 'brand logo', url: `/upload/brand-logo/${ID}`, max: ASSET_KINDS['brand-logo'].maxSizeBytes, service: services.brand },
   { name: 'company logo', url: '/upload/company-logo', max: ASSET_KINDS['company-asset'].maxSizeBytes, service: services.company },
 ];
 

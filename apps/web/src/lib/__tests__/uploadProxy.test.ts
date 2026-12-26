@@ -83,7 +83,7 @@ describe('proxyUpload', () => {
   });
 
   it.each([
-    ['a segment outside the safe set', '/upload/brand-logo/a%2Fb'],
+    ['a segment outside the safe set', '/upload/collection-row-picture/a%2Fb'],
     ['a path that leaves /upload/', '/upload/%2e%2e/trpc/users.list'],
     ['the bare prefix', '/upload'],
   ])('refuses %s without calling the API', async (_case, path) => {
