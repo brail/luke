@@ -215,7 +215,7 @@ function SyncScheduleCard({
   );
 }
 
-// ── Portafoglio Vendite tab ────────────────────────────────────────────────────
+// ── Replica sync tabs (order portfolio, KIMO) ─────────────────────────────────
 
 /** The reconciliation's counts in the manual portfolio sync's toast (#124 b): nothing when it removed nothing. */
 function prunedText(pruned: RouterOutputs['sales']['statistics']['portafoglio']['triggerSync']['pruned']): string {
@@ -224,26 +224,48 @@ function prunedText(pruned: RouterOutputs['sales']['statistics']['portafoglio'][
   return pruned.applied ? ` · rimossi ${counts}` : ` · ${counts} (solo contati, non rimossi)`;
 }
 
-function PortafoglioSyncTab() {
+/** What differs between the two replicas synced for the sales reports. */
+const REPLICA_TABS = {
+  portafoglio: {
+    schedule: 'Configura la frequenza di sincronizzazione automatica NAV → PostgreSQL per il portafoglio ordini.',
+    title: 'Sincronizzazione portafoglio ordini',
+    description: 'Replica NAV → PostgreSQL delle tabelle del portafoglio.',
+    error: 'Errore sync portafoglio',
+    headerTable: 'nav_pf_sales_header',
+    staleAfterMinutes: 10,
+  },
+  kimo: {
+    schedule: 'Configura la frequenza di sincronizzazione automatica NAV → PostgreSQL per le tabelle KIMO-FASHION.',
+    title: 'Sincronizzazione KIMO-FASHION',
+    description: 'Replica NAV → PostgreSQL delle tabelle KIMO-FASHION Sales Order (Hdr, Line) e AssortimentiQuantita.',
+    error: 'Errore sync KIMO',
+    headerTable: 'nav_kimo_sales_header',
+    staleAfterMinutes: 60,
+  },
+} as const;
 
+/** One replica's schedule, manual sync and last run. `source` never changes for a mounted tab. */
+function ReplicaSyncTab({ source }: { source: keyof typeof REPLICA_TABS }) {
+  const texts = REPLICA_TABS[source];
+  const replica = trpc.sales.statistics[source];
   const { can } = usePermission();
   const fmt = useFormatDate();
   // Reading the replica state takes `sales:read`; starting a sync takes `sales:sync`.
   const canSync = can('sales:sync');
   const { data: syncState, refetch: refetchSyncState } =
-    trpc.sales.statistics.portafoglio.getSyncState.useQuery(undefined, {
+    replica.getSyncState.useQuery(undefined, {
       enabled: can('sales:read'),
       refetchInterval: 30_000, // SSE push handles real-time, this is just fallback
     });
 
-  const syncMutation = trpc.sales.statistics.portafoglio.triggerSync.useMutation({
+  const syncMutation = replica.triggerSync.useMutation({
     onSuccess: result => {
       void refetchSyncState();
       const secs = (result.totalDurationMs / 1000).toFixed(1);
       const totalRows = result.stats.reduce((s, x) => s + x.rowsUpserted, 0);
-      toast.success(`Sync completato — ${totalRows.toLocaleString('it-IT')} righe in ${secs} s${prunedText(result.pruned)}`);
+      toast.success(`Sync completato — ${totalRows.toLocaleString('it-IT')} righe in ${secs} s${'pruned' in result ? prunedText(result.pruned) : ''}`);
     },
-    onError: err => toast.error('Errore sync portafoglio', { description: getTrpcErrorMessage(err) }),
+    onError: err => toast.error(texts.error, { description: getTrpcErrorMessage(err) }),
   });
 
   const isSyncing = syncMutation.isPending || (syncState?.isRunning ?? false);
@@ -251,13 +273,13 @@ function PortafoglioSyncTab() {
   return (
     <div className="space-y-6">
       <SyncScheduleCard
-        entity="portafoglio"
-        description="Configura la frequenza di sincronizzazione automatica NAV → PostgreSQL per il portafoglio ordini."
+        entity={source}
+        description={texts.schedule}
       />
 
       <SectionCard
-        title="Sincronizzazione portafoglio ordini"
-        description="Replica NAV → PostgreSQL delle tabelle del portafoglio."
+        title={texts.title}
+        description={texts.description}
       >
         <div className="space-y-4">
           <div className="flex items-center gap-3">
@@ -282,106 +304,7 @@ function PortafoglioSyncTab() {
               )}
             </PermissionButton>
 
-            <LastSyncLabel syncState={syncState} tableName="nav_pf_sales_header" staleAfterMinutes={10} />
-          </div>
-
-          {syncState && syncState.tables.length > 0 && (
-            <div className="rounded-md border">
-              <table className="w-full text-sm">
-                <thead>
-                  <tr className="border-b bg-muted/50">
-                    <th className="px-3 py-2 text-left font-medium text-muted-foreground">Tabella</th>
-                    <th className="px-3 py-2 text-right font-medium text-muted-foreground">Righe ultimo sync</th>
-                    <th className="px-3 py-2 text-right font-medium text-muted-foreground">Durata</th>
-                    <th className="px-3 py-2 text-right font-medium text-muted-foreground">Ultimo sync</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {syncState.tables.map(t => (
-                    <tr key={t.tableName} className="border-b last:border-0">
-                      <td className="px-3 py-1.5 font-mono text-xs">{t.tableName}</td>
-                      <td className="px-3 py-1.5 text-right tabular-nums">{t.rowCount.toLocaleString('it-IT')}</td>
-                      <td className="px-3 py-1.5 text-right text-muted-foreground tabular-nums">
-                        {t.lastDurationMs != null ? `${(t.lastDurationMs / 1000).toFixed(1)} s` : '—'}
-                      </td>
-                      <td className="px-3 py-1.5 text-right text-muted-foreground">
-                        {t.lastSyncedAt
-                          ? fmt.dateTime(t.lastSyncedAt)
-                          : '—'}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          )}
-        </div>
-      </SectionCard>
-    </div>
-  );
-}
-
-// ── Kimo Sync tab ─────────────────────────────────────────────────────────────
-
-function KimoSyncTab() {
-
-  const { can } = usePermission();
-  const fmt = useFormatDate();
-  // Reading the replica state takes `sales:read`; starting a sync takes `sales:sync`.
-  const canSync = can('sales:sync');
-  const { data: syncState, refetch: refetchSyncState } =
-    trpc.sales.statistics.kimo.getSyncState.useQuery(undefined, {
-      enabled: can('sales:read'),
-      refetchInterval: 30_000, // SSE push handles real-time, this is just fallback
-    });
-
-  const syncMutation = trpc.sales.statistics.kimo.triggerSync.useMutation({
-    onSuccess: result => {
-      void refetchSyncState();
-      const secs = (result.totalDurationMs / 1000).toFixed(1);
-      const totalRows = result.stats.reduce((s, x) => s + x.rowsUpserted, 0);
-      toast.success(`Sync completato — ${totalRows.toLocaleString('it-IT')} righe in ${secs} s`);
-    },
-    onError: err => toast.error('Errore sync KIMO', { description: getTrpcErrorMessage(err) }),
-  });
-
-  const isSyncing = syncMutation.isPending || (syncState?.isRunning ?? false);
-
-  return (
-    <div className="space-y-6">
-      <SyncScheduleCard
-        entity="kimo"
-        description="Configura la frequenza di sincronizzazione automatica NAV → PostgreSQL per le tabelle KIMO-FASHION."
-      />
-
-      <SectionCard
-        title="Sincronizzazione KIMO-FASHION"
-        description="Replica NAV → PostgreSQL delle tabelle KIMO-FASHION Sales Order (Hdr, Line) e AssortimentiQuantita."
-      >
-        <div className="space-y-4">
-          <div className="flex items-center gap-3">
-            <PermissionButton
-              hasPermission={canSync}
-              tooltip={SYNC_PERMISSION_TOOLTIP}
-              variant="outline"
-              onClick={() => syncMutation.mutate()}
-              disabled={isSyncing}
-              className="gap-2"
-            >
-              {isSyncing ? (
-                <>
-                  <LoaderCircle size={16} className="animate-spin" />
-                  Sincronizzazione…
-                </>
-              ) : (
-                <>
-                  <RefreshCw size={16} />
-                  Aggiorna ora
-                </>
-              )}
-            </PermissionButton>
-
-            <LastSyncLabel syncState={syncState} tableName="nav_kimo_sales_header" staleAfterMinutes={60} />
+            <LastSyncLabel syncState={syncState} tableName={texts.headerTable} staleAfterMinutes={texts.staleAfterMinutes} />
           </div>
 
           {syncState && syncState.tables.length > 0 && (
@@ -1004,10 +927,10 @@ export default function NavSyncPage() {
           </TabsContent>
         ))}
         <TabsContent value="portafoglio" className="mt-4">
-          <PortafoglioSyncTab />
+          <ReplicaSyncTab source="portafoglio" />
         </TabsContent>
         <TabsContent value="kimo" className="mt-4">
-          <KimoSyncTab />
+          <ReplicaSyncTab source="kimo" />
         </TabsContent>
       </Tabs>
     </div>

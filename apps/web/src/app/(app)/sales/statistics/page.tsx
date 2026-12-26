@@ -309,114 +309,113 @@ function DownloadSection({
   );
 }
 
+// ─── Reports ──────────────────────────────────────────────────────────────────
+
+/** What differs between the two reports. */
+const REPORTS = {
+  portafoglio: { label: 'il portafoglio ordini completo', error: 'Errore durante il download del portafoglio' },
+  kimo: { label: 'le vendite SO e i basket KIMO-FASHION non assegnati', error: 'Errore durante il download Kimo' },
+} as const;
+
+/**
+ * While the replica has not yet served a season, ask again every minute until a sync completes, also while
+ * it is failing, so an administrator's fix shows without navigation. The query argument, never this
+ * call's own `data` (read before it exists); an inactive season never syncs, so it is not polled.
+ */
+const pollWhilePending = (query: { state: { data?: { unavailable: ReportUnavailable } } }) => {
+  const reason = query.state.data?.unavailable?.reason;
+  return reason === 'pending' || reason === 'failing' ? 60_000 : false;
+};
+
+/**
+ * One report's filters, availability and download, as `ReportTab` shows them. Called by the page for
+ * both reports, not by the tab, which is unmounted while the other is open: the filters and a running
+ * download outlive a change of tab. `source` never changes for a call.
+ */
+function useReport(source: keyof typeof REPORTS) {
+  const { brand, season, isLoading: contextLoading } = useAppContext();
+  const fmt = useFormatDate();
+  const utils = trpc.useUtils();
+  const report = trpc.sales.statistics[source];
+  const [filters, setFilters] = useState<Filters>(EMPTY_FILTERS);
+  const progress = useProgressBar();
+  const enabled = !!brand?.id && !!season?.id;
+
+  const { data, isLoading, error } = report.getFilters.useQuery(
+    { brandId: brand?.id ?? '', seasonId: season?.id ?? '' },
+    { enabled, retry: false, refetchInterval: pollWhilePending },
+  );
+  const { data: syncState } = report.getSyncState.useQuery(undefined, { refetchInterval: 60_000 });
+
+  const downloadMutation = report.download.useMutation({
+    onSuccess: result => {
+      triggerDownload(result.data, result.filename, 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+      progress.stop(true);
+      const secs = (result.queryDurationMs / 1000).toFixed(1);
+      toast.success(`Download completato — ${result.rowCount.toLocaleString('it-IT')} righe in ${secs} s`);
+    },
+    onError: err => {
+      progress.stop(false);
+      // A download refused because the season became unavailable shows its reason on the page too.
+      if (err.data?.code === 'PRECONDITION_FAILED') void utils.sales.statistics[source].getFilters.invalidate();
+      toast.error(getTrpcErrorMessage(err, { PRECONDITION_FAILED: true, default: REPORTS[source].error }));
+    },
+  });
+
+  const onDownload = () => {
+    if (!brand?.id || !season?.id) return;
+    progress.start();
+    downloadMutation.mutate({
+      brandId: brand.id,
+      seasonId: season.id,
+      salespersonCode: filters.salespersonCode || undefined,
+      customerCode: filters.customerCode || undefined,
+    });
+  };
+
+  return {
+    filterSection: {
+      filters,
+      onFiltersChange: setFilters,
+      salespersons: data?.salespersons ?? [],
+      isLoading: contextLoading || isLoading,
+      loadError: error ? getTrpcErrorMessage(error, { default: 'Impossibile caricare gli agenti' }) : undefined,
+      isDownloading: downloadMutation.isPending,
+    },
+    downloadSection: {
+      label: REPORTS[source].label,
+      unavailable: data?.unavailable?.message ?? syncStateUnknown(error),
+      freshness: freshnessText(data?.freshness ?? [], fmt),
+      nextSyncLabel: nextSyncLabel(syncState, fmt),
+      enabled,
+      isDownloading: downloadMutation.isPending,
+      progress: progress.progress,
+      progressPhase: progress.progressPhase,
+      filters,
+      brand,
+      season,
+      onDownload,
+    },
+  };
+}
+
+function ReportTab({ filterSection, downloadSection }: ReturnType<typeof useReport>) {
+  return (
+    <>
+      <FilterSection {...filterSection} />
+      <DownloadSection {...downloadSection} />
+    </>
+  );
+}
+
 // ─── Main component ───────────────────────────────────────────────────────────
 
 export default function StatisticsPage() {
   const { brand, season, isLoading: contextLoading } = useAppContext();
-  const fmt = useFormatDate();
+  const portafoglio = useReport('portafoglio');
+  const kimo = useReport('kimo');
 
-  const [pfFilters, setPfFilters] = useState<Filters>(EMPTY_FILTERS);
-  const [kimoFilters, setKimoFilters] = useState<Filters>(EMPTY_FILTERS);
-
-  const pfProgress  = useProgressBar();
-  const kimoProgress = useProgressBar();
-
-  const enabled = !!brand?.id && !!season?.id;
-  // While the replica has not yet served a season, ask again every minute until a sync completes, also while
-  // it is failing, so an administrator's fix shows without navigation. The query argument, never this
-  // call's own `data` (read before it exists); an inactive season never syncs, so it is not polled.
-  const pollWhilePending = (query: { state: { data?: { unavailable: ReportUnavailable } } }) => {
-    const reason = query.state.data?.unavailable?.reason;
-    return reason === 'pending' || reason === 'failing' ? 60_000 : false;
-  };
-  // A download refused because the season became unavailable shows its reason on the page too.
-  const utils = trpc.useUtils();
-
-  // ── Portafoglio ──────────────────────────────────────────────────────────────
-
-  const { data: pfFiltersData, isLoading: pfFiltersLoading, error: pfFiltersError } =
-    trpc.sales.statistics.portafoglio.getFilters.useQuery(
-      { brandId: brand?.id ?? '', seasonId: season?.id ?? '' },
-      { enabled, retry: false, refetchInterval: pollWhilePending },
-    );
-
-  const { data: pfSyncState } =
-    trpc.sales.statistics.portafoglio.getSyncState.useQuery(undefined, {
-      refetchInterval: 60_000,
-    });
-
-  const pfDownloadMutation = trpc.sales.statistics.portafoglio.download.useMutation({
-    onSuccess: result => {
-      triggerDownload(result.data, result.filename, 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
-      pfProgress.stop(true);
-      const secs = (result.queryDurationMs / 1000).toFixed(1);
-      toast.success(`Download completato — ${result.rowCount.toLocaleString('it-IT')} righe in ${secs} s`);
-    },
-    onError: err => {
-      pfProgress.stop(false);
-      if (err.data?.code === 'PRECONDITION_FAILED') void utils.sales.statistics.portafoglio.getFilters.invalidate();
-      toast.error(getTrpcErrorMessage(err, { PRECONDITION_FAILED: true, default: 'Errore durante il download del portafoglio' }));
-    },
-  });
-
-  const handlePfDownload = () => {
-    if (!brand?.id || !season?.id) return;
-    pfProgress.start();
-    pfDownloadMutation.mutate({
-      brandId: brand.id,
-      seasonId: season.id,
-      salespersonCode: pfFilters.salespersonCode || undefined,
-      customerCode: pfFilters.customerCode || undefined,
-    });
-  };
-
-  // Portafoglio sync state
-  const pfNextSync = nextSyncLabel(pfSyncState, fmt);
-
-  // ── Kimo ─────────────────────────────────────────────────────────────────────
-
-  const { data: kimoFiltersData, isLoading: kimoFiltersLoading, error: kimoFiltersError } =
-    trpc.sales.statistics.kimo.getFilters.useQuery(
-      { brandId: brand?.id ?? '', seasonId: season?.id ?? '' },
-      { enabled, retry: false, refetchInterval: pollWhilePending },
-    );
-
-  const { data: kimoSyncState } =
-    trpc.sales.statistics.kimo.getSyncState.useQuery(undefined, {
-      refetchInterval: 60_000,
-    });
-
-  const kimoDownloadMutation = trpc.sales.statistics.kimo.download.useMutation({
-    onSuccess: result => {
-      triggerDownload(result.data, result.filename, 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
-      kimoProgress.stop(true);
-      const secs = (result.queryDurationMs / 1000).toFixed(1);
-      toast.success(`Download completato — ${result.rowCount.toLocaleString('it-IT')} righe in ${secs} s`);
-    },
-    onError: err => {
-      kimoProgress.stop(false);
-      if (err.data?.code === 'PRECONDITION_FAILED') void utils.sales.statistics.kimo.getFilters.invalidate();
-      toast.error(getTrpcErrorMessage(err, { PRECONDITION_FAILED: true, default: 'Errore durante il download Kimo' }));
-    },
-  });
-
-  const handleKimoDownload = () => {
-    if (!brand?.id || !season?.id) return;
-    kimoProgress.start();
-    kimoDownloadMutation.mutate({
-      brandId: brand.id,
-      seasonId: season.id,
-      salespersonCode: kimoFilters.salespersonCode || undefined,
-      customerCode: kimoFilters.customerCode || undefined,
-    });
-  };
-
-  // Kimo sync state
-  const kimoNextSync = nextSyncLabel(kimoSyncState, fmt);
-
-  // ── Render ───────────────────────────────────────────────────────────────────
-
-  if (!enabled && !contextLoading) {
+  if (!(brand?.id && season?.id) && !contextLoading) {
     return (
       <div className="flex flex-col items-center justify-center h-64 gap-3 text-muted-foreground">
         <BarChart2 size={48} className="opacity-30" />
@@ -442,64 +441,11 @@ export default function StatisticsPage() {
           <TabsTrigger value="kimo">Vendite + Bidone Kimo</TabsTrigger>
         </TabsList>
 
-        {/* ── Tab: Portafoglio Ordini ─────────────────────────────────────── */}
         <TabsContent value="portafoglio" className="space-y-4">
-          <FilterSection
-            filters={pfFilters}
-            onFiltersChange={setPfFilters}
-            salespersons={pfFiltersData?.salespersons ?? []}
-            isLoading={contextLoading || pfFiltersLoading}
-            loadError={
-              pfFiltersError
-                ? getTrpcErrorMessage(pfFiltersError, { default: 'Impossibile caricare gli agenti' })
-                : undefined
-            }
-            isDownloading={pfDownloadMutation.isPending}
-          />
-          <DownloadSection
-            label="il portafoglio ordini completo"
-            unavailable={pfFiltersData?.unavailable?.message ?? syncStateUnknown(pfFiltersError)}
-            freshness={freshnessText(pfFiltersData?.freshness ?? [], fmt)}
-            nextSyncLabel={pfNextSync}
-            enabled={enabled}
-            isDownloading={pfDownloadMutation.isPending}
-            progress={pfProgress.progress}
-            progressPhase={pfProgress.progressPhase}
-            filters={pfFilters}
-            brand={brand}
-            season={season}
-            onDownload={handlePfDownload}
-          />
+          <ReportTab {...portafoglio} />
         </TabsContent>
-
-        {/* ── Tab: Vendite + Bidone Kimo ──────────────────────────────────── */}
         <TabsContent value="kimo" className="space-y-4">
-          <FilterSection
-            filters={kimoFilters}
-            onFiltersChange={setKimoFilters}
-            salespersons={kimoFiltersData?.salespersons ?? []}
-            isLoading={contextLoading || kimoFiltersLoading}
-            loadError={
-              kimoFiltersError
-                ? getTrpcErrorMessage(kimoFiltersError, { default: 'Impossibile caricare gli agenti' })
-                : undefined
-            }
-            isDownloading={kimoDownloadMutation.isPending}
-          />
-          <DownloadSection
-            label="le vendite SO e i basket KIMO-FASHION non assegnati"
-            unavailable={kimoFiltersData?.unavailable?.message ?? syncStateUnknown(kimoFiltersError)}
-            freshness={freshnessText(kimoFiltersData?.freshness ?? [], fmt)}
-            nextSyncLabel={kimoNextSync}
-            enabled={enabled}
-            isDownloading={kimoDownloadMutation.isPending}
-            progress={kimoProgress.progress}
-            progressPhase={kimoProgress.progressPhase}
-            filters={kimoFilters}
-            brand={brand}
-            season={season}
-            onDownload={handleKimoDownload}
-          />
+          <ReportTab {...kimo} />
         </TabsContent>
       </Tabs>
     </div>

@@ -161,3 +161,16 @@ test('a failed availability read keeps the download off and says so, not that th
   await expect.element(screen.getByText('Sync non disponibile')).toBeVisible();
   await expect.element(downloadButton(screen)).toBeDisabled();
 });
+
+test('each tab keeps its own filters while the other is open', async () => {
+  const screen = await render(<StatisticsPage />);
+  const customer = screen.getByLabelText('Cliente (Sell-to)');
+  await customer.fill('C1');
+
+  await screen.getByRole('tab', { name: 'Vendite + Bidone Kimo' }).click();
+  await expect.element(customer).toHaveValue('');
+  await customer.fill('C2');
+
+  await screen.getByRole('tab', { name: 'Portafoglio Ordini' }).click();
+  await expect.element(customer).toHaveValue('C1');
+});

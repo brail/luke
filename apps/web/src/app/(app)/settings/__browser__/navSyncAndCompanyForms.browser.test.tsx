@@ -255,6 +255,14 @@ test.each(['Portafoglio Vendite', 'KIMO-FASHION'])('NAV sync "%s": sales:read sh
   expect(h.syncState).toHaveBeenLastCalledWith(undefined, expect.objectContaining({ enabled: true }));
 });
 
+test.each(['Portafoglio Vendite', 'KIMO-FASHION'])('NAV sync "%s": a replica never synced says so, with no table', async tab => {
+  const screen = await render(navSync());
+  await screen.getByRole('tab', { name: tab }).click();
+
+  await expect.element(screen.getByText('Nessun dato di sync disponibile. Avvia il primo sync manualmente.')).toBeVisible();
+  await expect.element(screen.getByText('Righe ultimo sync')).not.toBeInTheDocument();
+});
+
 test.each(NAV_TABS)('NAV sync "%s": an emptied or out-of-range interval is refused with a message', async tab => {
   // `parseInt('') || default` put the default back while typing; 2000 reached the server's refusal.
   const screen = await render(navSync());
