@@ -221,41 +221,4 @@ export const collectionCatalogRouter = router({
 
       return { success: true };
     }),
-
-  /**
-   * Reorders collection catalog items of a given type by assigning new position indices.
-   *
-   * @auth {collection_layout:configure} — admin-only: the catalog is configured on an admin page
-   * @input {{ type: CatalogTypeSchema, orderedIds: string[] }} — type and full ordered array of UUIDs.
-   * @output {{ success: true }}
-   */
-  reorder: protectedProcedure
-    .use(requirePermission('collection_layout:configure'))
-    .use(withRateLimit('configMutations'))
-    .input(
-      z.object({
-        type: CatalogTypeSchema,
-        orderedIds: z.array(z.uuid()),
-      })
-    )
-    .mutation(async ({ input, ctx }) => {
-      await ctx.prisma.$transaction(
-        input.orderedIds.map((id, index) =>
-          ctx.prisma.collectionCatalogItem.update({
-            where: { id },
-            data: { order: index },
-          })
-        )
-      );
-
-      await logAudit(ctx, {
-        action: 'COLLECTION_CATALOG_REORDER',
-        targetType: 'CollectionCatalogItem',
-        targetId: input.type,
-        result: 'SUCCESS',
-        metadata: { type: input.type, count: input.orderedIds.length },
-      });
-
-      return { success: true };
-    }),
 });

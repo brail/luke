@@ -55,7 +55,6 @@ describe('collectionCatalog writes', () => {
     await expectUnauthorized(() => catalog.update({ id: item.id, data: { label: 'Renamed' } }));
     await expectUnauthorized(() => catalog.remove({ id: item.id }));
     await expectUnauthorized(() => catalog.restore({ id: item.id }));
-    await expectUnauthorized(() => catalog.reorder({ type: 'strategy', orderedIds: [item.id] }));
 
     expect(await prisma.collectionCatalogItem.count()).toBe(before);
     expect(await prisma.collectionCatalogItem.findUniqueOrThrow({ where: { id: item.id } })).toEqual(item);

@@ -3,9 +3,11 @@
  * Automatically records SUCCESS or FAILURE for every mutation that uses it.
  */
 
+import { isProduction } from '@luke/core';
+
 import { logAudit } from './auditLog';
 import { toErrorCode, toErrorMessage } from './error';
-import { t } from './trpc';
+import { t, type Context } from './trpc';
 
 /** Best-effort extraction of a string `id` field from a value of unknown shape. */
 function extractId(value: unknown): string | undefined {
@@ -17,10 +19,23 @@ function extractId(value: unknown): string | undefined {
 }
 
 /**
+ * Reports a SUCCESS row about to be stored without its target (#129): the procedure names its record
+ * by something other than `id`, so filtering the log by target would miss the row. Outside production
+ * it throws, so a test run catches the procedure; in production the mutation has already happened, so
+ * the row is written and the miss logged.
+ */
+function reportMissingTarget(ctx: Context, action: string): void {
+  const message = `Audit: ${action} succeeded with no targetId: neither its result nor its input carries a string 'id'`;
+  if (!isProduction()) throw new Error(message);
+  ctx.logger.error({ traceId: ctx.traceId, action }, message);
+}
+
+/**
  * Creates a tRPC middleware that automatically logs audit events for mutations.
  * Query procedures are passed through without any audit entry.
- * On success the `targetId` is extracted from the result or input; on failure
- * only the error code and a truncated message are recorded (no PII).
+ * On success the `targetId` is extracted from the result or input, and a miss is
+ * reported (`reportMissingTarget`); on failure only the error code and a truncated
+ * message are recorded (no PII).
  *
  * @param action - Action identifier in SCREAMING_SNAKE_CASE (e.g. 'USER_CREATE').
  * @param targetType - Domain entity type affected (e.g. 'User', 'Config').
@@ -56,6 +71,7 @@ export function withAuditLog(action: string, targetType: string) {
     // SUCCESS: extract targetId if present in result or input
     const resultData = result.data;
     const targetId = extractId(resultData) || extractId(input);
+    if (!targetId) reportMissingTarget(ctx, action);
 
     await logAudit(ctx, {
       action,
