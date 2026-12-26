@@ -475,7 +475,7 @@ type KeyPrefix<Key> = Key extends `${infer Prefix}.${string}` ? Prefix : never;
 type AppConfigKeyPrefix = KeyPrefix<AppConfigKey>;
 
 /**
- * Prefixes the generic `config` router writes: `set`, `update`, `setMultiple`, `importJson` and
+ * Prefixes the generic `config` router writes: `set`, `update`, `importJson` and
  * `config.delete` refuse a key outside them. Registered keys outside them (`backup.*`, `rbac.*`,
  * `smtp.*`, …) are written through the routers that own them. The router's reads are not
  * prefix-gated. Bound to the registry: a prefix no registered key starts with does not compile.
@@ -546,13 +546,6 @@ export function isUndeletableConfigKey(key: string): boolean {
  */
 export const CONFIG_SECRET_PLACEHOLDER = '[ENCRYPTED]';
 
-/**
- * Whether to store a value encrypted. Omitted means "keep the stored choice" (a new key is plaintext):
- * no default here, or a write that does not mention it would decrypt a key an admin chose to encrypt.
- * `storesEncrypted` still has the last word for secrets and plaintext-only keys.
- */
-const ConfigEncryptSchema = z.boolean().optional();
-
 /** Input of `config.set` and `config.update`. */
 export const ConfigSetInputSchema = z.object({
   key: z
@@ -560,23 +553,14 @@ export const ConfigSetInputSchema = z.object({
     .min(1, 'Chiave configurazione non può essere vuota')
     .regex(CONFIG_ROUTER_KEY_REGEX, 'Formato chiave non valido'),
   value: z.string(),
-  encrypt: ConfigEncryptSchema,
+  /**
+   * Whether to store the value encrypted. Omitted means "keep the stored choice" (a new key is
+   * plaintext): no default here, or a write that does not mention it would decrypt a key an admin
+   * chose to encrypt. `storesEncrypted` still has the last word for secrets and plaintext-only keys.
+   */
+  encrypt: z.boolean().optional(),
   /** Overrides the category deduced from the key. */
   category: z.string().optional(),
-});
-
-/**
- * Input of `config.setMultiple`: each item is checked like a `config.set` key when it is saved. No
- * caller needs more items than the registry declares keys.
- */
-export const ConfigSetMultipleInputSchema = z.object({
-  configs: z.array(
-    z.object({
-      key: z.string().min(1, 'Chiave configurazione non può essere vuota'),
-      value: z.string(),
-      encrypt: ConfigEncryptSchema,
-    })
-  ).max(Object.keys(AppConfigRegistry).length),
 });
 
 /**

@@ -573,7 +573,7 @@ values in the environment table below, and no configuration file is read. Ration
 | `integrations.nav.*` | NAV configuration, manual sync trigger, sync logs |
 | `maintenance.backup.*` | Backup and restore of the application database |
 | `maintenance.mode.*` | Maintenance mode (write lock, user-facing banner) |
-| `me.*` | Current user: profile, self-service email change (with the current password), password change, time zone, login history, session revocation, daily greeting |
+| `me.*` | Current user: profile, self-service email change (with the current password), password change, time zone, session revocation, daily greeting |
 | `merchandisingPlan.*` | Merchandising plan — specsheets, components, images |
 | `notifications.*` | User notifications and notification preferences |
 | `phase.*` | Unified Phase catalog (row production status + calendar) |

@@ -362,26 +362,6 @@ const navSyncRouter = router({
     }),
 });
 
-// ── Vendors sub-router ────────────────────────────────────────────────────────
-
-const navVendorsRouter = router({
-  /**
-   * Lists vendors synced from NAV in the local PG replica (not a live NAV query).
-   *
-   * @auth {vendors:read}
-   * @input {none}
-   * @output {Array<{ navNo, name, searchName }>} — sorted by searchName ascending.
-   */
-  list: protectedProcedure
-    .use(requirePermission('vendors:read'))
-    .query(async ({ ctx }) => {
-      return ctx.prisma.navVendor.findMany({
-        select: { navNo: true, name: true, searchName: true },
-        orderBy: { searchName: 'asc' },
-      });
-    }),
-});
-
 // ── Brands sub-router ─────────────────────────────────────────────────────────
 
 const navBrandsRouter = router({
@@ -591,7 +571,6 @@ export const navRouter = router({
     }),
 
   sync: navSyncRouter,
-  vendors: navVendorsRouter,
   brands: navBrandsRouter,
   seasons: navSeasonsRouter,
 });

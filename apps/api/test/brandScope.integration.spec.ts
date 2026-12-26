@@ -58,7 +58,7 @@ const outRes = {
 };
 
 /** The same resources on the in-scope brand, for the positive cases. */
-const inRes = { layoutId: '', groupId: '', rowId: '' };
+const inRes = { layoutId: '', groupId: '' };
 
 beforeAll(async () => {
   prisma = await setupTestDb();
@@ -147,7 +147,6 @@ beforeAll(async () => {
   const inBuilt = await buildLayout(inScopeBrandId);
   inRes.layoutId = inBuilt.layoutId;
   inRes.groupId = inBuilt.groupId;
-  inRes.rowId = inBuilt.rowId;
 });
 
 describe('brand scope — pricing', () => {
@@ -434,8 +433,6 @@ describe('brand scope — indirect resources', () => {
     // no longer express the inconsistency.
     ['revision.export.xlsx', () =>
       as().collectionLayoutRevision.export.xlsx({ revisionId: outRes.revisionId })],
-    ['phaseHistory.listForRow', () =>
-      as().phaseHistory.listForRow({ rowId: outRes.rowId })],
     ['phaseHistory.layoutStats', () =>
       as().phaseHistory.layoutStats({ collectionLayoutId: outRes.layoutId })],
     ['phaseHistory.completionLeadTime', () =>
@@ -459,12 +456,6 @@ describe('brand scope — indirect resources', () => {
   it('the same procedure on the in-scope brand is not blocked', async () => {
     await expect(
       as().phaseHistory.layoutStats({ collectionLayoutId: inRes.layoutId })
-    ).resolves.toBeInstanceOf(Array);
-  });
-
-  it('on in-scope indirect resources too', async () => {
-    await expect(
-      as().phaseHistory.listForRow({ rowId: inRes.rowId })
     ).resolves.toBeInstanceOf(Array);
   });
 });

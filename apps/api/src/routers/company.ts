@@ -750,6 +750,8 @@ const companyTeamRouter = router({
   /**
    * Updates a team member's role and notifies the affected user.
    *
+   * No caller yet: the team dialog shows the role, and the control that sets it is tracked in #366.
+   *
    * @auth company_team:update
    * @input CompanyTeamMembershipUpdateRoleInputSchema
    * @output { ok: true }

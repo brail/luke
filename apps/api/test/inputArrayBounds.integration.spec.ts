@@ -98,22 +98,6 @@ describe('a write per element, at the bound', () => {
     expect(inOrder(await prisma.collectionLayoutRow.findMany({ where: { groupId }, orderBy: { order: 'asc' } }))).toEqual(rowIds);
   });
 
-  it('merchandisingPlan.reorderRows', async () => {
-    const plan = await prisma.merchandisingPlan.create({ data: { brandId, seasonId } });
-    const rowIds = ids(INPUT_LIST_MAX.rows);
-    await prisma.merchandisingPlanRow.createMany({
-      data: rowIds.map((id, order) => ({
-        id, order, planId: plan.id, articleCode: `ART-${order}`, styleDescription: 'Style', colorCode: 'C1',
-        colorDescription: 'Black', gender: 'MAN' as const, productCategory: 'SNEAKER',
-      })),
-    });
-    rowIds.reverse();
-
-    await asAdmin().merchandisingPlan.reorderRows({ planId: plan.id, rows: rowIds.map((id, order) => ({ id, order })) });
-
-    expect(inOrder(await prisma.merchandisingPlanRow.findMany({ where: { planId: plan.id }, orderBy: { order: 'asc' } }))).toEqual(rowIds);
-  });
-
   it('the quotations of one row', async () => {
     const { rowIds } = await layoutRows(1);
     const quotations = Array.from({ length: INPUT_LIST_MAX.quotations }, (_, i) => ({ retailPrice: i + 1 }));

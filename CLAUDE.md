@@ -340,7 +340,7 @@ All runtime configuration lives in the `AppConfig` table (Postgres KV), and `App
   `countBreakGlassAdmins`: active, approved, with a LOCAL credential matching the current username
   and verified email when required. This is a check at the strategy write, not a permanent
   minimum. `saveConfig`, `saveConfigs` and the generic config writes refuse both keys
-  (`setMultiple` and config import report them per entry), and the config router never deletes
+  (config import reports them per entry), and the config router never deletes
   them (`UNDELETABLE_CONFIG_KEYS`); `deleteConfig` itself removes any key.
 - Stored values are strings: `integerConfigSchema(Inner)` for integers, with integer and range
   validation in `Inner` — never bare `z.coerce.number()`; `booleanConfigSchema` for booleans;

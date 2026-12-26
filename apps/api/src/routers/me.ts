@@ -14,7 +14,6 @@ import {
   getSelfLockedFields,
   greetingAt,
   isSyntheticLdapEmail,
-  listLimit,
   resolveEffectiveProvider,
   type Role,
 } from '@luke/core';
@@ -484,50 +483,6 @@ export const meRouter = router({
       });
 
       return { ok: true };
-    }),
-
-  /**
-   * Returns the current user's recent login history from the audit log.
-   *
-   * @auth {authenticated}
-   * @input {{ limit?: number }} — max entries to return (default 10).
-   * @output {Array<{ id, timestamp, success, ipAddress, location }>}
-   */
-  loginHistory: selfProcedure
-    .input(z.object({ limit: listLimit(100, 10) }).optional())
-    .query(async ({ ctx, input }) => {
-      // Filtered by `targetId`, not `actorId`: login events are recorded before a session
-      // exists, so they always store `actorId: null` and point at the account through
-      // `targetId` instead. Filtering by actor matched 0 rows out of every login ever
-      // recorded, which is why this history always came back empty.
-      const logs = await ctx.prisma.auditLog.findMany({
-        where: {
-          targetId: ctx.session.user.id,
-          targetType: 'Auth',
-          action: { in: ['AUTH_LOGIN', 'AUTH_LOGIN_FAILED'] },
-        },
-        orderBy: { createdAt: 'desc' },
-        take: input?.limit || 10,
-      });
-
-      return logs.map(log => {
-        const metadata = log.metadata;
-        const location =
-          metadata &&
-          typeof metadata === 'object' &&
-          !Array.isArray(metadata) &&
-          typeof (metadata as Record<string, unknown>).location === 'string'
-            ? ((metadata as Record<string, unknown>).location as string)
-            : 'Unknown';
-
-        return {
-          id: log.id,
-          timestamp: log.createdAt,
-          success: log.action === 'AUTH_LOGIN',
-          ipAddress: log.ip,
-          location,
-        };
-      });
     }),
 
   /**

@@ -17,7 +17,7 @@ export const listLimit = (max: number, fallback: number) => z.number().int().min
  */
 export const INPUT_LIST_MAX = {
   /**
-   * Collection layout or merchandising plan rows: a reorder writes each in one transaction. Nothing caps
+   * Collection layout rows: a reorder writes each in one transaction. Nothing caps
    * the rows a layout holds, so past this a group cannot be reordered nor a full selection copied or
    * exported: accepted, at ten times the largest layout.
    */

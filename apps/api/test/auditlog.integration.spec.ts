@@ -124,11 +124,10 @@ describe('AuditLog Integration', () => {
       const { id: eventId } = await createTestEvent(testPrisma, place, [], { startAt: new Date('2099-03-01T00:00:00.000Z') });
 
       await caller.seasonCalendar.upsertNote({ eventId, body: 'testo privato' });
-      await caller.seasonCalendar.deleteNote({ eventId });
+      await caller.seasonCalendar.upsertNote({ eventId, body: '' }); // an empty body removes the note
       await caller.seasonCalendar.upsertNote({ eventId, body: 'testo privato' });
-      await caller.seasonCalendar.upsertNote({ eventId, body: '  ' }); // an empty body removes the note
-      await caller.seasonCalendar.deleteNote({ eventId }); // nothing left to remove
-      await caller.seasonCalendar.upsertNote({ eventId, body: '' }); // nor here
+      await caller.seasonCalendar.upsertNote({ eventId, body: '  ' }); // so does a blank one
+      await caller.seasonCalendar.upsertNote({ eventId, body: '' }); // nothing left to remove
 
       const rows = await testPrisma.auditLog.findMany({ where: { actorId: admin.id, targetId: eventId } });
       expect(rows.map(r => r.action).sort()).toEqual([
@@ -310,21 +309,6 @@ describe('AuditLog Integration', () => {
       // No user row to point at, so the subject falls back to the attempted username in metadata.
       expect(entry?.targetId).toBeNull();
       expect(entry?.subjectEmail).toBeNull();
-    });
-
-    it('should return the user login history instead of an empty list', async () => {
-      const { user, session } = await createTestUser('viewer');
-
-      const anonCaller = await createCallerAs(null);
-      await anonCaller.auth.login({ username: user.username, password: TEST_USER_PASSWORD });
-
-      const history = await createCallerWithSession(session).me.loginHistory({ limit: 10 });
-
-      // Regression: `me.loginHistory` filtered by `actorId`, which login events never set,
-      // so it returned [] for every user no matter how many times they had logged in.
-      expect(history.length).toBeGreaterThan(0);
-      expect(history[0].success).toBe(true);
-      expect(history[0].ipAddress).toBe('127.0.0.1');
     });
 
     it('should not attribute a subject when a real actor exists', async () => {

@@ -343,7 +343,6 @@ request, which allows 2,100.
 | `config:update` | Save the configuration, save filters and the sync schedule, run a manual master-data sync (`integrations.nav.sync.run`) |
 | `sales:read` | Read the order-portfolio and KIMO replica sync state (`sales.statistics.portafoglio.getSyncState`, `sales.statistics.kimo.getSyncState`) |
 | `sales:sync` | Start a manual order-portfolio or KIMO replica sync (`sales.statistics.portafoglio.triggerSync`, `sales.statistics.kimo.triggerSync`); only `admin` holds it |
-| `vendors:read` | List the vendors of the local NAV replica (`integrations.nav.vendors.list`) |
 | `brands:create` or `brands:update` | List the replica's NAV brands not yet linked to a local brand, for the link picker of the brand create and edit dialog (`integrations.nav.brands.list`) |
 | `seasons:create` or `seasons:update` | List the replica's NAV seasons not yet linked to a local season, for the link picker of the season create and edit dialog (`integrations.nav.seasons.list`) |
 

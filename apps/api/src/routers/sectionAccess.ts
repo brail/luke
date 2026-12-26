@@ -82,22 +82,6 @@ export const sectionAccessRouter = router({
     }),
 
   /**
-   * Returns section access overrides for the currently authenticated user.
-   *
-   * @auth {authenticated}
-   * @input {none}
-   * @output {{ section: Section, enabled: boolean }[]}
-   */
-  getForMe: selfProcedure.query(async ({ ctx }) => {
-    const userId = ctx.session.user.id;
-    const rows = await listOverridesForUser(ctx.prisma, userId);
-    return rows.map(r => ({
-      section: r.section as Section,
-      enabled: r.enabled,
-    }));
-  }),
-
-  /**
    * Returns the fully-computed effective section access map for the current user.
    * Applies all 4 layers: kill switch → user override → role AppConfig → static RBAC.
    * Single source of truth for client-side section visibility.

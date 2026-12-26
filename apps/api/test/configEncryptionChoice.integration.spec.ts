@@ -61,16 +61,6 @@ describe('an omitted encrypt keeps the stored choice', () => {
     expect(await stored()).toBe(false);
   });
 
-  it('config.setMultiple keeps the stored choice per item', async () => {
-    await saveConfig(prisma, KEY, 'Before', true);
-    const caller = await createCallerAs('admin');
-
-    await caller.config.setMultiple({ configs: [{ key: KEY, value: 'After' }] });
-
-    expect(await stored()).toBe(true);
-    expect(await getConfig(prisma, KEY)).toBe('After');
-  });
-
   it('a settings form that does not mention encryption keeps an encrypted field encrypted', async () => {
     await saveConfig(prisma, 'smtp.host', 'old.example.com', true);
     const caller = await createCallerAs('admin');

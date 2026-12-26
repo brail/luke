@@ -134,7 +134,6 @@ describe('sectionAccess — procedure permissions', () => {
       const { session } = await createTestUser(role);
       const caller = callerFor(session);
 
-      await expect(caller.getForMe()).resolves.toEqual([]);
       await expect(caller.getEffectiveForMe()).resolves.toBeDefined();
     }
   });
@@ -170,16 +169,6 @@ describe('sectionAccess — per-user override', () => {
     // inheriting the role default and explicitly denying.
     expect(removed).toBeNull();
     await expect(caller.getByUser({ userId: target.id })).resolves.toEqual([]);
-  });
-
-  it('getForMe sees its own overrides, not those of others', async () => {
-    const { session: adminSession } = await createTestUser('admin');
-    const { user: other } = await createTestUser('viewer');
-    const admin = callerFor(adminSession);
-
-    await admin.set({ userId: other.id, section: 'product.pricing', enabled: true });
-
-    await expect(admin.getForMe()).resolves.toEqual([]);
   });
 });
 

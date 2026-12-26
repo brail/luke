@@ -5,7 +5,7 @@
  *  - Calendar: get (read-only), create
  *  - Milestones: listMilestones, createMilestone, updateMilestone, deleteMilestone(s),
  *                cancelMilestone, uncancelMilestone (admin-only)
- *  - Personal notes: upsertNote, deleteNote
+ *  - Personal notes: upsertNote (an empty body deletes the note)
  *  - Templates: listTemplates, applyTemplate (per planning group), createTemplate, updateTemplate,
  *               deleteTemplate, createTemplateItem, updateTemplateItem, deleteTemplateItem
  *  - Planning group freeze: freezePlanningGroup, unfreezePlanningGroup
@@ -834,24 +834,6 @@ export const seasonCalendarRouter = router({
       );
       await logAudit(ctx, { action: 'CALENDAR_EVENT_NOTE_SAVE', targetType: 'CalendarEvent', targetId: input.eventId, result: 'SUCCESS' });
       return note;
-    }),
-
-  /**
-   * Deletes the current user's personal note on a calendar event.
-   *
-   * @auth season_calendar:read
-   * @input { eventId }
-   * @output { success: true }
-   */
-  deleteNote: protectedProcedure
-    .use(requirePermission('season_calendar:read'))
-    .use(withRateLimit('configMutations'))
-    .input(z.object({ eventId: z.uuid() }))
-    .mutation(async ({ input, ctx }) => {
-      await resolveEventBrandAccess(ctx, input.eventId);
-
-      await deleteNoteAudited(ctx, input.eventId);
-      return { success: true };
     }),
 
   // ─── Templates ──────────────────────────────────────────────────────────────

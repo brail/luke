@@ -210,7 +210,7 @@ split at the same number, so a busy page sends a second request instead.
 
 Mutations that chain `withIdempotency()` accept an `Idempotency-Key` header
 carrying a UUID v4: `auth.login`, `me.changePassword`, `config.set`,
-`config.update`, `config.setMultiple`, `users.create`, `users.update`, and the
+`config.update`, `users.create`, `users.update`, and the
 creates a repeat would duplicate (#248), listed in `KEYED_CREATES` in
 `apps/api/test/idempotentCreates.integration.spec.ts`. The web sends those
 creates with one key per user action (`useIdempotentAction`,
@@ -308,8 +308,8 @@ A backup restore that fails for any reason other than a refusal written for the
 admin (a `RestorePreconditionError`, a 412 with its own text) answers a 500 with
 a fixed text, masked in production like any 5xx: the dump or restore tool's output, a driver error or a local path
 reaches only the `tRPC error` log line, as the error's cause. A failed safety
-snapshot points to its row in the backup list. A configuration batch save or
-import (`config.setMultiple`, `config.importJson`) keeps the text of a refusal
+snapshot points to its row in the backup list. A configuration
+import (`config.importJson`) keeps the text of a refusal
 the app wrote for one key, and names any other failure with a fixed text, the
 error in the `Configuration item not saved` log line.
 

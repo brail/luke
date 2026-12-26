@@ -9,10 +9,7 @@ import { markedLabel } from '@luke/core';
 
 import { requirePermission } from '../lib/permissions';
 import { router, protectedProcedure } from '../lib/trpc';
-import {
-  resolveLayoutBrandAccess,
-  resolveRowBrandAccess,
-} from '../services/brandScope.service';
+import { resolveLayoutBrandAccess } from '../services/brandScope.service';
 
 /** Milliseconds in a day: durations here stay fractional (average to one decimal), so
  * they are never rounded to whole calendar days. */
@@ -40,26 +37,6 @@ function summarizeDays(days: number[]): { avgDays: number | null; medianDays: nu
 }
 
 export const phaseHistoryRouter = router({
-  /**
-   * Lists the full phase transition history for a single row, oldest first.
-   *
-   * @auth {collection_layout:read}
-   * @input {{ rowId: string }}
-   * @output {CollectionRowPhaseHistory[]} — entries with phase relation, ordered by reachedAt asc.
-   */
-  listForRow: protectedProcedure
-    .use(requirePermission('collection_layout:read'))
-    .input(z.object({ rowId: z.uuid() }))
-    .query(async ({ input, ctx }) => {
-      await resolveRowBrandAccess(ctx, input.rowId);
-
-      return ctx.prisma.collectionRowPhaseHistory.findMany({
-        where: { rowId: input.rowId },
-        include: { phase: { select: { id: true, value: true, label: true } } },
-        orderBy: { reachedAt: 'asc' },
-      });
-    }),
-
   /**
    * Average and median dwell time (in days) per phase, computed from consecutive history entries
    * for every row in the given layout. A row's most recent transition has no dwell time yet

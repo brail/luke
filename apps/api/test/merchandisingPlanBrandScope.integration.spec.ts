@@ -217,11 +217,6 @@ describe('merchandising plan — out-of-scope brand', () => {
     updateRow: () =>
       asEditor().merchandisingPlan.updateRow({ id: outRes.rowId, data: { articleCode: 'CHANGED' } }),
     deleteRow: () => asEditor().merchandisingPlan.deleteRow({ id: outRes.rowId }),
-    reorderRows: () =>
-      asEditor().merchandisingPlan.reorderRows({
-        planId: outRes.planId,
-        rows: [{ id: outRes.rowId, order: 9 }],
-      }),
     getSpecsheet: () => asEditor().merchandisingPlan.getSpecsheet({ rowId: outRes.rowId }),
     upsertSpecsheet: () =>
       asEditor().merchandisingPlan.upsertSpecsheet({ rowId: outRes.rowId, supplierName: 'CHANGED' }),
@@ -253,20 +248,6 @@ describe('merchandising plan — out-of-scope brand', () => {
     await expect(
       asViewer.merchandisingPlan.getSpecsheet({ rowId: outRes.rowId }),
     ).rejects.toMatchObject({ code: 'FORBIDDEN' });
-  });
-
-  it('an in-scope plan cannot reach a row of another plan', async () => {
-    const before = await outState();
-
-    // The guard passes on the IN plan; the update is confined by `{ id, planId }`.
-    await expect(
-      asEditor().merchandisingPlan.reorderRows({
-        planId: inRes.planId,
-        rows: [{ id: outRes.rowId, order: 9 }],
-      }),
-    ).rejects.toThrow();
-
-    expect(await outState()).toEqual(before);
   });
 });
 

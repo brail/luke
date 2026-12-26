@@ -15,7 +15,6 @@ import {
   CONFIG_SECRET_PLACEHOLDER,
   ConfigImportItemSchema,
   ConfigSetInputSchema,
-  ConfigSetMultipleInputSchema,
   isAppConfigKey,
   isConfigRouterKey,
   isUndeletableConfigKey,
@@ -185,7 +184,7 @@ const ImportJsonSchema = z.object({
 });
 
 /**
- * The per-key error of a batch save or import (#255): a refusal the app wrote for the caller (a
+ * The per-key error of an import (#255): a refusal the app wrote for the caller (a
  * tRPC error below 500, such as a value the registry rejects) keeps its text; any other failure, a
  * database or encryption one, gets a fixed text and goes to the log with its key.
  */
@@ -457,36 +456,6 @@ export const configRouter = router({
       })
     )
     .query(({ input, ctx }) => getConfigsMasked(ctx.prisma, input.keys)),
-
-  /**
-   * Upserts multiple AppConfig entries in one call; returns per-key success/error results.
-   *
-   * @auth {config:update}
-   * @input {{ configs: Array<{ key, value, encrypt? }> }} — list of key/value pairs to upsert.
-   * @output {Array<{ key, success, message?, error? }>}
-   */
-  setMultiple: protectedProcedure
-    .use(requirePermission('config:update'))
-    .use(withRateLimit('configMutations'))
-    .input(ConfigSetMultipleInputSchema)
-    .use(withIdempotency())
-    .mutation(async ({ input, ctx }) => {
-      // One at a time: each save takes the AppConfig write lock, so in parallel they would only hold
-      // pool connections while they queue.
-      const results: Array<
-        { key: string; success: true; message: string } | { key: string; success: false; error: string }
-      > = [];
-      for (const config of input.configs) {
-        try {
-          await upsertConfig(ctx, config.key, config.value, config.encrypt);
-          results.push({ key: config.key, success: true, message: `Configurazione '${config.key}' salvata con successo` });
-        } catch (error) {
-          results.push({ key: config.key, success: false, error: configItemError(ctx, config.key, error) });
-        }
-      }
-
-      return results;
-    }),
 
   /**
    * Exports all AppConfig entries as JSON; encrypted values are always shown as [ENCRYPTED].

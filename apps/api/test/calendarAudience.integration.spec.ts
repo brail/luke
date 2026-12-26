@@ -346,7 +346,7 @@ describe("the share picker and a share — the caller's brand boundary", () => {
     const viewer = createCallerWithSession(userXSession); // brandX only
     await expectToThrow(pickerOf(viewer, eventY), { code: 'FORBIDDEN' });
     await expectToThrow(viewer.seasonCalendar.upsertNote({ eventId: eventY, body: 'note' }), { code: 'FORBIDDEN' });
-    await expectToThrow(viewer.seasonCalendar.deleteNote({ eventId: eventY }), { code: 'FORBIDDEN' });
+    await expectToThrow(viewer.seasonCalendar.upsertNote({ eventId: eventY, body: '' }), { code: 'FORBIDDEN' });
     expect(await prisma.calendarEventPersonalNote.count({ where: { eventId: eventY } })).toBe(0);
 
     const editor = createCallerWithSession(editorXSession);
@@ -414,7 +414,7 @@ describe('an event by id answers as the list does', () => {
     ['deleteMilestone', (c, id) => c.seasonCalendar.deleteMilestone({ id })],
     ['cancelMilestone', (c, id) => c.seasonCalendar.cancelMilestone({ id, reason: 'Non serve più' })],
     ['upsertNote', (c, id) => c.seasonCalendar.upsertNote({ eventId: id, body: 'note' })],
-    ['deleteNote', (c, id) => c.seasonCalendar.deleteNote({ eventId: id })],
+    ['upsertNote (a removal)', (c, id) => c.seasonCalendar.upsertNote({ eventId: id, body: '' })],
     ['listGrantCandidates', (c, id) => c.seasonCalendar.listGrantCandidates({ planningGroupId: groupId, visibilityFunctionIds: [fnC], eventId: id })],
     ['updateMilestone (a share)', (c, id) => c.seasonCalendar.updateMilestone({ id, data: {}, expected, grantUserIds: [grantedId] })],
     ['updateMilestone (a revoke)', (c, id) => c.seasonCalendar.updateMilestone({ id, data: {}, expected, revokeUserIds: [grantedId] })],

@@ -5,7 +5,7 @@
  *  - merchandisingPlan.get (the page's read) / getOrCreate (creates a missing plan)
  *  - merchandisingPlan.updateStatus
  *  - merchandisingPlan.listRows
- *  - merchandisingPlan.createRow / updateRow / deleteRow / reorderRows
+ *  - merchandisingPlan.createRow / updateRow / deleteRow
  *  - merchandisingPlan.getSpecsheet / upsertSpecsheet
  *  - merchandisingPlan.upsertComponents
  *  - merchandisingPlan.deleteImage / setDefaultImage
@@ -342,36 +342,6 @@ export const merchandisingPlanRouter = router({
     }),
 
   /**
-   * Reorders multiple rows in a single transaction by updating their `order` field.
-   *
-   * @auth merchandising_plan:update
-   * @input { planId, rows: Array<{ id, order }> }
-   * @output { success: true }
-   */
-  reorderRows: protectedProcedure
-    .use(requirePermission('merchandising_plan:update'))
-    .use(withRateLimit('configMutations'))
-    .input(
-      z.object({
-        planId: z.uuid(),
-        rows: boundedArray(z.object({ id: z.uuid(), order: z.number().int() }), INPUT_LIST_MAX.rows),
-      })
-    )
-    .mutation(async ({ input, ctx }) => {
-      await resolveMerchPlanBrandAccess(ctx, input.planId);
-
-      await ctx.prisma.$transaction(
-        input.rows.map(r =>
-          ctx.prisma.merchandisingPlanRow.update({
-            where: { id: r.id, planId: input.planId },
-            data: { order: r.order },
-          })
-        )
-      );
-      return { success: true };
-    }),
-
-  /**
    * Returns the specsheet for a plan row, including components and images with resolved URLs.
    *
    * @auth merchandising_plan:read
@@ -542,6 +512,8 @@ export const merchandisingPlanRouter = router({
    *
    * Sends an in-app notification to the newly assigned user, and to the previous assignee whenever they are
    * replaced (removal, or a direct reassignment: owner #63 a).
+   *
+   * No caller yet: the plan table shows the assignee, and the control that sets it is tracked in #366.
    *
    * @auth merchandising_plan:update
    * @input { rowId, userId: string | null }
