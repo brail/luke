@@ -96,24 +96,24 @@ export function undesiredMappings(
 }
 
 /**
- * Whether `syncMilestone` has anything to write, decided without Google: a desired pair with no
- * provisioned binding (`boundCalendarIds` misses it), no mapping (unless cancelled), a mapping in
- * another calendar than the binding (stale), or a recorded hash that differs.
+ * The functions `syncMilestone` has something to write for, decided without Google: a desired pair
+ * with no provisioned binding (`boundCalendarIds` misses it) or no mapping (unless cancelled), a
+ * mapping in another calendar than the binding (stale), or a recorded hash that differs.
  */
-export function needsWrite(
+export function functionsToWrite(
   milestone: MilestoneForSync,
   mappings: GoogleEventMappingRecord[],
   boundCalendarIds: ReadonlyMap<string, string>
-): boolean {
+): string[] {
   const contentHash = computeContentHash(milestone);
   const mappingByFunctionId = new Map(mappings.map(m => [m.companyFunctionId, m]));
-  return desiredFunctionIds(milestone).some(functionId =>
+  return desiredFunctionIds(milestone).filter(functionId =>
     pairNeedsWrite(mappingByFunctionId.get(functionId), boundCalendarIds.get(functionId), contentHash, milestone.cancelled)
   );
 }
 
 /**
- * The one decision `needsWrite` and `syncMilestone` share, for one (milestone, function) pair: a
+ * The one decision `functionsToWrite` and `syncMilestone` share, for one (milestone, function) pair: a
  * pair with no copy is written unless cancelled; one with a copy, when the copy sits in another
  * calendar than the pair's binding (`undefined`: none yet) or carries another content hash.
  */

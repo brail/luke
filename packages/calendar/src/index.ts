@@ -37,9 +37,9 @@ export {
 } from './google/events.js';
 export {
   desiredFunctionIds,
+  functionsToWrite,
   GoogleCalendarUnreachableError,
   GoogleEventIdsExhaustedError,
-  needsWrite,
   syncMilestone,
   undesiredMappings,
 } from './sync/engine.js';

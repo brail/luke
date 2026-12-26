@@ -3,7 +3,7 @@ import { describe, it, expect, beforeEach, vi } from 'vitest';
 // `vi.mock` is hoisted above the imports: the mocks are already active when
 // `engine.js` loads, so the static import is safe.
 import { GOOGLE_EVENT_ID_GENERATIONS, googleEventIdFor } from '../../google/events.js';
-import { GoogleCalendarUnreachableError, GoogleEventIdsExhaustedError, needsWrite, syncMilestone, undesiredMappings } from '../engine.js';
+import { functionsToWrite, GoogleCalendarUnreachableError, GoogleEventIdsExhaustedError, syncMilestone, undesiredMappings } from '../engine.js';
 import { computeContentHash } from '../hash.js';
 
 import { makeMilestone as makeSharedMilestone } from './fixtures.js';
@@ -390,26 +390,26 @@ describe('undesiredMappings', () => {
   });
 });
 
-describe('needsWrite', () => {
+describe('functionsToWrite', () => {
   const bound = new Map([['fn-a', 'gcal-fn-a']]);
 
-  it('is false when every desired pair is bound, mapped there and unchanged', () => {
+  it('is empty when every desired pair is bound, mapped there and unchanged', () => {
     const milestone = makeMilestone();
-    expect(needsWrite(milestone, [makeMapping({ contentHash: computeContentHash(milestone) })], bound)).toBe(false);
+    expect(functionsToWrite(milestone, [makeMapping({ contentHash: computeContentHash(milestone) })], bound)).toEqual([]);
   });
 
-  it('is true for a changed hash, a stale calendar, an unbound pair or a missing mapping', () => {
+  it('names the function for a changed hash, a stale calendar, an unbound pair or a missing mapping', () => {
     const milestone = makeMilestone();
     const hash = computeContentHash(milestone);
-    expect(needsWrite(milestone, [makeMapping({ contentHash: 'obsoleto' })], bound)).toBe(true);
-    expect(needsWrite(milestone, [makeMapping({ contentHash: hash, googleCalendarId: 'gcal-old' })], bound)).toBe(true);
-    expect(needsWrite(milestone, [makeMapping({ contentHash: hash })], new Map())).toBe(true);
-    expect(needsWrite(milestone, [], bound)).toBe(true);
+    expect(functionsToWrite(milestone, [makeMapping({ contentHash: 'obsoleto' })], bound)).toEqual(['fn-a']);
+    expect(functionsToWrite(milestone, [makeMapping({ contentHash: hash, googleCalendarId: 'gcal-old' })], bound)).toEqual(['fn-a']);
+    expect(functionsToWrite(milestone, [makeMapping({ contentHash: hash })], new Map())).toEqual(['fn-a']);
+    expect(functionsToWrite(milestone, [], bound)).toEqual(['fn-a']);
   });
 
-  it('is false for a cancelled milestone with no mapping, and for an unpublished one', () => {
-    expect(needsWrite(makeMilestone({ cancelled: true }), [], bound)).toBe(false);
-    expect(needsWrite(makeMilestone({ publishExternally: false }), [], bound)).toBe(false);
+  it('is empty for a cancelled milestone with no mapping, and for an unpublished one', () => {
+    expect(functionsToWrite(makeMilestone({ cancelled: true }), [], bound)).toEqual([]);
+    expect(functionsToWrite(makeMilestone({ publishExternally: false }), [], bound)).toEqual([]);
   });
 });
 

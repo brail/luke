@@ -8,10 +8,10 @@ import { z } from 'zod';
 import {
   createGoogleCalendarClient,
   desiredFunctionIds,
+  functionsToWrite,
   GoogleCalendarUnreachableError,
   GoogleEventIdsExhaustedError,
   isRetryableGoogleError,
-  needsWrite,
   syncMilestone,
   undesiredMappings,
   deleteEvent,
@@ -553,7 +553,8 @@ async function prepareRun(prisma: PrismaClient, logger: SyncLogger): Promise<Syn
 
 /**
  * What a pass did: events written, copies deleted, events failed, events left for a later run
- * (calendar budget), copies whose deletion waits for an administrator (the brake).
+ * (calendar budget: the calendars it allowed are created), copies whose deletion waits for an
+ * administrator (the brake).
  */
 export interface PassResult {
   written: number;
@@ -736,7 +737,7 @@ async function syncCalendarPass(
   const mappingsOf = (eventId: string) => mappingsByEvent.get(eventId) ?? [];
   const bindingOf = new Map(bindings.map(b => [b.companyFunctionId, b]));
   const bound = new Map(bindings.map(b => [b.companyFunctionId, b.googleCalendarId]));
-  const toWrite = milestones.filter(m => needsWrite(m, mappingsOf(m.id), bound));
+  const toWrite = milestones.filter(m => functionsToWrite(m, mappingsOf(m.id), bound).length > 0);
   const toDelete: DecidedCopy[] = [...milestones.flatMap(m => undesiredMappings(m, mappingsOf(m.id))), ...audit.copies];
 
   const result: PassResult = { written: 0, deleted: 0, failed: 0, deferred: 0, held: 0 };
@@ -744,24 +745,41 @@ async function syncCalendarPass(
   let outage = false;
   if (toWrite.length > 0) {
     const base = await buildSyncContext(calendarId, prisma, logger, run.ownerTag);
-    const ctx: SyncContext = {
-      ...base,
-      getOrCreateBinding: async functionId => bindingOf.get(functionId) ?? base.getOrCreateBinding(functionId),
-      getMappings: async eventId => mappingsOf(eventId),
-    };
     // Functions whose calendar this pass already asked for: their later events need none.
     const requested = new Set(bound.keys());
+    const ctx: SyncContext = {
+      ...base,
+      getOrCreateBinding: async functionId => {
+        const binding = bindingOf.get(functionId);
+        if (binding) return binding;
+        // Counted when asked for, refused or not: Google may have created it before the failure.
+        if (run.provisions && !requested.has(functionId)) run.provisions.remaining--;
+        requested.add(functionId);
+        return base.getOrCreateBinding(functionId);
+      },
+      getMappings: async eventId => mappingsOf(eventId),
+    };
     for (const m of toWrite) {
-      const unbound = desiredFunctionIds(m).filter(functionId => !requested.has(functionId));
-      if (run.provisions) {
-        if (unbound.length > run.provisions.remaining) {
+      const unbound = functionsToWrite(m, mappingsOf(m.id), bound).filter(functionId => !requested.has(functionId));
+      const affordable = unbound.slice(0, run.provisions?.remaining);
+      try {
+        if (affordable.length < unbound.length) {
+          // The calendars the budget allows, kept for the next sweep, which then needs fewer: skipped
+          // whole, an event that needs more than one sweep's budget would never be published.
           result.deferred++;
+          let refused: unknown;
+          for (const functionId of affordable) {
+            try {
+              await ctx.getOrCreateBinding(functionId);
+              calledGoogle = true;
+            } catch (err) {
+              if (endsThePass(err)) throw err;
+              refused ??= err; // the others are still created
+            }
+          }
+          if (refused !== undefined) throw refused;
           continue;
         }
-        run.provisions.remaining -= unbound.length;
-      }
-      for (const functionId of unbound) requested.add(functionId);
-      try {
         if (await syncMilestone(withoutGone(m), ctx)) calledGoogle = true;
         failed.delete(m.id);
         result.written++;

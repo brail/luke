@@ -68,6 +68,16 @@ const newEvent = (functionIds = [fnId]) =>
 /** A change's own sync, awaited. */
 const kick = (eventIds: string[] | 'all') => requestGoogleSync(prisma, logger, place.calendarId, eventIds);
 
+/** `count` more functions reading the brand, with no Google calendar yet. */
+async function moreFunctions(count: number): Promise<string[]> {
+  const ids: string[] = [];
+  for (let i = 1; i <= count; i++) {
+    const { user } = await createTestUser('viewer');
+    ids.push((await grantBrandAccess(prisma, { brandIds: [place.brandId], userIds: [user.id as string], label: `GS${i}` })).functionId);
+  }
+  return ids;
+}
+
 const idOf = async (eventId: string, functionId = fnId, generation = 0) =>
   googleEventIdFor(await ensureGoogleOwnerTag(prisma, logger), eventId, functionId, generation);
 
@@ -128,11 +138,7 @@ describe('a change reaches Google', () => {
 
   it('a change met by the sweep is not held to the sweep\'s calendar budget', async () => {
     // Six functions, one event each: the sweep creates five calendars and leaves the sixth.
-    const functionIds = [fnId];
-    for (let i = 1; i < 6; i++) {
-      const { user } = await createTestUser('viewer');
-      functionIds.push((await grantBrandAccess(prisma, { brandIds: [place.brandId], userIds: [user.id as string], label: `GS${i}` })).functionId);
-    }
+    const functionIds = [fnId, ...(await moreFunctions(5))];
     for (const functionId of functionIds) await newEvent([functionId]);
     let change = '';
     beforeFirst('POST', /\/events$/, async () => {
@@ -143,6 +149,46 @@ describe('a change reaches Google', () => {
     await syncAllCalendars(prisma, logger);
 
     expect(liveIds()).toContain(await idOf(change, functionIds[5]));
+  });
+
+  it('an event that needs more calendars than one sweep creates is published by a later one (#112)', async () => {
+    const functionIds = [fnId, ...(await moreFunctions(6))];
+    const event = await newEvent(functionIds);
+
+    await syncAllCalendars(prisma, logger);
+    expect(google.calendars.size).toBe(5);
+    expect(liveIds()).toEqual([]);
+
+    await syncAllCalendars(prisma, logger);
+    expect(google.calendars.size).toBe(7);
+    expect(liveIds().sort()).toEqual((await Promise.all(functionIds.map(id => idOf(event.id, id)))).sort());
+  });
+
+  it('a refused calendar costs the sweep that one only: the others are created', async () => {
+    const event = await newEvent([fnId, ...(await moreFunctions(6))]);
+    google.fail('POST', /\/calendars$/, { status: 400, reason: 'invalid' });
+
+    await syncAllCalendars(prisma, logger);
+    expect(google.calendars.size).toBe(4);
+
+    await syncAllCalendars(prisma, logger);
+    expect(google.calendars.size).toBe(7);
+    expect(liveIds()).toHaveLength(7);
+    expect(liveIds()).toContain(await idOf(event.id));
+  });
+
+  it('a cancelled event asks for no calendar for the functions that never had it', async () => {
+    const event = await newEvent();
+    await kick([event.id]);
+    await prisma.calendarEvent.update({ where: { id: event.id }, data: { cancelledAt: new Date() } });
+    await prisma.calendarEventVisibility.createMany({
+      data: (await moreFunctions(6)).map(functionId => ({ eventId: event.id, functionId })),
+    });
+
+    await syncAllCalendars(prisma, logger);
+
+    expect(google.calendars.size).toBe(1);
+    expect(liveIds()).toEqual([]);
   });
 });
 

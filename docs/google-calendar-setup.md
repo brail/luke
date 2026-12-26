@@ -118,7 +118,9 @@ another sync busy on the calendar, maintenance) reaches Google there. A pass ski
 an event Google refuses and writes the rest; Google unreachable ends the pass, and
 the event that failed is tried last next time. Each sweep creates at most 5 new
 Google calendars and starts no calendar after 5 minutes: the first sweeps after an
-upgrade may need several rounds to publish a large backlog.
+upgrade may need several rounds to publish a large backlog. An event that needs more
+new calendars than the sweep may still create gets those it may, and is published by
+the sweep that completes them.
 
 `Altre azioni` › `Sincronizza` on the calendar page (`seasonCalendar.triggerSync`,
 which requires `season_calendar:sync`) runs one pass over every event of the brand
