@@ -69,11 +69,11 @@ model FileObject {
   checksumSha256  String
   /// User ID (string) of the uploader. Soft FK — no @relation, user may be deleted.
   createdBy       String
-  /// Orphan cleanup state: PENDING (awaiting confirmation), SUCCESS (cleaned up), FAILED (cleanup error).
-  cleanupStatus   String    @default("PENDING") // PENDING | SUCCESS | FAILED
-  /// Number of cleanup attempts made so far.
-  cleanupAttempts Int       @default(0)
-  lastCleanupAt   DateTime?
+  /// Unused since 3.1.0, like the two below: nothing reads or writes them. Hidden from the client so an
+  /// image can roll back to one that still selects them; the columns are dropped in a later release (#102).
+  cleanupStatus   String    @default("PENDING") @ignore
+  cleanupAttempts Int       @default(0) @ignore
+  lastCleanupAt   DateTime? @ignore
   /// Null until the file is linked to an entity (e.g. brand logo saved). Unconfirmed files are eligible for cleanup.
   confirmedAt     DateTime? // null = pending confirmation; set on entity link
   createdAt       DateTime  @default(now())
