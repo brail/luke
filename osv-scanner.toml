@@ -4,5 +4,5 @@
 
 [[IgnoredVulns]]
 id = "GHSA-2756-j7rr-9464"
-effectiveUntil = 2027-01-08T00:00:00Z
+effectiveUntil = 2027-04-08T00:00:00Z
 reason = "Zip Slip in unzipper's Extract (<= 0.12.4), fixed in 0.12.5 (checked 2026-12-26). The lockfile's single copy, 0.10.14, comes from exceljs 4.4.0 (@luke/api), which calls only Parse({ forceStream }) in its streaming reader (stream/xlsx/workbook-reader.js), never Extract; Luke only writes xlsx and never uses that reader. No override: exceljs's streaming reader fails on unzipper 0.12.4 and 0.12.5 (\"reading 'sheets'\"), works on 0.10.14 (owner #129, 2026-12-08). Re-check when exceljs declares a fixed unzipper or is replaced."
