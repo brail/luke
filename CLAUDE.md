@@ -524,6 +524,12 @@ NAV table details and sync decisions: `docs/nav-integration.md`
 **Delete confirmation**: always `<ConfirmDialog>` from `components/ConfirmDialog.tsx` — never
 `globalThis.confirm()`.
 
+**Paged tables and option lists**: never present a table's first page as the whole list.
+Cursor-paged lists use `LoadMoreButton` (`components/LoadMoreButton.tsx`) for the loaded count
+and `Carica altri` while more pages exist; numbered pagination remains allowed.
+Pickers and filters read a whole-set source for eligible options or a server-side search that
+visibly signals more results; never derive their options from a list's first page.
+
 **Permission hooks**: `usePermission`: `can()`, `isAuthenticated()` — YES parentheses. There is no
 role helper on purpose: check a permission, never a role name.
 
