@@ -1071,6 +1071,7 @@ const ITALIAN_TOKENS: ReadonlySet<string> = new Set([
   'predefinito', 'predefinita', 'disponibile', 'disponibili', 'seguente',
   'seguenti', 'giorni', 'giorno', 'settimana', 'settimane', 'mese',
   'fornitore', 'fornitori', 'azienda', 'calendario', 'scadenza',
+  'portafoglio',
 ]);
 
 /**

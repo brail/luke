@@ -1129,6 +1129,13 @@ test('a one-word Italian heading fails: one token is enough', () => {
   );
 });
 
+test('the Italian name of a replica fails in prose, and passes in a code span', () => {
+  const { problems } = languageProblems({
+    'README.md': '- The dedicated Portafoglio sync.\n- The order portfolio (`syncPortafoglioNow`, `Portafoglio Vendite`).\n',
+  });
+  assert.deepEqual(problems.map(p => p.line), [1]);
+});
+
 test('an Italian table cell fails', () => {
   const { problems } = languageProblems({
     'README.md': '| Key | Meaning |\n|---|---|\n| `mode` | Calendario aziendale |\n',

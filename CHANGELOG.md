@@ -394,7 +394,7 @@ update and encrypt the stored credentials once after it.
 ### Fixed
 - **api**: Narrow the saturation heatmap to the caller's brands
 - **api**: Rate-limit every export and cap tRPC batches
-- **nav**: Report failed portafoglio and KIMO syncs as failures
+- **nav**: Report failed order-portfolio and KIMO syncs as failures
 - **auth**: Refuse an LDAP login onto an account without its identity
 - **merch**: Let viewers open the merchandising plan
 - **calendar**: Bind the Google OAuth exchange to the flow that started it
@@ -2218,7 +2218,7 @@ fix(deps): patch mysql2 and browserslist on the stable line
 - **web,api**: Move section access evaluation server-side
 - **core**: Extract calcBackoffDelay utility to @luke/core
 - **calendar**: Remove what-if solver and simplify event fields
-- **nav**: Move kimo/portafoglio replica sync and PG queries into @luke/nav
+- **nav**: Move KIMO and order-portfolio replica sync and PG queries into @luke/nav
 - **api**: Dedupe getMasterKey into core/server and tighten config surface
 - **collection**: Planning band + CatalogSelectField in row modal
 - **web**: Adopt compact size variants across call sites
@@ -2675,7 +2675,7 @@ fix(deps): patch mysql2 and browserslist on the stable line
 - **web,api**: Move section access evaluation server-side
 - **core**: Extract calcBackoffDelay utility to @luke/core
 - **calendar**: Remove what-if solver and simplify event fields
-- **nav**: Move kimo/portafoglio replica sync and PG queries into @luke/nav
+- **nav**: Move KIMO and order-portfolio replica sync and PG queries into @luke/nav
 - **api**: Dedupe getMasterKey into core/server and tighten config surface
 - **collection**: Planning band + CatalogSelectField in row modal
 - **web**: Adopt compact size variants across call sites
