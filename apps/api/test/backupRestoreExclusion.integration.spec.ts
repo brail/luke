@@ -25,6 +25,7 @@ import { getLatestMigrationName } from '../src/lib/backup/dumpPipeline';
 import { BACKUP_WORK_RUNNING, RESTORE_CLOSING, RESTORE_RUNNING } from '../src/lib/backup/exclusion';
 import * as importPipeline from '../src/lib/backup/importPipeline';
 import * as migrationBridge from '../src/lib/backup/migrationBridge';
+import * as restoreMarker from '../src/lib/backup/restoreMarker';
 import { readRestoreMarker, releaseStorageHoldForTests, storageHoldReason } from '../src/lib/backup/restoreMarker';
 import * as restorePipeline from '../src/lib/backup/restorePipeline';
 import { runBackupSchedulerTick } from '../src/lib/backupScheduler';
@@ -442,6 +443,23 @@ describe('a restore closes the instance before its safety snapshot (#311)', () =
     expect(refusedByRestoreLockdown('editor')).toBe(false);
     expect((await storedState()).status).not.toBe('ACTIVE');
     expect(await failureRows()).toBe(1);
+  });
+
+  it('unreadable image migrations leave the instance open and unchanged, with its FAILURE row (#112)', async () => {
+    await restoreMarker.removeRestoreMarker(); // an earlier test's
+    vi.spyOn(restoreMarker, 'imageLatestMigration').mockRejectedValueOnce(new Error('EACCES'));
+    const apply = vi.spyOn(restorePipeline, 'applyStagedRestore');
+
+    await expect(restore()).rejects.toMatchObject({
+      code: 'INTERNAL_SERVER_ERROR',
+      message: expect.stringContaining('Restore annullato prima di toccare il database'),
+    });
+
+    expect(apply).not.toHaveBeenCalled();
+    expect(refusedByRestoreLockdown('editor')).toBe(false);
+    expect((await storedState()).status).not.toBe('ACTIVE');
+    expect(await failureRows()).toBe(1);
+    expect(await readRestoreMarker()).toMatchObject({ kind: 'absent' });
   });
 
   it('a failed sign-out at the close stays closed, with its FAILURE row and outcome', async () => {

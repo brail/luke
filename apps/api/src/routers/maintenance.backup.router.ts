@@ -732,7 +732,7 @@ export const backupRouter = router({
             stashSchema,
             safetySnapshotId: null,
             backupId: target.id,
-            imageMigrationName: await imageLatestMigration(),
+            imageMigrationName: null, // read below, where a failure releases the lockdown
             preserveAuditLog: input.preserveAuditLog,
             restoreFiles: input.restoreFiles,
             maintenance: maintenanceState,
@@ -765,9 +765,10 @@ export const backupRouter = router({
             // The marker before the first persisted change: without it, a crash would reopen on whatever
             // the restore left.
             try {
+              marker = { ...marker, imageMigrationName: await imageLatestMigration() };
               await writeRestoreMarker(marker);
             } catch (err) {
-              ctx.logger.error({ err, path: restoreMarkerPath() }, 'Restore: the restore marker could not be written; nothing was touched');
+              ctx.logger.error({ err, path: restoreMarkerPath() }, 'Restore: the restore marker could not be prepared or written; nothing was touched');
               await auditRestoreFailure('INTERNAL_SERVER_ERROR');
               throw new TRPCError({
                 code: 'INTERNAL_SERVER_ERROR',
