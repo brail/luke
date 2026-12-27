@@ -262,10 +262,10 @@ class RateLimitStore {
    * Starts the periodic cleanup
    */
   private startCleanup(): void {
-    // Cleanup every minute
+    // Cleanup every minute. `unref`: importing this module must not keep a script alive.
     this.cleanupInterval = setInterval(() => {
       this.cleanup();
-    }, 60 * 1000);
+    }, 60 * 1000).unref();
   }
 
   /**
