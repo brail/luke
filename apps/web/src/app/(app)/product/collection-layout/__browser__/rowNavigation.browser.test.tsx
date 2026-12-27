@@ -200,3 +200,20 @@ test('while a save runs the row cannot be left', async () => {
   expect(onOpenChange).not.toHaveBeenCalled();
   expect(onNavigate).not.toHaveBeenCalled();
 });
+
+test('a quotation price of 0 is refused on save, not saved as an empty one', async () => {
+  const quotation = { id: 'q1', rowId: 'r1', order: 0, pricingParameterSetId: 'p1', retailPrice: 129.9, supplierQuotation: 20, notes: null, sku: null };
+  const { onSubmit, screen } = renderDrawer(middle, { row: { ...row, quotations: [quotation] } as unknown as typeof row });
+  const s = await screen;
+  const retail = s.getByPlaceholder('0.00').nth(1);
+  await expect.element(retail).toHaveValue('129.9');
+
+  await retail.fill('0');
+  await expect.element(retail).toHaveAttribute('aria-invalid', 'true');
+  await s.getByRole('button', { name: /^Salva/ }).first().click();
+  expect(onSubmit).not.toHaveBeenCalled();
+
+  await retail.fill('139,5');
+  await s.getByRole('button', { name: /^Salva/ }).first().click();
+  await expect.poll(() => onSubmit.mock.calls[0]?.[0].quotations[0].retailPrice).toBe(139.5);
+});

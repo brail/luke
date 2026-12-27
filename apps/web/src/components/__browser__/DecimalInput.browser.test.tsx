@@ -8,7 +8,8 @@ import { DecimalInput } from '../DecimalInput';
 /**
  * A cost field parsed on every keystroke turned the leading "0" of "0.80" into an empty field, so a
  * value below 1 could not be typed (#111). `DecimalInput` keeps the typed text while the field is
- * being edited and hands its caller a positive number or `null`.
+ * being edited and hands its caller the number, `null` when empty and `NaN` for any other text, so that
+ * what cannot be read is refused by the form instead of passing for an empty field (#356).
  */
 
 function Harness({ onValue, initial = null }: { onValue: (value: number | null) => void; initial?: number | null }) {
@@ -34,6 +35,7 @@ test.each([
   { typed: '0.80', expected: 0.8 },
   { typed: '0,80', expected: 0.8 },
   { typed: '12', expected: 12 },
+  { typed: '0', expected: 0 },
 ])('typing "$typed" keeps the text and gives $expected', async ({ typed, expected }) => {
   const onValue = vi.fn();
   const screen = await render(<Harness onValue={onValue} />);
@@ -45,37 +47,32 @@ test.each([
   expect(onValue).toHaveBeenLastCalledWith(expected);
 });
 
-test.each(['0', 'abc', '-3'])('"%s" is no value, and the text stays as typed', async typed => {
-  const onValue = vi.fn();
-  const screen = await render(<Harness onValue={onValue} />);
-  const field = screen.getByRole('textbox', { name: 'Costo' });
-
-  await userEvent.type(field, typed);
-
-  await expect.element(field).toHaveValue(typed);
-  expect(onValue.mock.calls.every(([value]) => value === null)).toBe(true);
-});
-
-test('text that is not a number never replaces a value: the field goes back to it', async () => {
+test.each(['abc', '-3', '€ 12,50', '1.250,00'])('"%s" is handed on as no number, stays after the field is left and is marked', async typed => {
   const onValue = vi.fn();
   const screen = await render(<Harness onValue={onValue} initial={3} />);
   const field = screen.getByRole('textbox', { name: 'Costo' });
+  await expect.element(field).toHaveAttribute('aria-invalid', 'false');
 
-  await userEvent.type(field, 'x');
+  await field.fill(typed);
+  await userEvent.tab();
 
-  await expect.element(field).toHaveValue('3');
-  expect(onValue).not.toHaveBeenCalled();
+  await expect.element(field).toHaveValue(typed);
+  await expect.element(field).toHaveAttribute('aria-invalid', 'true');
+  expect(onValue).toHaveBeenLastCalledWith(NaN);
+
+  await screen.getByRole('button', { name: 'Imposta' }).click();
+  await expect.element(field).toHaveValue('12.5');
 });
 
-test('marks text that gives no value as invalid while it is edited', async () => {
-  const screen = await render(<Harness onValue={vi.fn()} />);
+test.each([',80', '.80'])('"%s" typed over a value replaces it, though it starts with a separator', async typed => {
+  const onValue = vi.fn();
+  const screen = await render(<Harness onValue={onValue} initial={20} />);
   const field = screen.getByRole('textbox', { name: 'Costo' });
+  await userEvent.tripleClick(field);
+  await userEvent.keyboard(typed);
 
-  await userEvent.type(field, '0');
-  await expect.element(field).toHaveAttribute('aria-invalid', 'true');
-
-  await userEvent.type(field, '.8');
-  await expect.element(field).toHaveAttribute('aria-invalid', 'false');
+  await expect.element(field).toHaveValue(typed);
+  expect(onValue).toHaveBeenLastCalledWith(0.8);
 });
 
 test('shows a value set from outside while the field is being edited', async () => {

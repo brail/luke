@@ -3,7 +3,7 @@
 import { zodResolver } from '@hookform/resolvers/zod';
 import { Calculator } from 'lucide-react';
 import { useState } from 'react';
-import { useForm, useWatch } from 'react-hook-form';
+import { type Control, type FieldPathByValue, useForm, useWatch } from 'react-hook-form';
 
 import {
   calculateCompanyMultiplier,
@@ -13,6 +13,7 @@ import {
   PRICING_CURRENCIES,
 } from '@luke/core';
 
+import { DecimalInput } from '../../../../../components/DecimalInput';
 import { Badge } from '../../../../../components/ui/badge';
 import { Button } from '../../../../../components/ui/button';
 import {
@@ -67,6 +68,45 @@ export function ParameterSetDialog(props: ParameterSetDialogProps) {
   return props.open ? <ParameterSetForm {...props} /> : null;
 }
 
+const COST_FIELDS = [
+  { name: 'qualityControlPercent', label: 'Controllo Qualità (%)', placeholder: 'es. 5' },
+  { name: 'transportInsuranceCost', label: 'Trasporto + Assicurazione', placeholder: 'es. 2.50' },
+  { name: 'duty', label: 'Dazio (%)', placeholder: 'es. 12' },
+  { name: 'exchangeRate', label: 'Tasso di Cambio', placeholder: 'es. 1.07' },
+  { name: 'italyAccessoryCosts', label: 'Costi Accessori Italia', placeholder: 'es. 0.30' },
+  { name: 'tools', label: 'Stampi', placeholder: 'es. 1.00' },
+] as const;
+
+const MARGIN_FIELDS = [
+  { name: 'retailMultiplier', label: 'Moltiplicatore Retail', placeholder: 'es. 2.50' },
+  { name: 'optimalMargin', label: 'Margine Ottimale (%)', placeholder: 'es. 50' },
+] as const;
+
+/** One decimal parameter. */
+function DecimalField({ control, name, label, placeholder, disabled }: {
+  control: Control<PricingParameterSetInput>;
+  name: FieldPathByValue<PricingParameterSetInput, number>;
+  label: string;
+  placeholder: string;
+  disabled: boolean;
+}) {
+  return (
+    <FormField
+      control={control}
+      name={name}
+      render={({ field }) => (
+        <FormItem>
+          <FormLabel>{label}</FormLabel>
+          <FormControl>
+            <DecimalInput {...field} onValueChange={field.onChange} placeholder={placeholder} disabled={disabled} />
+          </FormControl>
+          <FormMessage />
+        </FormItem>
+      )}
+    />
+  );
+}
+
 function ParameterSetForm({
   onOpenChange,
   initialData,
@@ -85,10 +125,10 @@ function ParameterSetForm({
   });
 
   // Compute companyMultiplier live, over the range the schema accepts (0 included, as the panel
-  // shows it); 0 only while the margin being typed is outside it.
+  // shows it); 0 only while the margin being typed is outside it or emptied (`null`).
   const optimalMargin = useWatch({ control: form.control, name: 'optimalMargin' });
   const companyMultiplier =
-    optimalMargin !== undefined && optimalMargin >= 0 && optimalMargin < 100
+    optimalMargin != null && optimalMargin >= 0 && optimalMargin < 100
       ? calculateCompanyMultiplier(optimalMargin)
       : 0;
 
@@ -234,140 +274,7 @@ function ParameterSetForm({
                 Costi e Tasse
               </p>
               <div className="grid grid-cols-2 gap-4">
-                <FormField
-                  control={form.control}
-                  name="qualityControlPercent"
-                  render={({ field }) => (
-                    <FormItem>
-                      <FormLabel>Controllo Qualità (%)</FormLabel>
-                      <FormControl>
-                        <Input
-                          type="number"
-                          step="0.1"
-                          min="0"
-                          max="100"
-                          placeholder="es. 5"
-                          disabled={isLoading}
-                          {...field}
-                          value={field.value ?? ''}
-                          onChange={e => field.onChange(e.target.value === '' ? undefined : Number(e.target.value))}
-                        />
-                      </FormControl>
-                      <FormMessage />
-                    </FormItem>
-                  )}
-                />
-                <FormField
-                  control={form.control}
-                  name="transportInsuranceCost"
-                  render={({ field }) => (
-                    <FormItem>
-                      <FormLabel>Trasporto + Assicurazione</FormLabel>
-                      <FormControl>
-                        <Input
-                          type="number"
-                          step="0.01"
-                          min="0"
-                          placeholder="es. 2.50"
-                          disabled={isLoading}
-                          {...field}
-                          value={field.value ?? ''}
-                          onChange={e => field.onChange(e.target.value === '' ? undefined : Number(e.target.value))}
-                        />
-                      </FormControl>
-                      <FormMessage />
-                    </FormItem>
-                  )}
-                />
-                <FormField
-                  control={form.control}
-                  name="duty"
-                  render={({ field }) => (
-                    <FormItem>
-                      <FormLabel>Dazio (%)</FormLabel>
-                      <FormControl>
-                        <Input
-                          type="number"
-                          step="0.1"
-                          min="0"
-                          max="100"
-                          placeholder="es. 12"
-                          disabled={isLoading}
-                          {...field}
-                          value={field.value ?? ''}
-                          onChange={e => field.onChange(e.target.value === '' ? undefined : Number(e.target.value))}
-                        />
-                      </FormControl>
-                      <FormMessage />
-                    </FormItem>
-                  )}
-                />
-                <FormField
-                  control={form.control}
-                  name="exchangeRate"
-                  render={({ field }) => (
-                    <FormItem>
-                      <FormLabel>Tasso di Cambio</FormLabel>
-                      <FormControl>
-                        <Input
-                          type="number"
-                          step="0.0001"
-                          min="0.0001"
-                          placeholder="es. 1.07"
-                          disabled={isLoading}
-                          {...field}
-                          value={field.value ?? ''}
-                          onChange={e => field.onChange(e.target.value === '' ? undefined : Number(e.target.value))}
-                        />
-                      </FormControl>
-                      <FormMessage />
-                    </FormItem>
-                  )}
-                />
-                <FormField
-                  control={form.control}
-                  name="italyAccessoryCosts"
-                  render={({ field }) => (
-                    <FormItem>
-                      <FormLabel>Costi Accessori Italia</FormLabel>
-                      <FormControl>
-                        <Input
-                          type="number"
-                          step="0.01"
-                          min="0"
-                          placeholder="es. 0.30"
-                          disabled={isLoading}
-                          {...field}
-                          value={field.value ?? ''}
-                          onChange={e => field.onChange(e.target.value === '' ? undefined : Number(e.target.value))}
-                        />
-                      </FormControl>
-                      <FormMessage />
-                    </FormItem>
-                  )}
-                />
-                <FormField
-                  control={form.control}
-                  name="tools"
-                  render={({ field }) => (
-                    <FormItem>
-                      <FormLabel>Stampi</FormLabel>
-                      <FormControl>
-                        <Input
-                          type="number"
-                          step="0.01"
-                          min="0"
-                          placeholder="es. 1.00"
-                          disabled={isLoading}
-                          {...field}
-                          value={field.value ?? ''}
-                          onChange={e => field.onChange(e.target.value === '' ? undefined : Number(e.target.value))}
-                        />
-                      </FormControl>
-                      <FormMessage />
-                    </FormItem>
-                  )}
-                />
+                {COST_FIELDS.map(field => <DecimalField key={field.name} control={form.control} disabled={isLoading} {...field} />)}
               </div>
             </div>
 
@@ -376,51 +283,7 @@ function ParameterSetForm({
                 Moltiplicatori e Margini
               </p>
               <div className="grid grid-cols-2 gap-4">
-                <FormField
-                  control={form.control}
-                  name="retailMultiplier"
-                  render={({ field }) => (
-                    <FormItem>
-                      <FormLabel>Moltiplicatore Retail</FormLabel>
-                      <FormControl>
-                        <Input
-                          type="number"
-                          step="0.01"
-                          min="0.01"
-                          placeholder="es. 2.50"
-                          disabled={isLoading}
-                          {...field}
-                          value={field.value ?? ''}
-                          onChange={e => field.onChange(e.target.value === '' ? undefined : Number(e.target.value))}
-                        />
-                      </FormControl>
-                      <FormMessage />
-                    </FormItem>
-                  )}
-                />
-                <FormField
-                  control={form.control}
-                  name="optimalMargin"
-                  render={({ field }) => (
-                    <FormItem>
-                      <FormLabel>Margine Ottimale (%)</FormLabel>
-                      <FormControl>
-                        <Input
-                          type="number"
-                          step="0.1"
-                          min="0"
-                          max="99.9"
-                          placeholder="es. 50"
-                          disabled={isLoading}
-                          {...field}
-                          value={field.value ?? ''}
-                          onChange={e => field.onChange(e.target.value === '' ? undefined : Number(e.target.value))}
-                        />
-                      </FormControl>
-                      <FormMessage />
-                    </FormItem>
-                  )}
-                />
+                {MARGIN_FIELDS.map(field => <DecimalField key={field.name} control={form.control} disabled={isLoading} {...field} />)}
 
                 {/* Computed company multiplier (read-only) */}
                 <div className="space-y-2">

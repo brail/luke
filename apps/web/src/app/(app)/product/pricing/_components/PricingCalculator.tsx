@@ -9,13 +9,14 @@ import {
   classifyMargin,
   formatCompanyMultiplier,
   formatMarginPct,
+  PricingCalculateInputSchema,
   roundMarginPct,
   type PricingMode,
 } from '@luke/core';
 
+import { DecimalInput } from '../../../../../components/DecimalInput';
 import { Badge } from '../../../../../components/ui/badge';
 import { Button } from '../../../../../components/ui/button';
-import { Input } from '../../../../../components/ui/input';
 import { Label } from '../../../../../components/ui/label';
 import { Progress } from '../../../../../components/ui/progress';
 import { trpc } from '../../../../../lib/trpc';
@@ -31,6 +32,12 @@ interface PricingCalculatorProps {
 }
 
 type CalcResult = RouterOutputs['pricing']['calculate'];
+
+const BUTTON_LABEL: Record<PricingMode, string> = {
+  forward: 'Calcola prezzo retail',
+  inverse: 'Calcola prezzo massimo acquisto',
+  margin: 'Calcola margine',
+};
 
 /** What each mode's margin is computed on. */
 const MARGIN_LABEL: Record<PricingMode, string> = {
@@ -70,8 +77,8 @@ function fmt(value: number, currency: string) {
  *   when null the calculator renders a disabled placeholder.
  */
 export function PricingCalculator({ parameterSet }: PricingCalculatorProps) {
-  const [purchasePrice, setPurchasePrice] = useState<string>('');
-  const [retailPrice, setRetailPrice] = useState<string>('');
+  const [purchasePrice, setPurchasePrice] = useState<number | null>(null);
+  const [retailPrice, setRetailPrice] = useState<number | null>(null);
   const [purchaseLocked, setPurchaseLocked] = useState(false);
   const [retailLocked, setRetailLocked] = useState(false);
   const [result, setResult] = useState<CalcResult | null>(null);
@@ -92,61 +99,28 @@ export function PricingCalculator({ parameterSet }: PricingCalculatorProps) {
     setResult(null);
   }
 
-  const resolveMode = (): { mode: PricingMode; valid: boolean } => {
-    const hasPurchase =
-      purchasePrice.trim() !== '' && !isNaN(Number(purchasePrice));
-    const hasRetail = retailPrice.trim() !== '' && !isNaN(Number(retailPrice));
-
-    // If at least one field is locked → value is fixed, calculate margin
-    if (purchaseLocked || retailLocked) {
-      return { mode: 'margin', valid: hasPurchase && hasRetail };
-    }
-    // No lock: auto-detect from direction of entered data
-    if (hasPurchase && !hasRetail) return { mode: 'forward', valid: true };
-    if (hasRetail && !hasPurchase) return { mode: 'inverse', valid: true };
-    if (hasPurchase && hasRetail) return { mode: 'margin', valid: true };
-    return { mode: 'forward', valid: false };
-  };
+  // A locked field is a fixed value: the margin. Otherwise the prices entered say the direction.
+  const mode: PricingMode =
+    purchaseLocked || retailLocked || (purchasePrice !== null && retailPrice !== null)
+      ? 'margin'
+      : retailPrice !== null ? 'inverse' : 'forward';
 
   const handleCalculate = () => {
     if (!parameterSet) {
       toast.error('Seleziona prima un set di parametri');
       return;
     }
-    const { mode, valid } = resolveMode();
-    if (!valid) {
-      toast.error(
-        mode === 'margin'
-          ? 'Inserisci entrambi i prezzi per calcolare il margine'
-          : 'Inserisci almeno un prezzo per calcolare'
-      );
-      return;
-    }
-
-    // Each mode sends the prices it needs; `resolveMode` has checked they are numbers.
-    const scope = {
+    // The schema knows which prices each mode needs, and says which one is missing or not valid.
+    const input = PricingCalculateInputSchema.safeParse({
       parameterSetId: parameterSet.id,
       brandId: parameterSet.brandId,
       seasonId: parameterSet.seasonId,
-    };
-    switch (mode) {
-      case 'forward':
-        calcMutation.mutate({ ...scope, mode, purchasePrice: Number(purchasePrice) });
-        break;
-      case 'inverse':
-        calcMutation.mutate({ ...scope, mode, retailPrice: Number(retailPrice) });
-        break;
-      case 'margin':
-        calcMutation.mutate({ ...scope, mode, purchasePrice: Number(purchasePrice), retailPrice: Number(retailPrice) });
-        break;
-    }
-  };
-
-  const buttonLabel = () => {
-    const { mode } = resolveMode();
-    if (mode === 'forward') return 'Calcola prezzo retail';
-    if (mode === 'inverse') return 'Calcola prezzo massimo acquisto';
-    return 'Calcola margine';
+      mode,
+      purchasePrice,
+      retailPrice,
+    });
+    if (input.success) calcMutation.mutate(input.data);
+    else toast.error(input.error.issues[0].message);
   };
 
   // Classified unrounded, as every margin view does.
@@ -159,11 +133,11 @@ export function PricingCalculator({ parameterSet }: PricingCalculatorProps) {
 
   // Update the computed value in the matching field
   if (result && !calcMutation.isPending) {
-    if (result.mode === 'forward' && retailPrice !== String(result.retailPrice)) {
-      setRetailPrice(String(result.retailPrice));
+    if (result.mode === 'forward' && retailPrice !== result.retailPrice) {
+      setRetailPrice(result.retailPrice);
     }
-    if (result.mode === 'inverse' && purchasePrice !== String(result.purchasePrice)) {
-      setPurchasePrice(String(result.purchasePrice));
+    if (result.mode === 'inverse' && purchasePrice !== result.purchasePrice) {
+      setPurchasePrice(result.purchasePrice);
     }
   }
 
@@ -181,17 +155,14 @@ export function PricingCalculator({ parameterSet }: PricingCalculatorProps) {
             )}
           </Label>
           <div className="flex gap-2">
-            <Input
+            <DecimalInput
               id="purchase-price"
-              type="number"
-              step="0.10"
-              min="0"
               placeholder="0.00"
               value={purchasePrice}
-              onChange={e => {
-                setPurchasePrice(e.target.value);
+              onValueChange={value => {
+                setPurchasePrice(value);
                 // If there is already a result and retail is not locked, clear it to start fresh
-                if (result && !retailLocked) setRetailPrice('');
+                if (result && !retailLocked) setRetailPrice(null);
                 setResult(null);
               }}
               disabled={purchaseLocked}
@@ -201,11 +172,7 @@ export function PricingCalculator({ parameterSet }: PricingCalculatorProps) {
               variant="outline"
               size="icon"
               onClick={() => {
-                if (
-                  !purchaseLocked &&
-                  (!purchasePrice || isNaN(Number(purchasePrice)))
-                )
-                  return;
+                if (!purchaseLocked && !purchasePrice) return;
                 setPurchaseLocked(l => !l);
               }}
               title={purchaseLocked ? 'Sblocca' : 'Blocca'}
@@ -229,17 +196,14 @@ export function PricingCalculator({ parameterSet }: PricingCalculatorProps) {
             )}
           </Label>
           <div className="flex gap-2">
-            <Input
+            <DecimalInput
               id="retail-price"
-              type="number"
-              step="5.00"
-              min="0"
               placeholder="0.00"
               value={retailPrice}
-              onChange={e => {
-                setRetailPrice(e.target.value);
+              onValueChange={value => {
+                setRetailPrice(value);
                 // If there is already a result and purchase is not locked, clear it to start fresh
-                if (result && !purchaseLocked) setPurchasePrice('');
+                if (result && !purchaseLocked) setPurchasePrice(null);
                 setResult(null);
               }}
               disabled={retailLocked}
@@ -249,11 +213,7 @@ export function PricingCalculator({ parameterSet }: PricingCalculatorProps) {
               variant="outline"
               size="icon"
               onClick={() => {
-                if (
-                  !retailLocked &&
-                  (!retailPrice || isNaN(Number(retailPrice)))
-                )
-                  return;
+                if (!retailLocked && !retailPrice) return;
                 setRetailLocked(l => !l);
               }}
               title={retailLocked ? 'Sblocca' : 'Blocca'}
@@ -273,7 +233,7 @@ export function PricingCalculator({ parameterSet }: PricingCalculatorProps) {
         disabled={calcMutation.isPending || !parameterSet}
         className="w-full sm:w-auto"
       >
-        {calcMutation.isPending ? 'Calcolo in corso...' : buttonLabel()}
+        {calcMutation.isPending ? 'Calcolo in corso...' : BUTTON_LABEL[mode]}
       </Button>
 
       {/* Margin indicator */}

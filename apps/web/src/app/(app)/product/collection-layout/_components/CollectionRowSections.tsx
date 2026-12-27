@@ -45,7 +45,7 @@ import { Textarea } from '../../../../../components/ui/textarea';
 import { useCatalog } from '../../../../../hooks/useCatalog';
 import { ROW_CATALOG_TYPE, type RowCatalogField, withHeldOption } from '../../../../../lib/catalogOptions';
 import { cn } from '../../../../../lib/utils';
-import { MARGIN_STATUS_TEXT_CLASS } from '../../_shared/pricingCalc';
+import { isRefusedPrice, MARGIN_STATUS_TEXT_CLASS } from '../../_shared/pricingCalc';
 import { usePhaseCatalog } from '../_hooks/usePhaseCatalog';
 
 import { CriticalitySituation } from './CriticalityBadge';
@@ -1032,6 +1032,7 @@ export function PricingFooterSection({
                               className={cn('w-[88px]', sellSym && 'pl-5')} // 88px: price input width tuned for currency values; no exact scale match
                               placeholder="0.00"
                               value={q.retailPrice}
+                              aria-invalid={isRefusedPrice(q.retailPrice)}
                               onValueChange={v => onUpdateField(q.id, 'retailPrice', v)}
                               onKeyDown={handleQuotationEnter}
                               disabled={!canUpdate || !q.pricingParameterSetId}
@@ -1052,6 +1053,7 @@ export function PricingFooterSection({
                               className={cn('w-[88px]', buySym && 'pl-5')} // 88px: price input width tuned for currency values; no exact scale match
                               placeholder="0.00"
                               value={q.supplierQuotation}
+                              aria-invalid={isRefusedPrice(q.supplierQuotation)}
                               onValueChange={v => onUpdateField(q.id, 'supplierQuotation', v)}
                               onKeyDown={handleQuotationEnter}
                               disabled={!canUpdate || !q.pricingParameterSetId}

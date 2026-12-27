@@ -1,5 +1,7 @@
 import { z } from 'zod';
 
+import { OptionalPriceSchema } from './pricing.js';
+
 /** Allowed gender values for merchandising plan rows. Superset of `COLLECTION_GENDER` (adds UNISEX, KID). */
 export const MERCHANDISING_GENDER = ['MAN', 'WOMAN', 'UNISEX', 'KID'] as const;
 export type MerchandisingGender = (typeof MERCHANDISING_GENDER)[number];
@@ -56,13 +58,13 @@ export const MerchandisingPlanRowInputSchema = z.object({
   designer: z.string().optional().nullable(),
   // Optional — pricing
   pricingParameterSetId: z.uuid().optional().nullable(),
-  targetFobPrice: z.number().positive().optional().nullable(),
-  firstOfferPrice: z.number().positive().optional().nullable(),
-  finalOfferPrice: z.number().positive().optional().nullable(),
-  retailTargetIt: z.number().positive().optional().nullable(),
-  wholesaleIt: z.number().positive().optional().nullable(),
-  retailTargetEu: z.number().positive().optional().nullable(),
-  wholesaleEu: z.number().positive().optional().nullable(),
+  targetFobPrice: OptionalPriceSchema,
+  firstOfferPrice: OptionalPriceSchema,
+  finalOfferPrice: OptionalPriceSchema,
+  retailTargetIt: OptionalPriceSchema,
+  wholesaleIt: OptionalPriceSchema,
+  retailTargetEu: OptionalPriceSchema,
+  wholesaleEu: OptionalPriceSchema,
   // Optional — notes & assignment
   pricingNotes: z.string().optional().nullable(),
   generalNotes: z.string().optional().nullable(),

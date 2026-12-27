@@ -7,12 +7,11 @@ import { Input } from './ui/input';
 /** Digits with an optional decimal part, `.` or `,` as the separator. */
 const DECIMAL = /^(\d+([.,]\d*)?|[.,]\d+)$/;
 
-/** The positive number `text` spells, or `null` (empty, zero, negative, not a number). */
-function parsePositive(text: string): number | null {
+/** The number `text` spells: `null` when it is empty, `NaN` when it is not a decimal without a sign. */
+function parseDecimal(text: string): number | null {
   const trimmed = text.trim();
-  if (!DECIMAL.test(trimmed)) return null;
-  const value = Number(trimmed.replace(',', '.'));
-  return value > 0 ? value : null;
+  if (trimmed === '') return null;
+  return DECIMAL.test(trimmed) ? Number(trimmed.replace(',', '.')) : NaN;
 }
 
 type DecimalInputProps = Omit<ComponentProps<typeof Input>, 'value' | 'onChange' | 'type' | 'inputMode'> & {
@@ -21,17 +20,19 @@ type DecimalInputProps = Omit<ComponentProps<typeof Input>, 'value' | 'onChange'
 };
 
 /**
- * A field for a positive amount. While it is edited it shows what was typed — the "0" of "0.80"
- * included — as long as that text spells `value`, and hands `onValueChange` the positive number it
- * spells, or `null`; text that is not a number is never handed on, so it cannot clear a value. Any
- * other time it shows `value`, a value set from outside included. A field that parsed every
- * keystroke into a number emptied itself on that "0" (#111). Accepts `.` and `,` as the separator.
+ * A field for a decimal, with `.` or `,` as the separator. A whole number takes
+ * `<Input type="number">`, which in an English browser drops the comma of "0,80" and reads 80 (#356).
+ *
+ * It hands `onValueChange` the number typed, `null` only when it is empty, and `NaN` for a text that
+ * is not a number: the caller refuses it, and a 0 where it must, so that neither passes for an empty
+ * field. While it is edited it shows what was typed as long as that text spells `value`, so "0.", ","
+ * and a value set from outside all show as they are (#111); a text that is no number stays after it.
  */
-export function DecimalInput({ value, onValueChange, onFocus, onBlur, 'aria-invalid': ariaInvalid, ...props }: DecimalInputProps) {
+export function DecimalInput({ value, onValueChange, onBlur, 'aria-invalid': ariaInvalid, ...props }: DecimalInputProps) {
   const [draft, setDraft] = useState<string | null>(null);
   const current = value ?? null;
-  const shown = draft !== null && parsePositive(draft) === current ? draft : current === null ? '' : String(current);
-  const noValue = shown.trim() !== '' && parsePositive(shown) === null;
+  const stored = current === null || Number.isNaN(current) ? '' : String(current);
+  const shown = draft !== null && Object.is(parseDecimal(draft), current) ? draft : stored;
 
   return (
     <Input
@@ -39,19 +40,13 @@ export function DecimalInput({ value, onValueChange, onFocus, onBlur, 'aria-inva
       type="text"
       inputMode="decimal"
       value={shown}
-      aria-invalid={noValue || ariaInvalid === true || ariaInvalid === 'true'}
-      onFocus={e => {
-        setDraft(shown);
-        onFocus?.(e);
-      }}
+      aria-invalid={Number.isNaN(current) || (ariaInvalid ?? false)}
       onChange={e => {
-        const text = e.target.value;
-        setDraft(text);
-        const trimmed = text.trim();
-        if (trimmed === '' || DECIMAL.test(trimmed)) onValueChange(parsePositive(trimmed));
+        setDraft(e.target.value);
+        onValueChange(parseDecimal(e.target.value));
       }}
       onBlur={e => {
-        setDraft(null);
+        if (!Number.isNaN(current)) setDraft(null);
         onBlur?.(e);
       }}
     />

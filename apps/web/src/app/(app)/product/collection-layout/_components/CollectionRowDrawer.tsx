@@ -30,6 +30,7 @@ import { triggerDownload } from '../../../../../lib/download';
 import { trpc } from '../../../../../lib/trpc';
 import { getTrpcErrorMessage } from '../../../../../lib/trpcErrorMessages';
 import { uuidV4 } from '../../../../../lib/uuid';
+import { isRefusedPrice } from '../../_shared/pricingCalc';
 
 import { ChangePhaseDialog } from './ChangePhaseDialog';
 import { ChangePlanningGroupDialog } from './ChangePlanningGroupDialog';
@@ -291,6 +292,11 @@ export function CollectionRowDrawer({
   };
 
   const saveRow = (nextRowId?: string) => form.handleSubmit(data => {
+    // Outside the form's schema: a refused price is said here, never saved as an empty one.
+    if (quotations.some(q => isRefusedPrice(q.retailPrice) || isRefusedPrice(q.supplierQuotation))) {
+      toast.error('I prezzi delle quotazioni devono essere numeri maggiori di zero');
+      return;
+    }
     const payload: CollectionLayoutRowInput = {
       ...data,
       quotations: quotations.map(q => ({

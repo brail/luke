@@ -397,6 +397,11 @@ export default [
       '@next/next/no-img-element': 'error',
       // An effect lists what it reads; what it only needs the latest value of goes in `useEffectEvent`.
       'react-hooks/exhaustive-deps': 'error',
+      // A number input drops the comma of a decimal in an English browser: "0,80" is read as 80 (#356).
+      'no-restricted-syntax': ['error', {
+        selector: 'JSXOpeningElement:has(JSXAttribute[name.name="type"][value.value="number"]) > JSXAttribute[name.name="step"]:has(Literal[raw=/[.]|any/])',
+        message: 'A decimal field is a `DecimalInput` (components/DecimalInput.tsx); `type="number"` is for whole numbers.',
+      }],
     },
   },
   {

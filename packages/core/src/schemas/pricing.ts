@@ -98,6 +98,9 @@ const PricingCalculateScope = {
   brandId: z.uuid('Brand ID non valido'),
   seasonId: z.uuid('Season ID non valido'),
 };
+/** An optional price of a row or a quotation: empty or above zero. */
+export const OptionalPriceSchema = z.number({ error: 'Inserisci un prezzo maggiore di zero' }).positive().optional().nullable();
+
 const PurchasePriceSchema = z.number({ error: 'Inserisci il prezzo acquisto' }).positive();
 const RetailPriceSchema = z.number({ error: 'Inserisci il prezzo retail' }).positive();
 

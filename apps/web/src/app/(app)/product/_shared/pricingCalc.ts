@@ -4,6 +4,7 @@ import type { RouterOutputs } from '@luke/api';
 import {
   boundedWeightedMean,
   DEFAULT_OPTIMAL_MARGIN,
+  OptionalPriceSchema,
   retailMargin,
   rowMargin,
   skuWeightedAverage,
@@ -175,3 +176,6 @@ export function groupRowsByVendor<T extends { vendor?: VendorLike | null }>(
 /** Shared sentinel for "no pricePositioning assigned" — used by both the retail-price
  * distribution chart and the positioning×margin crosstab so the two stay in sync. */
 export const UNASSIGNED_POSITIONING_KEY = '__unassigned_positioning__';
+
+/** A price that was typed and is none: 0, or a text that is no number (`NaN`). An empty one is not refused. */
+export const isRefusedPrice = (price: number | null) => !OptionalPriceSchema.safeParse(price).success;

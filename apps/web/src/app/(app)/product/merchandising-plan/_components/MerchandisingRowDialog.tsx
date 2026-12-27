@@ -3,7 +3,7 @@
 import { zodResolver } from '@hookform/resolvers/zod';
 import { Trash2 } from 'lucide-react';
 import { useEffect , useState } from 'react';
-import { useForm, type FieldPath } from 'react-hook-form';
+import { useForm } from 'react-hook-form';
 import { z } from 'zod';
 
 import type { RouterOutputs } from '@luke/api';
@@ -18,6 +18,7 @@ import {
 } from '@luke/core';
 
 import { ConfirmDialog } from '../../../../../components/ConfirmDialog';
+import { DecimalInput } from '../../../../../components/DecimalInput';
 import { Button } from '../../../../../components/ui/button';
 import {
   Dialog,
@@ -433,23 +434,12 @@ export function MerchandisingRowDialog({
                     <FormField
                       key={name}
                       control={form.control}
-                      name={name as FieldPath<FormValues>}
+                      name={name}
                       render={({ field }) => (
                         <FormItem>
                           <FormLabel>{label}</FormLabel>
                           <FormControl>
-                            <Input
-                              type="number"
-                              step="0.01"
-                              min="0"
-                              value={field.value ?? ''}
-                              onChange={e =>
-                                field.onChange(
-                                  e.target.value === '' ? null : Number(e.target.value)
-                                )
-                              }
-                              disabled={!canUpdate}
-                            />
+                            <DecimalInput {...field} onValueChange={field.onChange} disabled={!canUpdate} />
                           </FormControl>
                           <FormMessage />
                         </FormItem>

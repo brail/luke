@@ -1,6 +1,7 @@
 import { z } from 'zod';
 
 import { boundedArray, INPUT_LIST_MAX } from './pagination.js';
+import { OptionalPriceSchema } from './pricing.js';
 import { MandatoryReasonSchema } from './reason.js';
 
 /**
@@ -136,7 +137,7 @@ export const CollectionLayoutRowInputSchema = z.object({
   colorNotes: z.string().optional().nullable(),
   toolingNotes: z.string().optional().nullable(),
   // Optional — pricing
-  toolingQuotation: z.number().positive().optional().nullable(),
+  toolingQuotation: OptionalPriceSchema,
   // Optional — sub-flows buffered in the drawer, committed atomically with the row save
   quotations: boundedArray(z.lazy(() => CollectionRowQuotationDraftSchema), INPUT_LIST_MAX.quotations).optional(),
   // Transient, never persisted to a column — only to enrich the audit log when phaseId really changes
@@ -182,8 +183,8 @@ export const CollectionRowSetCompletedInputSchema = z.object({
 export const CollectionRowQuotationDraftSchema = z.object({
   id: z.uuid().optional(),
   pricingParameterSetId: z.string().optional().nullable(),
-  retailPrice: z.number().positive().optional().nullable(),
-  supplierQuotation: z.number().positive().optional().nullable(),
+  retailPrice: OptionalPriceSchema,
+  supplierQuotation: OptionalPriceSchema,
   notes: z.string().optional().nullable(),
   sku: z.number().int().min(1).optional().nullable(),
 });

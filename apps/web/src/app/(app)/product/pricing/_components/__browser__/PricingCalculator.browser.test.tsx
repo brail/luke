@@ -1,4 +1,5 @@
 import { beforeEach, expect, test, vi } from 'vitest';
+import { userEvent } from 'vitest/browser';
 import { render } from 'vitest-browser-react';
 
 import type { RouterOutputs } from '@luke/api';
@@ -17,6 +18,7 @@ type ParameterSet = RouterOutputs['pricing']['parameterSets']['list'][number];
 
 const h = vi.hoisted(() => ({
   mutate: vi.fn(),
+  toastError: vi.fn(),
   // What the next calculation returns; set by each test.
   result: null as unknown,
   /** Holds the answers back until the test calls them. */
@@ -46,7 +48,7 @@ vi.mock('../../../../../../lib/trpc', () => ({
   },
 }));
 
-vi.mock('sonner', () => ({ toast: { error: vi.fn() } }));
+vi.mock('sonner', () => ({ toast: { error: h.toastError } }));
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -145,7 +147,7 @@ test('inverse mode shows each step beside its own label, in its own currency', a
   const screen = await calculate(INVERSE, { retail: '129.9' });
 
   expect(h.mutate).toHaveBeenCalledWith(expect.objectContaining({ mode: 'inverse', retailPrice: 129.9 }));
-  await expect.element(screen.getByLabelText(/^Prezzo acquisto/)).toHaveValue(20.1);
+  await expect.element(screen.getByLabelText(/^Prezzo acquisto/)).toHaveValue('20.1');
   expect(detail(screen, 'Prezzo retail')).toBe(money(129.9, 'EUR'));
   expect(detail(screen, '÷ Molt. retail → Wholesale')).toBe(money(52.38, 'EUR'));
   expect(detail(screen, '÷ Molt. aziendale → Landed')).toBe(money(25.18, 'EUR'));
@@ -181,10 +183,42 @@ test('forward mode names the exact company multiplier it applied, to four decima
     { purchase: '20.1' }
   );
 
-  await expect.element(screen.getByLabelText(/^Prezzo retail/)).toHaveValue(129.9);
+  await expect.element(screen.getByLabelText(/^Prezzo retail/)).toHaveValue('129.9');
   expect(detail(screen, '× Molt. aziendale (×2.0833)')).toBe(money(52.38, 'EUR'));
   expect(detail(screen, 'Landed cost (in EUR)')).toBe(money(25.14, 'EUR'));
   expect(detail(screen, 'Margine reale sul retail arrotondato')).toBe('52.0%');
+});
+
+test('prices are sent as typed, with a comma or a point', async () => {
+  h.late = [];
+  const screen = await render(<PricingCalculator parameterSet={SET} />);
+  await userEvent.type(screen.getByLabelText(/^Prezzo acquisto/), '0,80');
+  await userEvent.type(screen.getByLabelText(/^Prezzo retail/), '1.5');
+  await screen.getByRole('button', { name: 'Calcola margine' }).click();
+
+  expect(h.mutate).toHaveBeenCalledWith(expect.objectContaining({ mode: 'margin', purchasePrice: 0.8, retailPrice: 1.5 }));
+});
+
+test.each(['0', '-3'])('a price of "%s" is refused, and the other one does not change the calculation', async typed => {
+  const screen = await render(<PricingCalculator parameterSet={SET} />);
+  await screen.getByLabelText(/^Prezzo retail/).fill('129.9');
+  await screen.getByLabelText(/^Prezzo acquisto/).fill(typed);
+  await screen.getByRole('button', { name: 'Calcola margine' }).click();
+
+  expect(h.toastError).toHaveBeenCalledWith('Inserisci il prezzo acquisto');
+  expect(h.mutate).not.toHaveBeenCalled();
+});
+
+test('a lock needs a price, and keeps it from being edited', async () => {
+  const screen = await render(<PricingCalculator parameterSet={SET} />);
+  const purchase = screen.getByLabelText(/^Prezzo acquisto/);
+  const lock = screen.getByRole('button', { name: 'Blocca' }).first();
+  await lock.click();
+  await expect.element(purchase).toBeEnabled();
+
+  await purchase.fill('20.1');
+  await lock.click();
+  await expect.element(purchase).toBeDisabled();
 });
 
 const OTHER: ParameterSet = { ...SET, id: '00000000-0000-4000-8000-000000000009', name: 'ITALIA' };
