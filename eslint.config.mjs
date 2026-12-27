@@ -147,10 +147,12 @@ try {
  *   second in a file that had one — is not suppressed and fails;
  * - the warnings stay visible on every run, capped by `--max-warnings` in
  *   `apps/web`'s lint script, so they cannot quietly grow.
- * Every rule the preset ships still runs at the severity it ships with, so any
+ * Every rule the preset ships still runs at the severity it ships with, or at
+ * error once its warnings are paid down to zero (the block after these), so any
  * rule with no debt today — `rules-of-hooks` and the erroring `@next/next`
  * rules among them — already blocks on its first violation. The path to full
- * enforcement is `--prune-suppressions` and a smaller number, not a config edit.
+ * enforcement is `--prune-suppressions` and a smaller number; the only config
+ * edit is to raise a paid-down warning to error.
  */
 const webFrameworkBlocks = ['next', 'next/core-web-vitals'].map((entryName) => {
   const entry = nextCoreWebVitals.find((candidate) => candidate.name === entryName);
@@ -396,6 +398,14 @@ const PRISMA_CLIENT_RESTRICTION = {
 export default [
   js.configs.recommended,
   ...webFrameworkBlocks,
+  {
+    // The preset's warnings paid down to zero, raised to error.
+    files: WEB_FILES,
+    rules: {
+      // Read a form value in render with `useWatch`, not `form.watch()`.
+      'react-hooks/incompatible-library': 'error',
+    },
+  },
   {
     // Every workspace TypeScript file, plus the JavaScript forms of the web
     // surface; the runtime lists below classify globals within this surface

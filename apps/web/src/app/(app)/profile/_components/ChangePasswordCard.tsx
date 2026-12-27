@@ -3,7 +3,7 @@
 import { zodResolver } from '@hookform/resolvers/zod';
 import { LoaderCircle, Eye, EyeOff } from 'lucide-react';
 import React, { useState } from 'react';
-import { useForm } from 'react-hook-form';
+import { useForm, useWatch } from 'react-hook-form';
 import { toast } from 'sonner';
 
 import { ChangePasswordSchema, type ChangePasswordInput } from '@luke/core';
@@ -48,12 +48,12 @@ export function ChangePasswordCard({
 
   // Form setup with Zod validation
   const {
+    control,
     register,
     handleSubmit,
     formState: { errors, isSubmitting },
     reset,
     setError,
-    watch,
   } = useForm<ChangePasswordInput>({
     resolver: zodResolver(ChangePasswordSchema),
   });
@@ -61,8 +61,8 @@ export function ChangePasswordCard({
   const policy = usePasswordPolicy();
 
   // Watched for live policy validation
-  const newPassword = watch('newPassword', '');
-  const confirmPassword = watch('confirmNewPassword', '');
+  const newPassword = useWatch({ control, name: 'newPassword', defaultValue: '' });
+  const confirmPassword = useWatch({ control, name: 'confirmNewPassword', defaultValue: '' });
 
   // Password change mutation
   const changePasswordMutation = trpc.me.changePassword.useMutation({

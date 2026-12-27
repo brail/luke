@@ -4,7 +4,7 @@ import { zodResolver } from '@hookform/resolvers/zod';
 import { ChevronLeft, ChevronRight, Download, FileText } from 'lucide-react';
 import { useSession } from 'next-auth/react';
 import React, { useMemo, useState } from 'react';
-import { useForm } from 'react-hook-form';
+import { useForm, useWatch } from 'react-hook-form';
 import { toast } from 'sonner';
 
 import {
@@ -184,8 +184,9 @@ export function CollectionRowDrawer({
     applyPictureRemoval,
   } = useRowDrawerForm({ form, open, mode, row, resolvedGroupId, resolvedGender, defaultPlanningGroupId });
 
-  const currentVendorId = form.watch('vendorId');
-  const currentPhaseId = form.watch('phaseId');
+  const currentVendorId = useWatch({ control: form.control, name: 'vendorId' });
+  const currentPhaseId = useWatch({ control: form.control, name: 'phaseId' });
+  const currentPlanningGroupId = useWatch({ control: form.control, name: 'planningGroupId' });
   const enabledParameterSetIds = useMemo(
     () => enabledParameterSetIdsFor(currentVendorId, [pickedVendor, row?.vendor]),
     [currentVendorId, pickedVendor, row?.vendor]
@@ -552,7 +553,7 @@ export function CollectionRowDrawer({
           if (note) setPhaseChangeNote(note);
         }}
         currentPhaseId={currentPhaseId ?? null}
-        currentPlanningGroupId={form.watch('planningGroupId')}
+        currentPlanningGroupId={currentPlanningGroupId}
         saved={{ rowId: row.id, phaseId: row.phaseId, planningGroupId: row.planningGroupId }}
       />
     )}

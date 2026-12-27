@@ -2,7 +2,7 @@
 
 import { zodResolver } from '@hookform/resolvers/zod';
 import React, { useEffect, useState } from 'react';
-import { useForm } from 'react-hook-form';
+import { useForm, useWatch } from 'react-hook-form';
 import { toast } from 'sonner';
 
 import { APP_CONFIG_DEFAULTS, mailSmtpConfigSchema, type MailSmtpConfigInput } from '@luke/core';
@@ -62,6 +62,9 @@ export default function MailPage() {
       baseUrl: process.env.NEXT_PUBLIC_FRONTEND_URL || '',
     },
   });
+
+  const host = useWatch({ control: form.control, name: 'host' });
+  const from = useWatch({ control: form.control, name: 'from' });
 
   // Load the existing configuration
   // The SMTP keys by prefix (the first page of all configs would miss them once there are more than
@@ -440,10 +443,10 @@ export default function MailPage() {
                 type="email"
                 value={testEmail}
                 onChange={e => setTestEmail(e.target.value)}
-                placeholder={form.watch('from') || 'Destinatario email di test'}
+                placeholder={from || 'Destinatario email di test'}
                 disabled={
                   testMailMutation.isPending ||
-                  !form.watch('host') ||
+                  !host ||
                   !canUpdate
                 }
               />
@@ -452,7 +455,7 @@ export default function MailPage() {
               onTest={handleTestMail}
               isTesting={testMailMutation.isPending}
               disabled={
-                testMailMutation.isPending || !form.watch('host') || !canUpdate
+                testMailMutation.isPending || !host || !canUpdate
               }
             />
           </div>
@@ -461,7 +464,7 @@ export default function MailPage() {
             Se lasciato vuoto, l&apos;email di test verrà inviata
             all&apos;indirizzo mittente configurato (
             <code className="rounded bg-muted px-1 py-0.5">
-              {form.watch('from') || '(non configurato)'}
+              {from || '(non configurato)'}
             </code>
             )
           </p>

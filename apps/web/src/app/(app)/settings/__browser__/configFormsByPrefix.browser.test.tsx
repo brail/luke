@@ -25,10 +25,13 @@ vi.mock('../../../../lib/trpc', () => {
     smtp: page([
       { key: 'smtp.host', valuePreview: 'smtp.example.test' },
       { key: 'smtp.port', valuePreview: '2525' },
+      { key: 'smtp.from', valuePreview: 'luke@example.test' },
     ]),
     'integrations.nav': page([
       { key: 'integrations.nav.host', valuePreview: 'nav.example.test' },
       { key: 'integrations.nav.port', valuePreview: '1533' },
+      { key: 'integrations.nav.database', valuePreview: 'NAVDB' },
+      { key: 'integrations.nav.company', valuePreview: 'ACME' },
     ]),
     // Without a prefix, the first page holds 100 other rows, as on an install with many keys.
     '': page(Array.from({ length: 100 }, (_, i) => ({ key: `app.other${i}`, valuePreview: 'x' }))),
@@ -102,4 +105,44 @@ test('the mail form is not offered when the base URL cannot be read', async () =
 
   await expect.element(screen.getByText('Errore nel caricamento')).toBeVisible();
   expect(screen.getByLabelText(/^Host SMTP/).elements()).toHaveLength(0);
+});
+
+// The test card sits outside the form and reads its values: the loaded ones, the typed ones, and the
+// loaded ones again after `Reset`.
+test('the mail test card follows the sender and the host of the form', async () => {
+  const screen = await render(<MailPage />);
+  const recipient = screen.getByLabelText('Email Destinatario (opzionale)');
+  const testButton = screen.getByRole('button', { name: 'Test Connessione' });
+
+  await expect.element(recipient).toHaveAttribute('placeholder', 'luke@example.test');
+  await expect.element(testButton).toBeEnabled();
+
+  await screen.getByLabelText(/^Host SMTP/).clear();
+  await screen.getByLabelText(/^Indirizzo Mittente /).fill('new@example.test');
+  await expect.element(recipient).toBeDisabled();
+  await expect.element(testButton).toBeDisabled();
+  await expect.element(screen.getByText('new@example.test', { exact: true })).toBeVisible();
+
+  await screen.getByRole('button', { name: 'Reset' }).click();
+  await expect.element(testButton).toBeEnabled();
+  await expect.element(recipient).toHaveAttribute('placeholder', 'luke@example.test');
+});
+
+test('the NAV test card follows the host, database and company of the form', async () => {
+  const screen = await render(<NavSettingsPage />);
+  const testButton = screen.getByRole('button', { name: 'Test Connessione' });
+
+  await expect.element(screen.getByText('[ACME$Vendor]')).toBeVisible();
+  await expect.element(screen.getByText('NAVDB', { exact: true })).toBeVisible();
+
+  await screen.getByLabelText(/^Host/).clear();
+  await screen.getByLabelText(/^Company/).clear();
+  await screen.getByLabelText(/^Database/).fill('OTHERDB');
+  await expect.element(testButton).toBeDisabled();
+  await expect.element(screen.getByText('[COMPANY$Vendor]')).toBeVisible();
+  await expect.element(screen.getByText('OTHERDB', { exact: true })).toBeVisible();
+
+  await screen.getByRole('button', { name: 'Reset' }).click();
+  await expect.element(testButton).toBeEnabled();
+  await expect.element(screen.getByText('[ACME$Vendor]')).toBeVisible();
 });

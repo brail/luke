@@ -2,7 +2,7 @@
 
 import { zodResolver } from '@hookform/resolvers/zod';
 import React, { useEffect, useState } from 'react';
-import { useForm } from 'react-hook-form';
+import { useForm, useWatch } from 'react-hook-form';
 import { toast } from 'sonner';
 
 import { APP_CONFIG_DEFAULTS, navConfigSchema, type NavConfigInput } from '@luke/core';
@@ -52,6 +52,10 @@ export default function NavSettingsPage() {
       syncEnabled: false,
     },
   });
+
+  const host = useWatch({ control: form.control, name: 'host' });
+  const database = useWatch({ control: form.control, name: 'database' });
+  const company = useWatch({ control: form.control, name: 'company' });
 
   // By prefix: the first page of all configs would miss these keys once there are more than 100 rows.
   const { data: existingConfigs, isPending, error, refetch } = trpc.config.list.useQuery({
@@ -343,15 +347,15 @@ export default function NavSettingsPage() {
             onTest={handleTestConnection}
             isTesting={testConnectionMutation.isPending}
             disabled={
-              testConnectionMutation.isPending || !form.watch('host') || !canUpdate
+              testConnectionMutation.isPending || !host || !canUpdate
             }
           />
           <p className="text-sm text-muted-foreground">
             Il test apre una connessione reale a SQL Server e verifica: credenziali, database{' '}
-            <code className="rounded bg-muted px-1 py-0.5">{form.watch('database') || '…'}</code>{' '}
+            <code className="rounded bg-muted px-1 py-0.5">{database || '…'}</code>{' '}
             e tabella{' '}
             <code className="rounded bg-muted px-1 py-0.5">
-              {form.watch('company') ? `[${form.watch('company')}$Vendor]` : '[COMPANY$Vendor]'}
+              {company ? `[${company}$Vendor]` : '[COMPANY$Vendor]'}
             </code>
             . Salva la configurazione prima di testare.
           </p>

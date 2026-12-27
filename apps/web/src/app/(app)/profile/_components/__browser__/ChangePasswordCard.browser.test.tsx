@@ -13,14 +13,15 @@ import { ChangePasswordCard } from '../ChangePasswordCard';
  * the global sign-out (ADR-052).
  */
 
-const h = vi.hoisted((): { onError?: (error: unknown) => void } => ({}));
+const h = vi.hoisted((): { onError?: (error: unknown) => void; onSuccess?: () => void } => ({}));
 
 vi.mock('../../../../../lib/trpc', () => ({
   trpc: {
     me: {
       changePassword: {
-        useMutation: (options: { onError: (error: unknown) => void }) => {
+        useMutation: (options: { onError: (error: unknown) => void; onSuccess: () => void }) => {
           h.onError = options.onError;
+          h.onSuccess = options.onSuccess;
           return { mutate: vi.fn(), isPending: false };
         },
       },
@@ -28,8 +29,12 @@ vi.mock('../../../../../lib/trpc', () => ({
   },
 }));
 vi.mock('../../../../../hooks/usePasswordValidation', () => ({ usePasswordPolicy: () => undefined }));
-vi.mock('../../../../../components/PasswordValidationIndicators', () => ({ PasswordValidationIndicators: () => null }));
-vi.mock('next-auth/react', () => ({ signOut: vi.fn() }));
+vi.mock('../../../../../components/PasswordValidationIndicators', () => ({
+  PasswordValidationIndicators: ({ password, confirmPassword }: { password: string; confirmPassword: string }) => (
+    <output>{`[${password}] [${confirmPassword}]`}</output>
+  ),
+}));
+vi.mock('next-auth/react', () => ({ signOut: vi.fn(() => Promise.resolve()) }));
 vi.mock('sonner', () => ({ toast: { error: vi.fn(), success: vi.fn() } }));
 
 afterEach(() => {
@@ -63,4 +68,17 @@ test('an ended session shows nothing here: the global handler signs out', async 
   );
 
   expect(toast.error).not.toHaveBeenCalled();
+});
+
+test('the policy checklist follows both passwords, and empties once the change succeeds', async () => {
+  const screen = await render(<ChangePasswordCard alsoLdap={false} />);
+  const checklist = screen.getByRole('status');
+  await expect.element(checklist).toHaveTextContent('[] []');
+
+  await screen.getByLabelText('Nuova Password', { exact: true }).fill('first');
+  await screen.getByLabelText('Conferma Nuova Password').fill('second');
+  await expect.element(checklist).toHaveTextContent('[first] [second]');
+
+  h.onSuccess?.();
+  await expect.element(checklist).toHaveTextContent('[] []');
 });

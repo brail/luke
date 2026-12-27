@@ -2,7 +2,7 @@
 
 import { zodResolver } from '@hookform/resolvers/zod';
 import { useEffect } from 'react';
-import { useForm } from 'react-hook-form';
+import { useForm, useWatch } from 'react-hook-form';
 import { toast } from 'sonner';
 import { z } from 'zod';
 
@@ -75,7 +75,7 @@ export function FeedbackDialog({ open, onOpenChange }: FeedbackDialogProps) {
   // The dialog stays mounted, so each opening is a new action.
   const { submit: submitReport } = useIdempotentAction(submit, { open });
 
-  const type = form.watch('type');
+  const type = useWatch({ control: form.control, name: 'type' });
 
   // The dialog stays mounted for the lifetime of the sidebar, so without this reset a report
   // abandoned halfway is still in the fields the next time it opens.

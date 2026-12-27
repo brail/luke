@@ -4,7 +4,7 @@ import { zodResolver } from '@hookform/resolvers/zod';
 import { Upload } from 'lucide-react';
 import { useSession } from 'next-auth/react';
 import { useEffect, useState } from 'react';
-import { useForm } from 'react-hook-form';
+import { useForm, useWatch } from 'react-hook-form';
 import { toast } from 'sonner';
 import { z } from 'zod';
 
@@ -65,9 +65,6 @@ export function BackupImportDialog({ open, onOpenChange, onImported }: BackupImp
   const { data: session } = useSession();
   const [isUploading, setIsUploading] = useState(false);
   const [uploadProgress, setUploadProgress] = useState(0);
-  // Shown in the dialog, not in a toast: the form stays open after a failure, and a toast that
-  // vanished unread leaves it looking as if the import had silently started over.
-  const [importError, setImportError] = useState<string | null>(null);
 
   const form = useForm<BackupImportFormData>({
     resolver: zodResolver(BackupImportFormSchema),
@@ -76,16 +73,15 @@ export function BackupImportDialog({ open, onOpenChange, onImported }: BackupImp
     defaultValues: { passphrase: '', label: '' },
   });
 
-  const file = form.watch('file');
+  // Shown in the dialog, not in a toast: the form stays open after a failure, and a toast that
+  // vanished unread leaves it looking as if the import had silently started over.
+  const importError = form.formState.errors.root?.message;
+  const file = useWatch({ control: form.control, name: 'file' });
 
   // The dialog stays mounted across open/close, so without this reset it reopens still holding the
   // file and passphrase of the previous import.
   useEffect(() => {
-    if (open) {
-      form.reset({ passphrase: '', label: '' });
-      setUploadProgress(0);
-      setImportError(null);
-    }
+    if (open) form.reset({ passphrase: '', label: '' });
   }, [open, form]);
 
   // Esc and outside-click close through onOpenChange, a path the Cancel button does not take:
@@ -120,12 +116,12 @@ export function BackupImportDialog({ open, onOpenChange, onImported }: BackupImp
         } catch {
           // A reverse proxy's own error page is not JSON.
         }
-        setImportError(message || `Import fallito (${xhr.status})`);
+        form.setError('root', { message: message || `Import fallito (${xhr.status})` });
       }
     });
     xhr.addEventListener('error', () => {
       setIsUploading(false);
-      setImportError('Errore di rete durante l\'import');
+      form.setError('root', { message: 'Errore di rete durante l\'import' });
     });
 
     xhr.open('POST', buildBackupImportUrl());
@@ -134,7 +130,6 @@ export function BackupImportDialog({ open, onOpenChange, onImported }: BackupImp
     }
     setIsUploading(true);
     setUploadProgress(0);
-    setImportError(null);
     xhr.send(formData);
   };
 

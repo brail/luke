@@ -3,7 +3,7 @@
 import { zodResolver } from '@hookform/resolvers/zod';
 import { GripVertical, Pencil, Plus, RotateCcw, Trash2 } from 'lucide-react';
 import { useMemo, useState } from 'react';
-import { useForm } from 'react-hook-form';
+import { useForm, useWatch } from 'react-hook-form';
 import { toast } from 'sonner';
 import { z } from 'zod';
 
@@ -355,7 +355,7 @@ function CatalogItemDialog({
     },
   });
 
-  const selectedCategories = form.watch('iso9001Categories');
+  const selectedCategories = useWatch({ control: form.control, name: 'iso9001Categories' });
 
   const toggleCategory = (cat: Iso9001Category) => {
     const next = selectedCategories.includes(cat)

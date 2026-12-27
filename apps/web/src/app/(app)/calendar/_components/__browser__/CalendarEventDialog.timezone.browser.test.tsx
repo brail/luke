@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, test, vi } from 'vitest';
+import { userEvent } from 'vitest/browser';
 import { render } from 'vitest-browser-react';
 
 import { type CalendarDate } from '@luke/core';
@@ -141,6 +142,32 @@ describe(`event dialog (browser ${ZONE}, profile ${PROFILE})`, () => {
     expect(inputs('date')).toEqual(['2026-03-10', '2026-03-10']);
     await screen.getByRole('checkbox', { name: 'Tutto il giorno' }).click();
     expect([inputs('date'), inputs('time')]).toEqual([['2026-03-10', '2026-03-11'], ['20:00', '00:00']]);
+  });
+
+  test('the move dialog opens on the event\'s range, follows its edits, and starts over when reopened', async () => {
+    const screen = await renderDialog({ ...dialogEvent({ startAt: stored('2026-03-10', '09:00'), endAt: stored('2026-03-10', '10:00') }), dateLocked: true });
+    const open = screen.getByRole('button', { name: 'Sposta con motivazione' });
+    const move = screen.getByRole('dialog', { name: 'Sposta evento (motivato)' });
+    const hours = () => [...move.element().querySelectorAll<HTMLInputElement>('input[type="time"]')].map(i => i.value);
+
+    await open.click();
+    await expect.element(move).toBeVisible();
+    expect(hours()).toEqual(['09:00', '10:00']);
+
+    // Moving the start carries the untouched end along.
+    const start = move.element().querySelector<HTMLInputElement>('input[type="time"]');
+    if (!start) throw new Error('no start time');
+    await userEvent.fill(start, '11:00');
+    await expect.poll(hours).toEqual(['11:00', '12:00']);
+
+    await move.getByRole('checkbox', { name: 'Tutto il giorno' }).click();
+    await expect.poll(hours).toEqual([]);
+    expect(move.getByText(`Orari in ${PROFILE}`).elements()).toHaveLength(0);
+
+    await move.getByRole('button', { name: 'Indietro' }).click();
+    await open.click();
+    await expect.element(move).toBeVisible();
+    await expect.poll(hours).toEqual(['09:00', '10:00']);
   });
 
   test('a new event from the day view starts on the clicked day and hour', async () => {

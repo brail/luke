@@ -2,7 +2,7 @@
 
 import { zodResolver } from '@hookform/resolvers/zod';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { useForm } from 'react-hook-form';
+import { useForm, useWatch } from 'react-hook-form';
 import { toast } from 'sonner';
 import { z } from 'zod';
 
@@ -118,6 +118,8 @@ interface EventFormData {
   calendarDaysRelevance: string;
   planningGroupId: string;
   visibilityFunctionIds: string[];
+  /** The shares this save adds and removes, sent with the event by the one `Salva` (#256). */
+  shareDelta: ShareDelta;
   allDay: boolean;
   publishExternally: boolean;
   startDate: string;
@@ -140,6 +142,8 @@ const EventFormBaseSchema = CalendarEventBaseSchema
     phaseId: z.string(),
     calendarDaysRelevance: z.string(),
     planningGroupId: z.string(),
+    // Built by the share section, never typed: the server checks the ids.
+    shareDelta: z.custom<ShareDelta>(),
     allDay: z.boolean(),
     publishExternally: z.boolean(),
     startDate: z.string().min(1, 'La data di inizio è obbligatoria'),
@@ -259,7 +263,7 @@ export function CalendarEventDialog({
     resolver: zodResolver(schema),
     defaultValues: {
       title: '', description: '', phaseId: NO_PHASE_VALUE, calendarDaysRelevance: NO_RELEVANCE_VALUE,
-      planningGroupId: '', visibilityFunctionIds: [], allDay: defaultAllDay,
+      planningGroupId: '', visibilityFunctionIds: [], shareDelta: NO_SHARE_CHANGE, allDay: defaultAllDay,
       publishExternally: true, startDate: '', startTime: '', endDate: '', endTime: '',
     },
   });
@@ -277,13 +281,17 @@ export function CalendarEventDialog({
   const rangeTouched = useRef({ ...UNTOUCHED_SIDES });
   const rescheduleTouched = useRef({ ...UNTOUCHED_SIDES });
 
-  const allDay = form.watch('allDay');
-  const visibilityFunctionIds = form.watch('visibilityFunctionIds');
-  const planningGroupId = form.watch('planningGroupId');
+  const allDay = useWatch({ control: form.control, name: 'allDay' });
+  const startTime = useWatch({ control: form.control, name: 'startTime' });
+  const endTime = useWatch({ control: form.control, name: 'endTime' });
+  const visibilityFunctionIds = useWatch({ control: form.control, name: 'visibilityFunctionIds' });
+  const planningGroupId = useWatch({ control: form.control, name: 'planningGroupId' });
+  const shareDelta = useWatch({ control: form.control, name: 'shareDelta' });
+  const rescheduleAllDay = useWatch({ control: rescheduleForm.control, name: 'allDay' });
+  const rescheduleStartTime = useWatch({ control: rescheduleForm.control, name: 'startTime' });
+  const rescheduleEndTime = useWatch({ control: rescheduleForm.control, name: 'endTime' });
 
   const [deleteOpen, setDeleteOpen] = useState(false);
-  // The shares this save adds and removes, sent with the event by the one `Salva` (#256).
-  const [shareDelta, setShareDelta] = useState<ShareDelta>(NO_SHARE_CHANGE);
   // Closing with unsaved changes asks first (#256).
   const [leaving, setLeaving] = useState(false);
   // A save that would take the event out of the saver's own calendar asks first (#199).
@@ -321,7 +329,6 @@ export function CalendarEventDialog({
       ? rangeFromEvent(event.startAt, event.endAt, event.allDay, zone)
       : rangeFromStart(defaultDate ?? '', defaultTime ?? '09:00');
     rangeTouched.current = { ...UNTOUCHED_SIDES };
-    setShareDelta(NO_SHARE_CHANGE);
     form.reset({
       title: event?.title ?? '',
       description: event?.description ?? '',
@@ -329,6 +336,7 @@ export function CalendarEventDialog({
       calendarDaysRelevance: event?.calendarDaysRelevance ?? NO_RELEVANCE_VALUE,
       planningGroupId: '',
       visibilityFunctionIds: event ? event.visibilities.map(v => v.functionId) : [],
+      shareDelta: NO_SHARE_CHANGE,
       allDay: event?.allDay ?? defaultAllDay,
       publishExternally: event?.publishExternally ?? true,
       ...range,
@@ -540,10 +548,10 @@ export function CalendarEventDialog({
       // The form was filled from `event`: its dates are what this save is based on.
       updateMutation.mutate({
         id: event.id, data: updatePayload, expected: expectedDates(event),
-        grantUserIds: shareDelta.grant, revokeUserIds: shareDelta.revoke,
+        grantUserIds: data.shareDelta.grant, revokeUserIds: data.shareDelta.revoke,
       });
     } else {
-      submitCreate({ planningGroupId: data.planningGroupId, ...payload, grantUserIds: shareDelta.grant });
+      submitCreate({ planningGroupId: data.planningGroupId, ...payload, grantUserIds: data.shareDelta.grant });
     }
   };
 
@@ -762,7 +770,7 @@ export function CalendarEventDialog({
               visibilityFunctionIds={visibilityFunctionIds}
               eventId={event?.id}
               delta={shareDelta}
-              onChange={setShareDelta}
+              onChange={delta => form.setValue('shareDelta', delta)}
               disabled={readOnly || isPending}
             />
 
@@ -794,7 +802,7 @@ export function CalendarEventDialog({
                         className="[&::-webkit-datetime-edit-fields-wrapper]:text-muted-foreground" />
                     </FormControl>
                     {!allDay && (
-                      <Input type="time" value={form.watch('startTime')} disabled={isDateLocked}
+                      <Input type="time" value={startTime} disabled={isDateLocked}
                         onChange={e => applyRange('start', { startTime: e.target.value })}
                         className="[&::-webkit-datetime-edit-fields-wrapper]:text-muted-foreground" />
                     )}
@@ -814,7 +822,7 @@ export function CalendarEventDialog({
                         className="[&::-webkit-datetime-edit-fields-wrapper]:text-muted-foreground" />
                     </FormControl>
                     {!allDay && (
-                      <Input type="time" value={form.watch('endTime')} disabled={isDateLocked}
+                      <Input type="time" value={endTime} disabled={isDateLocked}
                         onChange={e => applyRange('end', { endTime: e.target.value })}
                         className="[&::-webkit-datetime-edit-fields-wrapper]:text-muted-foreground" />
                     )}
@@ -1022,8 +1030,8 @@ export function CalendarEventDialog({
                             <Input type="date" value={field.value}
                               onChange={e => applyRescheduleRange('start', { startDate: e.target.value })} />
                           </FormControl>
-                          {!rescheduleForm.watch('allDay') && (
-                            <Input type="time" value={rescheduleForm.watch('startTime')}
+                          {!rescheduleAllDay && (
+                            <Input type="time" value={rescheduleStartTime}
                               onChange={e => applyRescheduleRange('start', { startTime: e.target.value })} />
                           )}
                           <FormMessage />
@@ -1040,8 +1048,8 @@ export function CalendarEventDialog({
                             <Input type="date" value={field.value}
                               onChange={e => applyRescheduleRange('end', { endDate: e.target.value })} />
                           </FormControl>
-                          {!rescheduleForm.watch('allDay') && (
-                            <Input type="time" value={rescheduleForm.watch('endTime')}
+                          {!rescheduleAllDay && (
+                            <Input type="time" value={rescheduleEndTime}
                               onChange={e => applyRescheduleRange('end', { endTime: e.target.value })} />
                           )}
                           <FormMessage />
@@ -1049,7 +1057,7 @@ export function CalendarEventDialog({
                       )}
                     />
                   </div>
-                  {!rescheduleForm.watch('allDay') && <p className="text-xs text-muted-foreground">Orari in {zone}</p>}
+                  {!rescheduleAllDay && <p className="text-xs text-muted-foreground">Orari in {zone}</p>}
                   <FormField
                     control={rescheduleForm.control}
                     name="reason"

@@ -2,7 +2,7 @@
 
 import { zodResolver } from '@hookform/resolvers/zod';
 import { useEffect } from 'react';
-import { useForm } from 'react-hook-form';
+import { useForm, useWatch } from 'react-hook-form';
 import { toast } from 'sonner';
 import { z } from 'zod';
 
@@ -93,7 +93,7 @@ export function ApplyTemplateDialog({ open, onClose, onApplied, brandId, seasonI
     { enabled: open }
   );
 
-  const planningGroupId = form.watch('planningGroupId');
+  const planningGroupId = useWatch({ control: form.control, name: 'planningGroupId' });
   const selectedGroup = planningGroups.find(g => g.id === planningGroupId);
   const hasMilestones = (selectedGroup?._count.events ?? 0) > 0;
 

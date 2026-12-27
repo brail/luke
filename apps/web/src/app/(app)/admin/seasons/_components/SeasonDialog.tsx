@@ -2,7 +2,7 @@
 
 import { zodResolver } from '@hookform/resolvers/zod';
 import React from 'react';
-import { useForm } from 'react-hook-form';
+import { useForm, useWatch } from 'react-hook-form';
 import { z } from 'zod';
 
 import { SeasonInputSchema } from '@luke/core';
@@ -90,6 +90,9 @@ export function SeasonDialog({
       isActive: true,
     },
   });
+
+  const navSeasonId = useWatch({ control: form.control, name: 'navSeasonId' });
+  const isActive = useWatch({ control: form.control, name: 'isActive' });
 
   React.useEffect(() => {
     if (open) {
@@ -202,7 +205,7 @@ export function SeasonDialog({
             <div className="space-y-2">
               <Label>Collega a NAV</Label>
               <Select
-                value={form.watch('navSeasonId') ?? '__none__'}
+                value={navSeasonId ?? '__none__'}
                 onValueChange={v => form.setValue('navSeasonId', v === '__none__' ? null : v)}
                 disabled={isLoading}
               >
@@ -224,7 +227,7 @@ export function SeasonDialog({
           <div className="flex items-center gap-3">
             <Switch
               id="isActive"
-              checked={form.watch('isActive')}
+              checked={isActive}
               onCheckedChange={val => form.setValue('isActive', val)}
               disabled={isLoading}
             />

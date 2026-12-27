@@ -2,7 +2,7 @@
 
 import { zodResolver } from '@hookform/resolvers/zod';
 import { useEffect } from 'react';
-import { useForm } from 'react-hook-form';
+import { useForm, useWatch } from 'react-hook-form';
 import { toast } from 'sonner';
 import { z } from 'zod';
 
@@ -89,9 +89,9 @@ export function CloneBrandSeasonDialog({ open, onClose, onCloned, targetBrandId,
     defaultValues: EMPTY_CLONE,
   });
 
-  const sourceBrandId = form.watch('sourceBrandId');
-  const sourceSeasonId = form.watch('sourceSeasonId');
-  const selectedGroupIds = form.watch('sourcePlanningGroupIds');
+  const sourceBrandId = useWatch({ control: form.control, name: 'sourceBrandId' });
+  const sourceSeasonId = useWatch({ control: form.control, name: 'sourceSeasonId' });
+  const selectedGroupIds = useWatch({ control: form.control, name: 'sourcePlanningGroupIds' });
 
   // The whole active sets (#252): a source to clone from is picked among every brand and season.
   const { data: brands = [] } = trpc.catalog.brands.useQuery(undefined, { enabled: open });

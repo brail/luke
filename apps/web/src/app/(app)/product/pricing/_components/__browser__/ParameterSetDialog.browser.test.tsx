@@ -67,3 +67,19 @@ test('every opening starts from the data it is given', async () => {
   await screen.rerender(dialog({ mode: 'create', initialData: undefined }));
   await expect.element(name).toHaveValue('');
 });
+
+test('the company multiplier follows the margin being typed', async () => {
+  const screen = await render(dialog());
+  const margin = screen.getByLabelText('Margine Ottimale (%)');
+  const multiplier = () => screen.getByText('= 1 / (1 − margine%)').element().previousElementSibling?.textContent;
+  expect(multiplier()).toBe('×2.0000');
+
+  await margin.fill('75');
+  await expect.poll(multiplier).toBe('×4.0000');
+  await margin.clear();
+  await expect.poll(multiplier).toBe('—');
+
+  await screen.rerender(dialog({ open: false }));
+  await screen.rerender(dialog());
+  await expect.poll(multiplier).toBe('×2.0000');
+});

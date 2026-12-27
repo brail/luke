@@ -238,3 +238,33 @@ test('a confirmed create whose answer is lost is sent again under the same key, 
   expect(idempotencyKeyOf(retry)).toBeDefined();
   expect(idempotencyKeyOf(retry)).toBe(idempotencyKeyOf(confirmed));
 });
+
+test('another event in the same dialog starts with no pending share', async () => {
+  const dialog = (event: DialogEvent) => (
+    <TooltipProvider delayDuration={0}>
+      <CalendarEventDialog open onClose={() => undefined} onSaved={() => undefined} brandId="b1" seasonId="s1" event={event} />
+    </TooltipProvider>
+  );
+  const screen = await render(dialog(EVENT));
+  const anna = screen.getByRole('checkbox', { name: /Anna Rossi/ });
+  await anna.click();
+  await expect.element(anna).toBeChecked();
+
+  await screen.rerender(dialog({ ...EVENT, id: 'e2', title: 'Altro evento' }));
+  await expect.element(anna).not.toBeChecked();
+});
+
+// The group filled in for the user is not a change of theirs, nor is a share ticked and unticked.
+test('a new event closes at once after a person is ticked and unticked', async () => {
+  const { screen, onClose } = await renderDialog();
+  const anna = screen.getByRole('checkbox', { name: /Anna Rossi/ });
+
+  await anna.click();
+  await expect.element(anna).toBeChecked();
+  await anna.click();
+  await expect.element(anna).not.toBeChecked();
+  await screen.getByRole('button', { name: 'Chiudi' }).click();
+
+  await expect.poll(() => onClose.mock.calls.length).toBe(1);
+  expect(screen.getByText('Modifiche non salvate').query()).toBeNull();
+});

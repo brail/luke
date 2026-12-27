@@ -148,3 +148,19 @@ test('after the server refuses, the next apply is built from the refreshed group
   expect(next).toMatchObject({ force: true });
   expect(idempotencyKeyOf(next)).not.toBe(idempotencyKeyOf(first));
 });
+
+test('the warning on a group with events follows the picked group, and goes when the dialog reopens', async () => {
+  groups.data[0]._count.events = 2;
+  const screen = await render(dialog());
+  const warning = screen.getByText('Il gruppo selezionato contiene già milestone.', { exact: false });
+  expect(warning.elements()).toHaveLength(0);
+
+  await screen.getByRole('combobox', { name: 'Gruppo di pianificazione' }).click();
+  await screen.getByRole('option', { name: 'Gruppo A' }).click();
+  await expect.element(warning).toBeVisible();
+
+  await screen.rerender(dialog(false));
+  await screen.rerender(dialog());
+  await expect.element(screen.getByRole('combobox', { name: 'Gruppo di pianificazione' })).toBeVisible();
+  expect(warning.elements()).toHaveLength(0);
+});

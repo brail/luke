@@ -3,7 +3,7 @@
 import { zodResolver } from '@hookform/resolvers/zod';
 import { Calculator } from 'lucide-react';
 import { useState } from 'react';
-import { useForm } from 'react-hook-form';
+import { useForm, useWatch } from 'react-hook-form';
 
 import {
   calculateCompanyMultiplier,
@@ -86,7 +86,7 @@ function ParameterSetForm({
 
   // Compute companyMultiplier live, over the range the schema accepts (0 included, as the panel
   // shows it); 0 only while the margin being typed is outside it.
-  const optimalMargin = form.watch('optimalMargin');
+  const optimalMargin = useWatch({ control: form.control, name: 'optimalMargin' });
   const companyMultiplier =
     optimalMargin !== undefined && optimalMargin >= 0 && optimalMargin < 100
       ? calculateCompanyMultiplier(optimalMargin)

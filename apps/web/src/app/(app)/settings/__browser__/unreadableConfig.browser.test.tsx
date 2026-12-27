@@ -468,3 +468,17 @@ test('LDAP: a certificate with an ldap:// URL is said to be unused', async () =>
 
   await expect.element(screen.getByText('Il certificato si usa solo con un URL ldaps://.')).toBeVisible();
 });
+
+// The form is reset onto the picked provider, never edited in place: the sections must follow a reset.
+test('the storage page shows the sections of the picked provider only', async () => {
+  const screen = await render(<StoragePage />);
+  await expect.element(screen.getByLabelText(/^Endpoint/)).toHaveValue('minio.example.com');
+
+  await screen.getByRole('radio', { name: /Filesystem locale/ }).click();
+  await expect.element(screen.getByLabelText('Path base')).toHaveValue('/tmp');
+  expect(screen.getByLabelText(/^Endpoint/).elements()).toHaveLength(0);
+
+  await screen.getByRole('radio', { name: /S3-compatibile/ }).click();
+  await expect.element(screen.getByLabelText(/^Endpoint/)).toHaveValue('minio.example.com');
+  expect(screen.getByLabelText('Path base').elements()).toHaveLength(0);
+});

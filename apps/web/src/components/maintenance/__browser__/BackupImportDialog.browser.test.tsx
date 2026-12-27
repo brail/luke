@@ -47,12 +47,16 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-async function importPackage() {
-  const onOpenChange = vi.fn();
-  const screen = await render(<BackupImportDialog open onOpenChange={onOpenChange} onImported={vi.fn()} />);
+async function pickPackage() {
   const input = document.querySelector<HTMLInputElement>('[role="dialog"] input[type="file"]');
   if (!input) throw new Error('file input not found');
   await userEvent.upload(input, new File(['package'], 'backup.lukebak'));
+}
+
+async function importPackage() {
+  const onOpenChange = vi.fn();
+  const screen = await render(<BackupImportDialog open onOpenChange={onOpenChange} onImported={vi.fn()} />);
+  await pickPackage();
   await screen.getByLabelText('Passphrase').fill('a passphrase');
   await screen.getByRole('button', { name: 'Importa' }).click();
   return { screen, onOpenChange };
@@ -69,4 +73,33 @@ test.each([
 
   await expect.element(screen.getByRole('alert')).toHaveTextContent(message);
   expect(onOpenChange).not.toHaveBeenCalled();
+});
+
+test('the drop zone names the picked file, and asks for one again when the dialog reopens', async () => {
+  const dialog = (open: boolean) => <BackupImportDialog open={open} onOpenChange={vi.fn()} onImported={vi.fn()} />;
+  const screen = await render(dialog(true));
+  const prompt = screen.getByText('Trascina qui il file .lukebak, o clicca per selezionarlo');
+  await expect.element(prompt).toBeVisible();
+
+  await pickPackage();
+  await expect.element(screen.getByText('backup.lukebak', { exact: true })).toBeVisible();
+
+  await screen.rerender(dialog(false));
+  await screen.rerender(dialog(true));
+  await expect.element(prompt).toBeVisible();
+});
+
+test('a failure is not shown again when the dialog reopens', async () => {
+  reply = { event: 'error', status: 0, responseText: '' };
+  const { screen, onOpenChange } = await importPackage();
+  await expect.element(screen.getByRole('alert')).toBeVisible();
+
+  await screen.getByRole('button', { name: 'Annulla' }).click();
+  expect(onOpenChange).toHaveBeenCalledWith(false);
+  const dialog = (open: boolean) => <BackupImportDialog open={open} onOpenChange={onOpenChange} onImported={vi.fn()} />;
+  await screen.rerender(dialog(false));
+  await screen.rerender(dialog(true));
+
+  await expect.element(screen.getByLabelText('Passphrase')).toHaveValue('');
+  expect(screen.getByRole('alert').elements()).toHaveLength(0);
 });

@@ -2,7 +2,7 @@
 
 import { zodResolver } from '@hookform/resolvers/zod';
 import React, { useEffect, useState } from 'react';
-import { useForm } from 'react-hook-form';
+import { useForm, useWatch } from 'react-hook-form';
 
 import { storageSaveConfigSchema, type StorageSaveConfig } from '@luke/core';
 
@@ -85,7 +85,7 @@ export default function StoragePage() {
     },
   });
 
-  const storageType = form.watch('type');
+  const storageType = useWatch({ control: form.control, name: 'type' });
 
   useEffect(() => {
     if (!config) return;
