@@ -306,7 +306,7 @@ version built in `mailer.ts`. The maintenance notices (scheduled and ended) and
 the daily calendar digest go through the same `sendEmail` / `sendBulkEmail`,
 with bodies built in code.
 
-- **Password reset** — for an active account with a LOCAL identity.
+- **Password reset** — for an active account with a usable LOCAL identity.
   `auth.requestPasswordReset` answers the same generic message at once, whether
   or not the address exists, and issues and sends the link in the background
   ([OPERATIONS.md — Buckets](../../OPERATIONS.md#buckets): its two rate limits). The link

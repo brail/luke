@@ -555,8 +555,9 @@ export const usersCoreRouter = router({
           // revocation may have removed it since. Created when missing, and the credential created
           // when the identity has none yet (a forced local access writes none), as a reset does.
           if (passwordHash !== undefined) {
+            let identityId: string;
             try {
-              await prepareLocalIdentityLocked(tx, id);
+              identityId = await prepareLocalIdentityLocked(tx, id);
             } catch (err) {
               if (err instanceof LocalAccessRefused) {
                 throw new TRPCError({ code: 'PRECONDITION_FAILED', message: LOCAL_IDENTITY_MISFILED, cause: err });
@@ -569,13 +570,9 @@ export const usersCoreRouter = router({
               }
               throw err;
             }
-            const localIdentity = await tx.identity.findFirstOrThrow({
-              where: { userId: id, provider: 'LOCAL' },
-              select: { id: true },
-            });
             await tx.localCredential.upsert({
-              where: { identityId: localIdentity.id },
-              create: { identityId: localIdentity.id, passwordHash },
+              where: { identityId },
+              create: { identityId, passwordHash },
               update: { passwordHash, updatedAt: new Date() },
             });
           }

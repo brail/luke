@@ -20,9 +20,10 @@ import { logAudit } from '../lib/auditLog';
 import { createToken } from '../lib/auth';
 import { runInBackground } from '../lib/backgroundWork';
 import { getAuthStrategy, getConfigOrDefault, getRequireEmailVerification } from '../lib/configManager';
-import { issueUserToken, lockUserEmail, type IssuedUserToken } from '../lib/emailHelpers';
+import { issueUserToken, type IssuedUserToken } from '../lib/emailHelpers';
 import { ServiceUnavailableError, toErrorCode, toErrorMessage } from '../lib/error';
 import { authenticateViaLdap, LdapUserNotWrittenError, type LdapRefusal } from '../lib/ldapAuth';
+import { emailAdmitsLocal, localCredentialOf, localIdentityOf, lockLocalIdentity } from '../lib/localIdentity';
 import { sendPasswordResetEmail } from '../lib/mailer';
 import { isBlockedByMaintenance } from '../lib/maintenanceMode';
 import { notifyAdmins, notifyDeduped, SYSTEM_FAILURE_DEDUP_MS } from '../lib/notifications';
@@ -53,13 +54,8 @@ export async function authenticateLocal(
     },
     include: {
       identities: {
-        where: {
-          provider: 'LOCAL',
-          providerId: username,
-        },
-        include: {
-          localCredential: true,
-        },
+        where: { provider: 'LOCAL' },
+        include: { localCredential: true },
       },
     },
   });
@@ -69,7 +65,7 @@ export async function authenticateLocal(
   // Via `verifyPassword` rather than argon2 directly: it treats a malformed stored hash as a failed
   // verification instead of throwing, so a corrupted credential row answers "wrong password"
   // instead of turning a login attempt into a 500.
-  const credential = user?.identities[0]?.localCredential;
+  const credential = user ? localCredentialOf(user)?.localCredential : undefined;
   const isValidPassword = await verifyPassword(
     password,
     credential?.passwordHash ?? (await dummyPasswordHash())
@@ -97,11 +93,6 @@ const LOCAL_SIGN_IN_ADMITS: Record<LdapStrategy, (role: Role) => boolean> = {
 /** Whether `strategy` lets a local password sign in an account of `role`. */
 export function strategyAdmitsLocal(strategy: LdapStrategy, role: Role): boolean {
   return LOCAL_SIGN_IN_ADMITS[strategy](role);
-}
-
-/** Whether the email check of a local sign-in passes: verification off, or the address verified. */
-export function emailAdmitsLocal(requireEmailVerification: boolean, emailVerifiedAt: Date | null): boolean {
-  return !requireEmailVerification || emailVerifiedAt !== null;
 }
 
 /**
@@ -134,20 +125,17 @@ export function localSignInRefusal(
 export async function countBreakGlassAdmins(prisma: Prisma.TransactionClient): Promise<number> {
   const requireEmailVerification = await getRequireEmailVerification(prisma);
 
-  const localIdentity = { provider: 'LOCAL' as const, localCredential: { isNot: null } };
   const admins = await prisma.user.findMany({
     where: {
       // The one role holding `*:*`, which is what the break-glass path checks.
       ...APPROVED_ADMIN_WHERE,
       emailVerifiedAt: requireEmailVerification ? { not: null } : undefined,
-      identities: { some: localIdentity },
+      identities: { some: { provider: 'LOCAL', localCredential: { isNot: null } } },
     },
-    select: { username: true, identities: { where: localIdentity, select: { providerId: true } } },
+    select: { username: true, identities: { select: { provider: true, providerId: true, localCredential: { select: { id: true } } } } },
   });
-  // `authenticateLocal` finds the identity by the current username, a comparison between two
-  // columns that a Prisma filter cannot express. An identity left under an old username does not
-  // log anyone in, so it does not count.
-  return admins.filter(admin => admin.identities.some(identity => identity.providerId === admin.username)).length;
+  // The rule compares two columns, which a Prisma filter cannot express.
+  return admins.filter(admin => localCredentialOf(admin) !== undefined).length;
 }
 
 /**
@@ -606,7 +594,8 @@ export async function requestPasswordReset(ctx: Context, email: string) {
 
 /**
  * The background half of {@link requestPasswordReset}: issues the link and mails it when the
- * address has an active account with a LOCAL identity, and records the outcome either way.
+ * address has an active account with a local identity (`localIdentityOf`), and records the outcome
+ * either way.
  */
 async function issuePasswordReset(ctx: Context, email: string): Promise<void> {
   const user = await ctx.prisma.user.findFirst({
@@ -614,31 +603,27 @@ async function issuePasswordReset(ctx: Context, email: string): Promise<void> {
       email,
       isActive: true,
     },
-    include: {
-      identities: {
-        where: { provider: 'LOCAL' },
-        select: { id: true },
-      },
-    },
+    select: { id: true },
   });
 
   const notFound = () =>
     logAudit(ctx, {
       action: 'PASSWORD_RESET_REQUESTED',
       targetType: 'Auth',
+      targetId: user?.id,
       result: 'FAILURE',
       metadata: { reason: 'user_not_found' },
     });
 
-  // No active account with a LOCAL identity: nothing to send, only the record.
-  if (!user || user.identities.length === 0) {
+  // No active account: nothing to send, only the record.
+  if (!user) {
     await notFound();
     return;
   }
 
-  // Issued only while the account still has the address asked for: under the user row lock, a
-  // change of address pending now either finishes first (and nothing is issued) or waits for this
-  // link, then revokes it. A new request revokes the earlier reset links (#248): only the newest works.
+  // Issued only while the account has a local identity and still the address asked for: under the
+  // user row lock, a change of address pending now either finishes first (and nothing is issued) or
+  // waits for this link, then revokes it. A new request revokes the earlier reset links (#248): only the newest works.
   // If the email then fails, the new link is deleted too and none is left: the user asks again.
   // Everything from the issue to the send is in the `try`: a failure is recorded, and the link left
   // behind by a failed send is deleted.
@@ -647,8 +632,10 @@ async function issuePasswordReset(ctx: Context, email: string): Promise<void> {
   // the earlier links being already revoked.
   let sent = false;
   try {
-    issued = await ctx.prisma.$transaction(tx =>
-      issueUserToken(tx, user.id, 'RESET', { expectedEmail: email, revokePrevious: true })
+    issued = await ctx.prisma.$transaction(async tx =>
+      (await lockLocalIdentity(tx, user.id))
+        ? issueUserToken(tx, user.id, 'RESET', { expectedEmail: email, revokePrevious: true })
+        : null
     );
     if (issued) {
       const baseUrl = await getConfigOrDefault(ctx.prisma, 'app.baseUrl');
@@ -753,19 +740,19 @@ export async function confirmPasswordReset(
       user: {
         include: {
           identities: {
-            where: { provider: 'LOCAL' },
-            select: { id: true },
+            select: { provider: true, providerId: true },
           },
         },
       },
     },
   });
 
-  // A LOCAL identity is enough: the credential may not exist yet (see the upsert below).
-  if (!userToken || userToken.user.identities.length === 0) {
+  // The identity is enough: the credential may not exist yet (see the upsert below).
+  if (!userToken || !localIdentityOf(userToken.user)) {
     await logAudit(ctx, {
       action: 'PASSWORD_CHANGED',
       targetType: 'Auth',
+      targetId: userToken?.userId,
       result: 'FAILURE',
       metadata: { reason: 'invalid_or_expired_token' },
     });
@@ -811,15 +798,10 @@ export async function confirmPasswordReset(
   const passwordHash = await hashPassword(newPassword);
 
   const consumed = await consumeLink(ctx, userToken.id, async (tx, revoke) => {
-    // The user row first, the order of every writer of a user's identities and credential
-    // (`lockUserEmail`): a revocation, a rename or a deletion meanwhile is done, or waits for this.
-    await lockUserEmail(tx, userToken.userId);
-    // Read again under the lock: a rename (#229) may have moved the identity; a revocation or the
-    // account's deletion removed it.
-    const identity = await tx.identity.findFirst({
-      where: { userId: userToken.userId, provider: 'LOCAL' },
-      select: { id: true },
-    });
+    // The user row first, the order of every writer of a user's identities and credential: a
+    // revocation, a rename or a deletion meanwhile is done, or waits for this. The identity is read again
+    // under the lock: a rename (#229) may have moved it; a revocation or the account's deletion removed it.
+    const identity = await lockLocalIdentity(tx, userToken.userId);
     if (!identity) throw new LinkGone();
     // Created here when this link sets the account's first password: a forced local access writes
     // none.

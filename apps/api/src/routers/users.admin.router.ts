@@ -12,7 +12,7 @@ import { invalidateRbacCache } from '@luke/core/server';
 import { logAudit } from '../lib/auditLog';
 import { withAuditLog } from '../lib/auditMiddleware';
 import { getConfigOrDefault } from '../lib/configManager';
-import { issueUserToken, lockUserEmail, moveUserEmail, sendVerificationEmail } from '../lib/emailHelpers';
+import { issueUserToken, lockUserEmail, moveUserEmail, sendVerificationEmail, type IssuedUserToken } from '../lib/emailHelpers';
 import { isUniqueViolation } from '../lib/error';
 import { acquireLastAdminLock } from '../lib/lastAdminGuard';
 import { sendAccountApprovedEmail, sendPasswordResetEmail } from '../lib/mailer';
@@ -24,7 +24,6 @@ import { revokingTransaction } from '../lib/sessionRevocation';
 import { router, protectedProcedure } from '../lib/trpc';
 import {
   LocalAccessRefused,
-  assertOwnLocalIdentity,
   prepareLocalIdentityLocked,
 } from '../services/localAccess.service';
 import { applySectionOverride } from '../services/sectionAccess.service';
@@ -397,7 +396,7 @@ export const usersAdminRouter = router({
         throw new TRPCError({
           code: 'BAD_REQUEST',
           message:
-            "L'utente non ha un'identity esterna (LDAP/OIDC): usa il reset password standard invece di forzare l'accesso locale.",
+            "L'utente accede già solo con la password locale: può chiederne una nuova da «Password dimenticata». Se il link non arriva, contatta l'amministratore di sistema.",
         });
       }
 
@@ -409,37 +408,32 @@ export const usersAdminRouter = router({
         });
       }
 
-      // A LOCAL identity under the current username, created if missing. No password: the link below
-      // creates the credential when the user sets one.
-      const local = user.identities.find(i => i.provider === 'LOCAL');
-      if (!local || local.providerId !== user.username) {
-        try {
-          try {
-            await ctx.prisma.$transaction(tx => prepareLocalIdentityLocked(tx, user.id));
-          } catch (err) {
-            // The identity's `(provider, providerId)` decided against this write: held by another
-            // account, or created meanwhile. The identity that won is acceptable only if it is this user's.
-            if (!isUniqueViolation(err, 'identities_provider_providerId_key')) throw err;
-            await assertOwnLocalIdentity(ctx.prisma, user.id);
-          }
-        } catch (err) {
-          if (!(err instanceof LocalAccessRefused)) throw err;
-          ctx.logger.warn({ userId: user.id, reason: err.message }, 'forceLocalAccess: unusable LOCAL identity');
-          throw new TRPCError({
-            code: 'BAD_REQUEST',
-            message:
-              "L'identità locale di questo utente non è utilizzabile: è registrata con un altro username o appartiene a un altro account.",
-          });
-        }
-      }
+      const baseUrl = await getConfigOrDefault(ctx.prisma, 'app.baseUrl');
 
-      // Token generation and `getConfig` are independent reads/writes — run concurrently. The link
-      // is issued under the user row lock, so it goes to the address the account has now, which may
-      // differ from `user.email` read above; it revokes the earlier reset links (#248).
-      const [issued, baseUrl] = await Promise.all([
-        ctx.prisma.$transaction(tx => issueUserToken(tx, user.id, 'RESET', { revokePrevious: true })),
-        getConfigOrDefault(ctx.prisma, 'app.baseUrl'),
-      ]);
+      // The LOCAL identity under the current username, created if missing, then its link, in one
+      // transaction under the user row lock: neither a rename nor a revocation can land between the two.
+      // No password: the link creates the credential when the user sets one. It goes to the address the
+      // account has now, which may differ from `user.email` read above, and revokes the earlier reset
+      // links (#248).
+      let issued: IssuedUserToken | null;
+      try {
+        issued = await ctx.prisma.$transaction(async tx => {
+          if ((await lockUserEmail(tx, user.id)) === null) return null;
+          await prepareLocalIdentityLocked(tx, user.id);
+          return issueUserToken(tx, user.id, 'RESET', { revokePrevious: true });
+        });
+      } catch (err) {
+        // Its only LOCAL identity is under another username, or another account's holds this one: the
+        // unique key decided, and under the row lock nobody else creates this account's.
+        const takenByAnother = isUniqueViolation(err, 'identities_provider_providerId_key');
+        if (!takenByAnother && !(err instanceof LocalAccessRefused)) throw err;
+        ctx.logger.warn({ err, userId: user.id }, 'forceLocalAccess: unusable LOCAL identity');
+        throw new TRPCError({
+          code: 'BAD_REQUEST',
+          message:
+            "L'identità locale di questo utente non è utilizzabile: è registrata con un altro username o appartiene a un altro account.",
+        });
+      }
       if (!issued) {
         throw new TRPCError({ code: 'NOT_FOUND', message: 'Utente non trovato' });
       }
@@ -470,10 +464,10 @@ export const usersAdminRouter = router({
     }),
 
   /**
-   * Revokes the LOCAL identity (and its credential) provisioned by `forceLocalAccess`, e.g. once
-   * an LDAP/OIDC account is confirmed to work again. Refuses to remove a user's only identity —
-   * there must be a remaining external provider to fall back to. Bumps `tokenVersion` to
-   * invalidate any session already authenticated via the removed local credential.
+   * Revokes the account's local access (identity and credential), e.g. once an LDAP/OIDC account is
+   * confirmed to work again. Refuses to remove a user's only identity — there must be a remaining
+   * external provider to fall back to. Bumps `tokenVersion` to invalidate any session already
+   * authenticated via the removed local credential.
    *
    * @auth {users:update} + `*:*` — same class of action as `forceLocalAccess`, admin-only
    *   even for a `users:update` holder
@@ -508,15 +502,14 @@ export const usersAdminRouter = router({
         await lockUserEmail(tx, input.id);
         const user = await tx.user.findUnique({
           where: { id: input.id },
-          include: { identities: { select: { id: true, provider: true } } },
+          include: { identities: { select: { provider: true } } },
         });
 
         if (!user) {
           throw new TRPCError({ code: 'NOT_FOUND', message: 'Utente non trovato' });
         }
 
-        const localIdentity = user.identities.find(i => i.provider === 'LOCAL');
-        if (!localIdentity) {
+        if (!user.identities.some(i => i.provider === 'LOCAL')) {
           throw new TRPCError({
             code: 'BAD_REQUEST',
             message: "L'utente non ha accesso locale attivo",
@@ -533,7 +526,7 @@ export const usersAdminRouter = router({
         }
 
         // Cascade-deletes the LocalCredential row (schema onDelete: Cascade).
-        await tx.identity.delete({ where: { id: localIdentity.id } });
+        await tx.identity.deleteMany({ where: { userId: user.id, provider: 'LOCAL' } });
         await tx.user.update({
           where: { id: user.id },
           data: { tokenVersion: revoke.user(user.id) },

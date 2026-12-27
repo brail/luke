@@ -23,6 +23,7 @@ import type { Prisma, PrismaClient } from '@luke/db';
 import { logAudit } from '../lib/auditLog';
 import { getRequireEmailVerification } from '../lib/configManager';
 import { issueUserToken, lockUserEmail } from '../lib/emailHelpers';
+import { emailAdmitsLocal, localIdentityOf } from '../lib/localIdentity';
 
 /** An account as the checks below need it. */
 const TARGET_SELECT = {
@@ -34,7 +35,7 @@ const TARGET_SELECT = {
   pendingApproval: true,
   emailVerifiedAt: true,
   identities: {
-    select: { provider: true, providerId: true },
+    select: { id: true, provider: true, providerId: true },
   },
 } satisfies Prisma.UserSelect;
 
@@ -47,64 +48,51 @@ type Db = Prisma.TransactionClient | PrismaClient;
 export class LocalAccessRefused extends Error {}
 
 /**
- * Makes sure `user` has a LOCAL identity under their current username, and says whether it was
- * created. No credential: the reset link creates it when a person sets the password.
+ * Makes sure `user` has a LOCAL identity under their current username (`localIdentityOf`), and says
+ * which and whether it was created. No credential: the reset link creates it when a person sets the
+ * password.
  *
- * Local sign-in finds the identity by the current username, so one left under an old username (a
- * rename before 3.1, which did not move it; one the migration of #229 could not move) would hold a
- * password nobody can use: refused.
+ * With no identity under that name but one under another (a rename before 3.1, which did not move it;
+ * one the migration of #229 could not move), nothing is created: refused, to be resolved by hand.
  *
  * @throws {LocalAccessRefused} When the LOCAL identity is under another username.
  */
 async function prepareLocalIdentity(
   db: Db,
   user: { id: string; username: string; identities: Target['identities'] }
-): Promise<boolean> {
-  const local = user.identities.find(identity => identity.provider === 'LOCAL');
+): Promise<{ id: string; created: boolean }> {
+  const own = localIdentityOf(user);
+  if (own) return { id: own.id, created: false };
 
-  if (local) {
-    if (local.providerId !== user.username) {
-      throw new LocalAccessRefused(
-        `the LOCAL identity of ${user.username} is under the username "${local.providerId}"; local sign-in cannot find it`
-      );
-    }
-    return false;
-  }
+  const misfiled = misfiledRefusal(user);
+  if (misfiled) throw new LocalAccessRefused(misfiled);
 
-  await db.identity.create({ data: { userId: user.id, provider: 'LOCAL', providerId: user.username } });
-  return true;
+  const { id } = await db.identity.create({ data: { userId: user.id, provider: 'LOCAL', providerId: user.username }, select: { id: true } });
+  return { id, created: true };
+}
+
+/** Why an account whose LOCAL identities are all under another username is refused; `null` when it has none. */
+function misfiledRefusal(user: { username: string; identities: Target['identities'] }): string | null {
+  const other = user.identities.find(identity => identity.provider === 'LOCAL');
+  return other
+    ? `the LOCAL identity of ${user.username} is under the username "${other.providerId}"; local sign-in cannot find it`
+    : null;
 }
 
 /**
  * `prepareLocalIdentity` for the account `userId` as it is under its row lock (`lockUserEmail`), held
  * until the caller's transaction commits: a rename takes the same lock and moves the LOCAL identity
  * (#229), so the identity is never filed under a name the account has just left.
+ *
+ * @returns The identity's id.
  */
 export async function prepareLocalIdentityLocked(
   tx: Prisma.TransactionClient,
   userId: string
-): Promise<boolean> {
+): Promise<string> {
   await lockUserEmail(tx, userId);
   const user = await tx.user.findUniqueOrThrow({ where: { id: userId }, select: TARGET_SELECT });
-  return prepareLocalIdentity(tx, user);
-}
-
-/**
- * After a `(LOCAL, username)` unique-key collision: the identity that won is acceptable only if it
- * is this user's. Anything else would send a link that sets a password on someone else's identity.
- *
- * @throws {LocalAccessRefused} When the identity belongs to another user.
- */
-export async function assertOwnLocalIdentity(db: Db, userId: string): Promise<void> {
-  // The username as it is now: a rename may have committed since the caller read it.
-  const user = await db.user.findUniqueOrThrow({ where: { id: userId }, select: { id: true, username: true } });
-  const identity = await db.identity.findUnique({
-    where: { provider_providerId: { provider: 'LOCAL', providerId: user.username } },
-    select: { userId: true },
-  });
-  if (identity?.userId !== user.id) {
-    throw new LocalAccessRefused(`the LOCAL identity "${user.username}" does not belong to this account`);
-  }
+  return (await prepareLocalIdentity(tx, user)).id;
 }
 
 // ── The recovery command ─────────────────────────────────────────────────────────────────────────
@@ -133,13 +121,10 @@ async function assess(db: Db, user: Target | null, requireEmailVerification: boo
   if (!hasPermission({ role: user.role }, '*:*')) return { refusal: `${user.username} is not an administrator` };
   if (!user.isActive) return { refusal: `${user.username} is deactivated` };
 
-  const local = user.identities.find(identity => identity.provider === 'LOCAL');
-  if (local && local.providerId !== user.username) {
-    return {
-      refusal: `the LOCAL identity of ${user.username} is under the username "${local.providerId}"; local sign-in cannot find it`,
-    };
-  }
+  const local = localIdentityOf(user);
   if (!local) {
+    const misfiled = misfiledRefusal(user);
+    if (misfiled) return { refusal: misfiled };
     const owner = await db.identity.findUnique({
       where: { provider_providerId: { provider: 'LOCAL', providerId: user.username } },
       select: { userId: true },
@@ -151,7 +136,7 @@ async function assess(db: Db, user: Target | null, requireEmailVerification: boo
 
   const blockers: ReadinessBlocker[] = [];
   if (user.pendingApproval) blockers.push('pending_approval');
-  if (requireEmailVerification && !user.emailVerifiedAt) blockers.push('email_unverified');
+  if (!emailAdmitsLocal(requireEmailVerification, user.emailVerifiedAt)) blockers.push('email_unverified');
 
   return {
     account: { id: user.id, username: user.username, email: user.email, role: user.role },
@@ -207,7 +192,7 @@ export async function grantLocalAccess(
 
     // `assess` has just established that the account exists.
     const target = user!;
-    const identityCreated = await prepareLocalIdentity(tx, target);
+    const { created: identityCreated } = await prepareLocalIdentity(tx, target);
     const issued = await issueUserToken(tx, target.id, 'RESET', { revokePrevious: true });
     // The row is locked above and `assess` found it: it cannot have gone since.
     if (!issued) throw new LocalAccessRefused('the account no longer exists');

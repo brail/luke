@@ -8,6 +8,9 @@
  * nothing else the command touches may carry it.
  */
 
+import { spawnSync } from 'node:child_process';
+import { join } from 'node:path';
+
 import { TRPCError } from '@trpc/server';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -205,6 +208,19 @@ describe('refusals: nothing is written and nothing secret is printed', () => {
     expect(printedToken(t.out)).toBeUndefined();
     expect(await writtenFor(user.id)).toEqual({ identities: 0, tokens: 0, audits: 0 });
   });
+});
+
+it('the command ends by itself, with its exit code: nothing it imports keeps the process alive', () => {
+  const api = join(import.meta.dirname, '..');
+  const result = spawnSync(
+    join(api, 'node_modules/.bin/tsx'),
+    ['scripts/grant-local-access.ts', '--username', 'nobody', '--dry-run'],
+    { cwd: api, env: { ...process.env, DATABASE_URL: process.env.TEST_DATABASE_URL }, encoding: 'utf8', timeout: 20_000 }
+  );
+
+  // Killed at the timeout, it would have no exit code.
+  expect(result).toMatchObject({ status: 1, signal: null });
+  expect(result.stderr + result.stdout).toContain('no account has this username');
 });
 
 describe('confirmation', () => {

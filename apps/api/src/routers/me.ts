@@ -26,6 +26,7 @@ import { isUniqueViolation, ServiceUnavailableError, SessionEndedError } from '.
 import { GREETING_INTROS, selectGreetingContent } from '../lib/greetingPhrases';
 import { withIdempotency } from '../lib/idempotencyTrpc';
 import { acquireLastAdminLock } from '../lib/lastAdminGuard';
+import { localCredentialOf } from '../lib/localIdentity';
 import { hashPassword, verifyPassword } from '../lib/password';
 import { pickRandom } from '../lib/random';
 import { withRateLimit } from '../lib/ratelimit';
@@ -78,20 +79,6 @@ async function assertLocalSignInNow(
   const refusal = await localSignInRefusalFor(db, user);
   if (refusal === 'strategy_unavailable') throw new ServiceUnavailableError('auth_unavailable');
   if (refusal) throw new TRPCError(LOCAL_SIGN_IN_REFUSED[refusal]);
-}
-
-/**
- * The local password a user can change: the LOCAL identity under the current username, holding a
- * credential — the one local sign-in uses (`authenticateLocal`). A forced local access whose link is
- * unused has no credential yet; an identity left under an old username signs nobody in.
- */
-function changeableLocalIdentity<I extends { provider: string; providerId: string; localCredential: object | null }>(
-  user: { username: string; identities: I[] }
-): (I & { localCredential: NonNullable<I['localCredential']> }) | undefined {
-  return user.identities.find(
-    (identity): identity is I & { localCredential: NonNullable<I['localCredential']> } =>
-      identity.provider === 'LOCAL' && identity.providerId === user.username && identity.localCredential !== null
-  );
 }
 
 export const meRouter = router({
@@ -164,7 +151,7 @@ export const meRouter = router({
       timezone,
       provider,
       canChangePassword:
-        changeableLocalIdentity(user) !== undefined && (await localSignInRefusalFor(ctx.prisma, user)) === null,
+        localCredentialOf(user) !== undefined && (await localSignInRefusalFor(ctx.prisma, user)) === null,
       profileCompletion,
       dailyGreetingEnabled,
       // Remove identities from output (not needed in frontend)
@@ -335,7 +322,7 @@ export const meRouter = router({
     }),
 
   /**
-   * Changes the current user's local password (`changeableLocalIdentity`), whatever the effective
+   * Changes the current user's local password (`localCredentialOf`), whatever the effective
    * provider: an LDAP account with a local password changes that one, never the directory's. Only a
    * password that can sign in now (`localSignInRefusal`, #275): checked again under the locks of
    * every writer of what it reads, so a strategy, role or verification change cannot slip between.
@@ -381,7 +368,7 @@ export const meRouter = router({
         throw new SessionEndedError('Utente non trovato');
       }
 
-      const localIdentity = changeableLocalIdentity(userWithProvider);
+      const localIdentity = localCredentialOf(userWithProvider);
 
       if (!localIdentity) {
         throw new TRPCError({

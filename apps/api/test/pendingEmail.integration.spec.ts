@@ -214,6 +214,20 @@ describe('auth.submitPendingEmail', () => {
     expect((await prisma.user.findUniqueOrThrow({ where: { id: alice.id } })).email).toBe('alice@ldap.local');
   });
 
+  it('counts an unusable address in the address bucket, and checks no credentials for it', async () => {
+    await provisionAlice();
+    vi.mocked(Client.prototype.bind).mockClear();
+    const sameIp = caller();
+    const send = () => sameIp.submitPendingEmail({ username: 'alice', password: ALICE_PASSWORD, email: 'alice@ldap.local' });
+
+    const codes: string[] = [];
+    for (let i = 0; i < 30 && codes.at(-1) !== 'TOO_MANY_REQUESTS'; i++) codes.push(await send().then(() => 'ok', e => e.code));
+
+    expect(codes[0]).toBe('BAD_REQUEST');
+    expect(codes.at(-1)).toBe('TOO_MANY_REQUESTS');
+    expect(Client.prototype.bind).not.toHaveBeenCalled();
+  });
+
   it('refuses an account no longer pending', async () => {
     const alice = await provisionAlice();
     await prisma.user.update({ where: { id: alice.id }, data: { pendingApproval: false } });

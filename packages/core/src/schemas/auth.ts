@@ -5,7 +5,7 @@
 
 import { z } from 'zod';
 
-import { EmailSchema } from './user.js';
+import { EmailSchema, MailableEmailSchema } from './user.js';
 
 /**
  * Absolute lifetime of an API session, in seconds from the login it descends from (`authTime`):
@@ -101,7 +101,7 @@ export const ConfirmEmailVerificationSchema = z.object({
 export const SubmitPendingEmailSchema = z.object({
   username: z.string().min(1, 'Username richiesto'),
   password: z.string().min(1, 'Password richiesta'),
-  email: EmailSchema,
+  email: MailableEmailSchema,
 });
 
 /** Input schema for an admin to trigger email verification for a user by userId. */

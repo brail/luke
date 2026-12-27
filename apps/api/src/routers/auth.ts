@@ -270,11 +270,6 @@ export const authRouter = router({
     .input(SubmitPendingEmailSchema)
     .mutation(async ({ input, ctx }) => {
       const { username, email } = input;
-      // A synthetic address is not one to be contacted at, and saving one would leave the account
-      // as eligible as before, so the flow could run again.
-      if (isSyntheticLdapEmail(email)) {
-        throw new TRPCError({ code: 'BAD_REQUEST', message: 'Email non valida' });
-      }
       const { user } = await verifyCredentials(ctx, input);
 
       // The password is proven from here on: a refusal can say what it is, and leaves a row.
