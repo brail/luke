@@ -194,6 +194,8 @@ export function EditTeamDialog({ open, onClose, onSaved, teamId }: EditTeamDialo
   const form = useForm<TeamFormData>({
     resolver: zodResolver(TeamFormSchema),
     defaultValues: EMPTY_TEAM,
+    // Filled when the team arrives, and again only if its stored values change.
+    values: team && { name: team.name, description: team.description ?? '' },
   });
 
   // Radix unmounts an inactive TabsContent, and every validated field lives in the "info" one:
@@ -208,12 +210,12 @@ export function EditTeamDialog({ open, onClose, onSaved, teamId }: EditTeamDialo
   const [localMemberIds, setLocalMemberIds] = useState<string[]>([]);
   const [addMemberValue, setAddMemberValue] = useState('');
 
-  useEffect(() => {
-    if (!team) return;
-    form.reset({ name: team.name, description: team.description ?? '' });
+  const [loadedTeam, setLoadedTeam] = useState<typeof team>();
+  if (team && team !== loadedTeam) {
+    setLoadedTeam(team);
     setSelectedBrandIds(new Set(team.brandScopes.map(s => s.brandId)));
     setLocalMemberIds(team.memberships.map(m => m.userId));
-  }, [team, form]);
+  }
 
   const userMap = useMemo(() => {
     const map = new Map<string, Person>();

@@ -41,6 +41,7 @@ import {
   SelectValue,
 } from '../../../../../components/ui/select';
 import { Switch } from '../../../../../components/ui/switch';
+import { useDialogOpening } from '../../../../../hooks/useDialogOpening';
 import { usePermission } from '../../../../../hooks/usePermission';
 import { trpc } from '../../../../../lib/trpc';
 import { cn } from '../../../../../lib/utils';
@@ -79,18 +80,13 @@ interface BrandDialogWithPermissionsProps {
  * @param isLoading - Shows a saving spinner on the submit button.
  */
 export function BrandDialogWithPermissions({ open, brand, onSubmit, ...props }: BrandDialogWithPermissionsProps) {
-  // One key per opening, so that the form always starts from the brand it is opened on, also when the
-  // dialog reopens while the last one is still fading out. A closing dialog keeps the brand it shows,
-  // which the page clears in the same update, and saves nothing: it would create a brand.
-  const [opening, setOpening] = useState({ open, brand, key: 0 });
-  if (open !== opening.open || (open && brand !== opening.brand)) {
-    setOpening(open ? { open, brand, key: opening.key + 1 } : { ...opening, open });
-  }
+  // While it fades out it saves nothing: the page has cleared the brand, so it would create one.
+  const opening = useDialogOpening(open, brand);
 
   return (
     <Dialog open={open} onOpenChange={props.onOpenChange}>
       <DialogContent className="sm:max-w-[500px]"> {/* px: dialog width tuned to this form's content; no exact Tailwind max-w scale match */}
-        <BrandForm key={opening.key} brand={opening.brand} onSubmit={data => { if (open) onSubmit(data); }} {...props} />
+        <BrandForm key={opening.key} brand={opening.subject} onSubmit={data => { if (open) onSubmit(data); }} {...props} />
       </DialogContent>
     </Dialog>
   );

@@ -8,6 +8,7 @@ import { SpecsheetModal } from '../SpecsheetModal';
 /**
  * The API reads the session from the `Authorization: Bearer` header only. The specsheet image
  * upload was a hand-written `fetch` that sent cookies and no header, so every upload was refused.
+ * An image added, removed or made the default reads the specsheet again: the edits in progress stay.
  */
 
 const h = vi.hoisted(() => ({
@@ -17,7 +18,8 @@ const h = vi.hoisted(() => ({
   saveComponents: vi.fn(),
   specsheet: {
     id: 'spec-1',
-    components: [],
+    madeIn: null as string | null,
+    components: [] as object[],
     images: [] as Array<{ id: string; url: string; isDefault: boolean; caption: string | null }>,
   },
 }));
@@ -50,7 +52,7 @@ afterEach(() => {
   h.deleteImage.mockReset();
   h.saveHeader.mockReset();
   h.saveComponents.mockReset();
-  h.specsheet.images = [];
+  h.specsheet = { id: 'spec-1', madeIn: null, components: [], images: [] };
 });
 
 test('an image upload carries the session token', async () => {
@@ -108,4 +110,31 @@ test.each([
   await new Promise(resolve => setTimeout(resolve, 50));
   expect(onSaved).not.toHaveBeenCalled();
   expect(onOpenChange).not.toHaveBeenCalled();
+});
+
+test('the specsheet read again for an image keeps the edits; one changed elsewhere replaces them', async () => {
+  const component = { id: 'c1', partNumber: null, component: 'Tomaia', material: null, color: null, pantoneNotes: null, order: 0, section: 'UPPER' };
+  h.specsheet = { id: 'spec-1', madeIn: 'Italy', components: [component], images: [] };
+  const modal = () => <SpecsheetModal open onOpenChange={vi.fn()} row={row} canUpdate onSaved={vi.fn()} />;
+  const screen = await render(modal());
+  const madeIn = screen.getByLabelText('Made In');
+  const names = () => [...document.querySelectorAll<HTMLInputElement>('[role="dialog"] input')].map(i => i.value);
+  await expect.element(madeIn).toHaveValue('Italy');
+  await expect.poll(names).toContain('Tomaia');
+  await madeIn.fill('Portugal');
+  const part = [...document.querySelectorAll<HTMLInputElement>('[role="dialog"] input')].find(i => i.value === 'Tomaia');
+  if (!part) throw new Error('component name input not found');
+  await userEvent.fill(part, 'Tomaia in pelle');
+
+  // As the query answers after an upload: a new specsheet that shares what did not change.
+  h.specsheet = { ...h.specsheet, images: [{ id: 'img-1', url: '/x.png', isDefault: true, caption: null }] };
+  await screen.rerender(modal());
+  await expect.element(screen.getByTitle('Elimina immagine')).toBeInTheDocument();
+  await expect.element(madeIn).toHaveValue('Portugal');
+  expect(names()).toContain('Tomaia in pelle');
+
+  h.specsheet = { ...h.specsheet, madeIn: 'Spain', components: [{ ...component, component: 'Suola' }] };
+  await screen.rerender(modal());
+  await expect.element(madeIn).toHaveValue('Spain');
+  await expect.poll(names).toContain('Suola');
 });

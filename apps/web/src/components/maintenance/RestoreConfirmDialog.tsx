@@ -2,7 +2,7 @@
 
 import { zodResolver } from '@hookform/resolvers/zod';
 import { AlertTriangle, Ban } from 'lucide-react';
-import { useEffect, useState, type ReactNode } from 'react';
+import { useState, type ReactNode } from 'react';
 import { useForm } from 'react-hook-form';
 import { z } from 'zod';
 
@@ -78,7 +78,13 @@ function DialogIconTitle({ icon, children }: { icon: ReactNode; children: ReactN
  *   that produces a new "Migrato" backup (visible in the table), itself later classified SAME.
  * - NEWER_OR_UNKNOWN: hard block, no way to proceed — migrations have no maintained rollback path.
  */
-export function RestoreConfirmDialog({
+export function RestoreConfirmDialog({ backup, ...props }: RestoreConfirmDialogProps) {
+  // The page keeps this mounted and closes it by clearing the backup: what is typed and chosen lives in
+  // a component per backup and opening, and never carries over to the next restore.
+  return backup && <RestoreDialog key={backup.id} backup={backup} {...props} />;
+}
+
+function RestoreDialog({
   open,
   onOpenChange,
   backup,
@@ -87,30 +93,17 @@ export function RestoreConfirmDialog({
   isLoading = false,
   onRunMigrationBridge,
   isBridging = false,
-}: RestoreConfirmDialogProps) {
+}: RestoreConfirmDialogProps & { backup: BackupRecord }) {
   const fmt = useFormatDate();
   const [acknowledgeMigrationBridge, setAcknowledgeMigrationBridge] = useState(false);
 
   const form = useForm<RestoreFormData>({
     resolver: zodResolver(RestoreFormSchema),
-    defaultValues: { preserveAuditLog: true, restoreFiles: false, confirmPhrase: '' },
+    defaultValues: { preserveAuditLog: true, restoreFiles: backup.scope === 'DB_AND_FILES', confirmPhrase: '' },
     // The typed phrase gates the confirm button, so validity has to track every keystroke rather
     // than settle at submit time.
     mode: 'onChange',
   });
-
-  // Reset per-target state when a different backup is targeted — this dialog may stay mounted
-  // across restore targets rather than remounting, so state must not leak between them.
-  useEffect(() => {
-    form.reset({
-      preserveAuditLog: true,
-      restoreFiles: backup?.scope === 'DB_AND_FILES',
-      confirmPhrase: '',
-    });
-    setAcknowledgeMigrationBridge(false);
-  }, [backup?.id, backup?.scope, form]);
-
-  if (!backup) return null;
 
   const canConfirmRestore = form.formState.isValid && !isLoading;
   const handleConfirmRestore = (data: RestoreFormData) => {

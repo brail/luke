@@ -8,7 +8,7 @@ import { TemplateItemDialog } from '../TemplateItemDialog';
  * A new template item of a phase that declares a duration gets its offset proposed: the furthest
  * phase item's offset plus that duration (#158). The proposal never overwrites an offset the user
  * typed, and the item's own `Durata giorni` — the span of the event — is a different field it leaves
- * alone.
+ * alone. Every opening starts from the item it is given, with the proposal on again.
  */
 
 const { DESIGN, PROTO, updateItem } = vi.hoisted(() => ({ DESIGN: 'phase-design', PROTO: 'phase-proto', updateItem: vi.fn() }));
@@ -142,3 +142,29 @@ test.each([
   expect(offered.includes('Vecchia (non attiva)')).toBe(phaseId === 'phase-old');
 });
 
+test('reopened after an unsaved edit, it starts from its item, and a new item is proposed an offset again', async () => {
+  const siblings = [{ id: 'i1', title: 'Design', phaseId: DESIGN, offsetDays: 30 }];
+  const sketch = {
+    id: 'item-3', title: 'Sketch', phaseId: null, calendarDaysRelevance: null, offsetDays: 12, durationDays: 1,
+    allDay: true, publishExternally: true, description: null, visibilities: [],
+  } as unknown as ComponentProps<typeof TemplateItemDialog>['item']; // only the fields the dialog reads
+  const at = (open: boolean, item?: typeof sketch) => (
+    <TemplateItemDialog open={open} onClose={() => undefined} onSaved={() => undefined} templateId="t1" item={item} availableFunctions={[]} siblingItems={siblings} />
+  );
+  const screen = await render(at(true, sketch));
+  const title = screen.getByLabelText('Titolo *');
+  const offset = screen.getByLabelText('Offset giorni *');
+  await title.fill('Non salvato');
+  await offset.fill('99');
+
+  await screen.rerender(at(false));
+  await screen.rerender(at(true, sketch));
+  await expect.element(title).toHaveValue('Sketch');
+  await expect.element(offset).toHaveValue(12);
+
+  await screen.rerender(at(false));
+  await screen.rerender(at(true));
+  await expect.element(title).toHaveValue('');
+  await choosePhase(screen, 'Prototipo');
+  await expect.element(offset).toHaveValue(50);
+});

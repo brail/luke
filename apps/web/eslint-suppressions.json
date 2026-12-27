@@ -1,25 +1,5 @@
 {
-  "src/app/(app)/admin/calendar-configuration/_components/TemplateItemDialog.tsx": {
-    "react-hooks/set-state-in-effect": {
-      "count": 1
-    }
-  },
-  "src/app/(app)/calendar/_components/CalendarEventNoteDialog.tsx": {
-    "react-hooks/set-state-in-effect": {
-      "count": 1
-    }
-  },
   "src/app/(app)/product/collection-layout/page.tsx": {
-    "react-hooks/set-state-in-effect": {
-      "count": 1
-    }
-  },
-  "src/app/(app)/product/merchandising-plan/_components/SpecsheetModal.tsx": {
-    "react-hooks/set-state-in-effect": {
-      "count": 1
-    }
-  },
-  "src/app/(app)/settings/company/_components/TeamDialog.tsx": {
     "react-hooks/set-state-in-effect": {
       "count": 1
     }
@@ -29,17 +9,7 @@
       "count": 4
     }
   },
-  "src/components/config/ConfigEditDialog.tsx": {
-    "react-hooks/set-state-in-effect": {
-      "count": 1
-    }
-  },
   "src/components/dashboard/widgets/ClocksWidget.tsx": {
-    "react-hooks/set-state-in-effect": {
-      "count": 1
-    }
-  },
-  "src/components/maintenance/RestoreConfirmDialog.tsx": {
     "react-hooks/set-state-in-effect": {
       "count": 1
     }

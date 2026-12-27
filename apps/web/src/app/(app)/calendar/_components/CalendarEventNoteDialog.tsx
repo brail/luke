@@ -38,12 +38,13 @@ export function CalendarEventNoteDialog({ open, onClose, eventId, eventTitle, in
   const [status, setStatus] = useState<'idle' | 'dirty' | 'saving' | 'saved'>('idle');
   const savedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  useEffect(() => {
-    if (open) {
-      setBody(initialNote);
-      setStatus('idle');
-    }
-  }, [open, eventId, initialNote]);
+  // The events are read again after every save: the note they bring replaces the text only while the
+  // user has nothing unsaved.
+  const [readNote, setReadNote] = useState(initialNote);
+  if (initialNote !== readNote) {
+    setReadNote(initialNote);
+    if ((status === 'idle' || status === 'saved') && initialNote.trim() !== body.trim()) setBody(initialNote);
+  }
 
   useEffect(() => {
     return () => { if (savedTimerRef.current) clearTimeout(savedTimerRef.current); };
@@ -53,10 +54,11 @@ export function CalendarEventNoteDialog({ open, onClose, eventId, eventTitle, in
 
   const upsertMutation = trpc.seasonCalendar.upsertNote.useMutation({
     onSuccess: () => {
-      setStatus('saved');
+      // Typed since the save was sent: still unsaved.
+      setStatus(current => (current === 'saving' ? 'saved' : current));
       void utils.seasonCalendar.listMilestones.invalidate();
       if (savedTimerRef.current) clearTimeout(savedTimerRef.current);
-      savedTimerRef.current = setTimeout(() => setStatus('idle'), 2500);
+      savedTimerRef.current = setTimeout(() => setStatus(current => (current === 'saved' ? 'idle' : current)), 2500);
     },
     onError: err => {
       setStatus('dirty');

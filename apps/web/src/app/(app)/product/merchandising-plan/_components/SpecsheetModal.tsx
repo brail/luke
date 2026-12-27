@@ -2,7 +2,7 @@
 
 import { zodResolver } from '@hookform/resolvers/zod';
 import { Plus, Trash2, Star } from 'lucide-react';
-import React, { useEffect, useState } from 'react';
+import React, { useState } from 'react';
 import { useForm } from 'react-hook-form';
 import { toast } from 'sonner';
 import { z } from 'zod';
@@ -108,7 +108,7 @@ interface Props {
 export function SpecsheetModal({ open, onOpenChange, row, canUpdate, onSaved }: Props) {
   const utils = trpc.useUtils();
 
-  const { data: specsheet, isLoading } = trpc.merchandisingPlan.getSpecsheet.useQuery(
+  const { data: specsheet } = trpc.merchandisingPlan.getSpecsheet.useQuery(
     { rowId: row.id },
     { enabled: open }
   );
@@ -117,6 +117,12 @@ export function SpecsheetModal({ open, onOpenChange, row, canUpdate, onSaved }: 
   const form = useForm<SpecsheetHeaderFormData>({
     resolver: zodResolver(SpecsheetHeaderFormSchema),
     defaultValues: EMPTY_HEADER,
+    // Filled when the specsheet arrives, and again only if its stored values change.
+    values: specsheet ? {
+      madeIn: specsheet.madeIn ?? '',
+      supplierName: specsheet.supplierName ?? '',
+      notes: specsheet.notes ?? '',
+    } : undefined,
   });
 
   // Components state (flat list, grouped by section at render time)
@@ -132,32 +138,24 @@ export function SpecsheetModal({ open, onOpenChange, row, canUpdate, onSaved }: 
     url: specsheet ? buildSpecsheetImageUploadUrl(specsheet.id) : '',
   });
 
-  // Sync local state when data arrives
-  useEffect(() => {
-    if (specsheet) {
-      form.reset({
-        madeIn: specsheet.madeIn ?? '',
-        supplierName: specsheet.supplierName ?? '',
-        notes: specsheet.notes ?? '',
-      });
-      setComponents(
-        specsheet.components.map(c => ({
-          id: c.id,
-          partNumber: c.partNumber ?? '',
-          component: c.component,
-          material: c.material ?? '',
-          color: c.color ?? '',
-          pantoneNotes: c.pantoneNotes ?? '',
-          order: c.order,
-          section: c.section as SpecsheetComponentSection,
-        }))
-      );
-    } else if (!isLoading) {
-      // Specsheet does not exist yet
-      form.reset(EMPTY_HEADER);
-      setComponents([]);
-    }
-  }, [specsheet, isLoading, form]);
+  // The stored components, when they change: an image added or removed reads the specsheet again with
+  // the same ones (structural sharing keeps their array), and must not undo the edits.
+  const [loadedComponents, setLoadedComponents] = useState<NonNullable<typeof specsheet>['components']>();
+  if (specsheet && specsheet.components !== loadedComponents) {
+    setLoadedComponents(specsheet.components);
+    setComponents(
+      specsheet.components.map(c => ({
+        id: c.id,
+        partNumber: c.partNumber ?? '',
+        component: c.component,
+        material: c.material ?? '',
+        color: c.color ?? '',
+        pantoneNotes: c.pantoneNotes ?? '',
+        order: c.order,
+        section: c.section as SpecsheetComponentSection,
+      }))
+    );
+  }
 
   const upsertSpecsheetMutation = trpc.merchandisingPlan.upsertSpecsheet.useMutation({
     onError: (err: unknown) => toast.error(getTrpcErrorMessage(err)),

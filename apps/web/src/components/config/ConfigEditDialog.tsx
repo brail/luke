@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState } from 'react';
 
 import { CONFIG_ROUTER_PREFIXES } from '@luke/core';
 
@@ -59,40 +59,16 @@ export function ConfigEditDialog({
   onSave,
   isLoading = false,
 }: ConfigEditDialogProps) {
+  // Mounted once per opening: the fields start from the configuration it opens on.
   const [formData, setFormData] = useState({
-    key: '',
-    value: '',
-    encrypt: false,
-    category: '',
+    key: config?.key ?? '',
+    // An encrypted value is not pre-populated; a plain one uses its preview if available.
+    value: config && !config.isEncrypted ? config.valuePreview || config.value || '' : '',
+    encrypt: config?.isEncrypted ?? false,
+    category: config ? getCategoryFromKey(config.key) : '',
   });
   const [errors, setErrors] = useState<Record<string, string>>({});
   const isEdit = !!config;
-
-  // Reset form when selected configuration changes
-  useEffect(() => {
-    if (config) {
-      // Edit mode: populate form with existing data
-      setFormData({
-        key: config.key,
-        // For encrypted values, don't pre-populate value field
-        // For unencrypted values, use valuePreview if available, otherwise value
-        value: config.isEncrypted
-          ? ''
-          : config.valuePreview || config.value || '',
-        encrypt: config.isEncrypted,
-        category: getCategoryFromKey(config.key),
-      });
-    } else {
-      // Create mode: empty form
-      setFormData({
-        key: '',
-        value: '',
-        encrypt: false,
-        category: '',
-      });
-    }
-    setErrors({});
-  }, [config]);
 
   const validateForm = () => {
     const newErrors: Record<string, string> = {};

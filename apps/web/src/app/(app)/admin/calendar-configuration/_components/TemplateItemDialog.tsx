@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { Controller, useForm } from 'react-hook-form';
 import { toast } from 'sonner';
 
@@ -28,6 +28,7 @@ import {
   SelectValue,
 } from '../../../../../components/ui/select';
 import { Textarea } from '../../../../../components/ui/textarea';
+import { useDialogOpening } from '../../../../../hooks/useDialogOpening';
 import { pickablePhases } from '../../../../../lib/catalogOptions';
 import { functionLabel, offeredFunctions } from '../../../../../lib/companyFunction';
 import { useIdempotentAction } from '../../../../../lib/idempotencyKey';
@@ -79,10 +80,34 @@ interface FormValues {
  *   offered only where the item already has it, so it can be removed (the API refuses saving it, #237).
  * @param siblingItems - Other items in the same template, used by the offset calculator.
  */
-export function TemplateItemDialog({ open, onClose, onSaved, templateId, item, availableFunctions, siblingItems = [] }: Props) {
+export function TemplateItemDialog({ open, item, ...props }: Props) {
+  const opening = useDialogOpening(open, item);
+  return (
+    <Dialog open={open} onOpenChange={v => { if (!v) props.onClose(); }}>
+      <DialogContent className="max-w-lg max-h-[90vh] p-0 gap-0 flex flex-col"> {/* vh: no Tailwind scale equivalent for viewport-relative height */}
+        <TemplateItemForm key={opening.key} open={open} item={opening.subject} {...props} />
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+/** The dialog's content, mounted once per opening. */
+function TemplateItemForm({ open, onClose, onSaved, templateId, item, availableFunctions, siblingItems = [] }: Props) {
   const isEdit = !!item;
   const offered = offeredFunctions(availableFunctions, item?.visibilities?.map(v => v.functionId) ?? []);
-  const { register, handleSubmit, reset, setValue, control, formState: { errors } } = useForm<FormValues>();
+  const { register, handleSubmit, setValue, control, formState: { errors } } = useForm<FormValues>({
+    defaultValues: {
+      title: item?.title ?? '',
+      phaseId: item?.phaseId ?? NO_PHASE_VALUE,
+      calendarDaysRelevance: item?.calendarDaysRelevance ?? NO_RELEVANCE_VALUE,
+      visibilityFunctionIds: item?.visibilities?.map((v: NonNullable<TemplateItem['visibilities']>[number]) => v.functionId) ?? [],
+      offsetDays: item?.offsetDays ?? 0,
+      durationDays: item?.durationDays ?? 1,
+      allDay: item?.allDay ?? true,
+      publishExternally: item?.publishExternally ?? true,
+      description: item?.description ?? '',
+    },
+  });
 
   const [relItemId, setRelItemId] = useState('');
   const [relDelta, setRelDelta] = useState('0');
@@ -104,35 +129,14 @@ export function TemplateItemDialog({ open, onClose, onSaved, templateId, item, a
     if (offset !== null) setValue('offsetDays', offset);
   };
 
-  useEffect(() => {
-    if (open) {
-      setOffsetSetByHand(false);
-      setRelItemId('');
-      setRelDelta('0');
-      reset({
-        title: item?.title ?? '',
-        phaseId: item?.phaseId ?? NO_PHASE_VALUE,
-        calendarDaysRelevance: item?.calendarDaysRelevance ?? NO_RELEVANCE_VALUE,
-        visibilityFunctionIds: item
-          ? (item.visibilities?.map((v: NonNullable<TemplateItem['visibilities']>[number]) => v.functionId) ?? [])
-          : [],
-        offsetDays: item?.offsetDays ?? 0,
-        durationDays: item?.durationDays ?? 1,
-        allDay: item?.allDay ?? true,
-        publishExternally: item?.publishExternally ?? true,
-        description: item?.description ?? '',
-      });
-    }
-  }, [open, item, reset]);
-
   const createMutation = trpc.seasonCalendar.createTemplateItem.useMutation({
     onSuccess: () => { toast.success('Item aggiunto'); onSaved(); },
     onError: err => toast.error(getTrpcErrorMessage(err)),
   });
 
-  // One key per new item (#248): a retry after a lost answer replays instead of adding it twice. The
-  // dialog stays mounted, so each opening is a new action.
-  const { submit: submitCreate } = useIdempotentAction(createMutation, { open });
+  // One key per new item (#248): a retry after a lost answer replays instead of adding it twice. This
+  // component mounts once per opening, so a new opening is a new action.
+  const { submit: submitCreate } = useIdempotentAction(createMutation);
 
   const updateMutation = trpc.seasonCalendar.updateTemplateItem.useMutation({
     onSuccess: () => { toast.success('Item aggiornato'); onSaved(); },
@@ -142,6 +146,7 @@ export function TemplateItemDialog({ open, onClose, onSaved, templateId, item, a
   const isPending = createMutation.isPending || updateMutation.isPending;
 
   const onSubmit = (values: FormValues) => {
+    if (!open) return; // fading out: the page has cleared the template and the item
     const payload = {
       title: values.title.trim(),
       phaseId: values.phaseId === NO_PHASE_VALUE ? null : values.phaseId,
@@ -161,203 +166,201 @@ export function TemplateItemDialog({ open, onClose, onSaved, templateId, item, a
   };
 
   return (
-    <Dialog open={open} onOpenChange={v => { if (!v) onClose(); }}>
-      <DialogContent className="max-w-lg max-h-[90vh] p-0 gap-0 flex flex-col"> {/* vh: no Tailwind scale equivalent for viewport-relative height */}
-        <DialogHeader className="px-6 py-4 border-b shrink-0">
-          <DialogTitle>{isEdit ? 'Modifica item' : 'Nuovo item'}</DialogTitle>
-        </DialogHeader>
-        <form onSubmit={handleSubmit(onSubmit)} className="flex flex-col flex-1 min-h-0">
-          <div className="flex-1 min-h-0 overflow-y-auto px-6 py-4 space-y-4">
-          <div className="space-y-1">
-            <Label htmlFor="title">Titolo *</Label>
-            <Input
-              id="title"
-              {...register('title', { required: 'Titolo obbligatorio' })}
-              placeholder="es. Kickoff collezione"
-            />
-            {errors.title && <p className="text-xs text-destructive">{errors.title.message}</p>}
-          </div>
+    <>
+      <DialogHeader className="px-6 py-4 border-b shrink-0">
+        <DialogTitle>{isEdit ? 'Modifica item' : 'Nuovo item'}</DialogTitle>
+      </DialogHeader>
+      <form onSubmit={handleSubmit(onSubmit)} className="flex flex-col flex-1 min-h-0">
+        <div className="flex-1 min-h-0 overflow-y-auto px-6 py-4 space-y-4">
+        <div className="space-y-1">
+          <Label htmlFor="title">Titolo *</Label>
+          <Input
+            id="title"
+            {...register('title', { required: 'Titolo obbligatorio' })}
+            placeholder="es. Kickoff collezione"
+          />
+          {errors.title && <p className="text-xs text-destructive">{errors.title.message}</p>}
+        </div>
 
-          <div className="space-y-1">
-            <Label>Fase</Label>
-            <Controller
-              name="phaseId"
-              control={control}
-              render={({ field }) => (
-                <PhaseSelect value={field.value} onValueChange={value => { field.onChange(value); proposeOffset(value); }} phases={phaseOptions} />
-              )}
-            />
-            <p className="text-xs text-muted-foreground">
-              Propagata all&apos;evento generato quando il template viene applicato al calendario.
-            </p>
-          </div>
-
-          <div className="space-y-1">
-            <Label>Conteggio giorni scadenza</Label>
-            <Controller
-              name="calendarDaysRelevance"
-              control={control}
-              render={({ field }) => (
-                <CalendarDaysRelevanceSelect value={field.value} onValueChange={field.onChange} />
-              )}
-            />
-            <p className="text-xs text-muted-foreground">
-              Propagato all&apos;evento generato quando il template viene applicato al calendario.
-            </p>
-          </div>
-
-          <div className="grid grid-cols-2 gap-3">
-            <div className="space-y-1">
-              <Label htmlFor="offsetDays">Offset giorni *</Label>
-              <Input
-                id="offsetDays"
-                type="number"
-                {...register('offsetDays', { required: true, valueAsNumber: true, onChange: () => setOffsetSetByHand(true) })}
-              />
-              <p className="text-xs text-muted-foreground">Giorni dall&apos;anchor date (negativo = prima). Una fase con durata lo propone.</p>
-            </div>
-            <div className="space-y-1">
-              <Label htmlFor="durationDays">Durata giorni</Label>
-              <Input
-                id="durationDays"
-                type="number"
-                min={1}
-                {...register('durationDays', { valueAsNumber: true, min: 1 })}
-              />
-              <p className="text-xs text-muted-foreground">1 = evento di un giorno singolo, N = N giorni consecutivi</p>
-            </div>
-          </div>
-
-          {siblingItems.length > 0 && (() => {
-            const relItem = siblingItems.find(i => i.id === relItemId);
-            const delta = parseInt(relDelta, 10);
-            const computed = relItem && !isNaN(delta) ? relItem.offsetDays + delta : null;
-            return (
-              <div className="rounded-md border px-3 py-2 space-y-2 bg-muted/20">
-                <p className="text-xs font-medium text-muted-foreground">Calcola offset da altro item <span className="font-normal">(solo aiuto al calcolo, non crea una dipendenza)</span></p>
-                <div className="flex items-center gap-2">
-                  <Select value={relItemId} onValueChange={setRelItemId}>
-                    <SelectTrigger size="sm" className="flex-1"><SelectValue placeholder="Scegli item…" /></SelectTrigger>
-                    <SelectContent>
-                      {siblingItems.map(s => (
-                        <SelectItem key={s.id} value={s.id}>
-                          {s.title} ({s.offsetDays >= 0 ? '+' : ''}{s.offsetDays}gg)
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                  <Input
-                    type="number"
-                    value={relDelta}
-                    onChange={e => setRelDelta(e.target.value)}
-                    className="h-8 text-xs w-20"
-                    placeholder="±gg"
-                    disabled={!relItemId}
-                  />
-                  {computed !== null && (
-                    <>
-                      <span className="text-xs text-muted-foreground shrink-0">= {computed >= 0 ? '+' : ''}{computed}gg</span>
-                      <Button
-                        type="button"
-                        variant="outline"
-                        size="sm"
-                        className="h-8 text-xs shrink-0"
-                        onClick={() => { setOffsetSetByHand(true); setValue('offsetDays', computed); }}
-                      >
-                        Usa
-                      </Button>
-                    </>
-                  )}
-                </div>
-              </div>
-            );
-          })()}
-
-          <div className="space-y-2">
-            <Label>Visibile a *</Label>
-            <Controller
-              name="visibilityFunctionIds"
-              control={control}
-              rules={{ validate: v => (v?.length ?? 0) > 0 || 'Seleziona almeno una funzione' }}
-              render={({ field }) => (
-                <div className="flex flex-wrap gap-3">
-                  {offered.map(fn => {
-                    const isChecked = field.value?.includes(fn.id) ?? false;
-                    return (
-                      <label key={fn.id} className="flex items-center gap-1.5 cursor-pointer">
-                        <Checkbox
-                          checked={isChecked}
-                          onCheckedChange={() =>
-                            field.onChange(
-                              isChecked
-                                ? field.value.filter((s: string) => s !== fn.id)
-                                : [...(field.value ?? []), fn.id]
-                            )
-                          }
-                        />
-                        <span className={cn('text-sm', !fn.isActive && 'text-muted-foreground')}>{functionLabel(fn)}</span>
-                      </label>
-                    );
-                  })}
-                </div>
-              )}
-            />
-            {errors.visibilityFunctionIds && (
-              <p className="text-xs text-destructive">{errors.visibilityFunctionIds.message}</p>
+        <div className="space-y-1">
+          <Label>Fase</Label>
+          <Controller
+            name="phaseId"
+            control={control}
+            render={({ field }) => (
+              <PhaseSelect value={field.value} onValueChange={value => { field.onChange(value); proposeOffset(value); }} phases={phaseOptions} />
             )}
-          </div>
+          />
+          <p className="text-xs text-muted-foreground">
+            Propagata all&apos;evento generato quando il template viene applicato al calendario.
+          </p>
+        </div>
 
-          <div className="flex items-center gap-2">
-            <Controller
-              name="allDay"
-              control={control}
-              render={({ field }) => (
-                <Checkbox
-                  id="allDay"
-                  checked={field.value}
-                  onCheckedChange={field.onChange}
-                />
-              )}
-            />
-            <Label htmlFor="allDay">Tutto il giorno</Label>
-          </div>
+        <div className="space-y-1">
+          <Label>Conteggio giorni scadenza</Label>
+          <Controller
+            name="calendarDaysRelevance"
+            control={control}
+            render={({ field }) => (
+              <CalendarDaysRelevanceSelect value={field.value} onValueChange={field.onChange} />
+            )}
+          />
+          <p className="text-xs text-muted-foreground">
+            Propagato all&apos;evento generato quando il template viene applicato al calendario.
+          </p>
+        </div>
 
-          <div className="flex items-center gap-2">
-            <Controller
-              name="publishExternally"
-              control={control}
-              render={({ field }) => (
-                <Checkbox
-                  id="publishExternally"
-                  checked={field.value}
-                  onCheckedChange={field.onChange}
-                />
-              )}
-            />
-            <Label htmlFor="publishExternally">Pubblica su Google Calendar</Label>
-          </div>
-
+        <div className="grid grid-cols-2 gap-3">
           <div className="space-y-1">
-            <Label htmlFor="item-description">Descrizione</Label>
-            <Textarea
-              id="item-description"
-              {...register('description')}
-              placeholder="Descrizione opzionale"
-              rows={2}
+            <Label htmlFor="offsetDays">Offset giorni *</Label>
+            <Input
+              id="offsetDays"
+              type="number"
+              {...register('offsetDays', { required: true, valueAsNumber: true, onChange: () => setOffsetSetByHand(true) })}
             />
+            <p className="text-xs text-muted-foreground">Giorni dall&apos;anchor date (negativo = prima). Una fase con durata lo propone.</p>
           </div>
+          <div className="space-y-1">
+            <Label htmlFor="durationDays">Durata giorni</Label>
+            <Input
+              id="durationDays"
+              type="number"
+              min={1}
+              {...register('durationDays', { valueAsNumber: true, min: 1 })}
+            />
+            <p className="text-xs text-muted-foreground">1 = evento di un giorno singolo, N = N giorni consecutivi</p>
           </div>
+        </div>
 
-          <DialogFooter className="px-6 py-4 border-t shrink-0">
-            <Button type="button" variant="outline" onClick={onClose} disabled={isPending}>
-              Annulla
-            </Button>
-            <Button type="submit" disabled={isPending}>
-              {isPending ? 'Salvataggio…' : 'Salva'}
-            </Button>
-          </DialogFooter>
-        </form>
-      </DialogContent>
-    </Dialog>
+        {siblingItems.length > 0 && (() => {
+          const relItem = siblingItems.find(i => i.id === relItemId);
+          const delta = parseInt(relDelta, 10);
+          const computed = relItem && !isNaN(delta) ? relItem.offsetDays + delta : null;
+          return (
+            <div className="rounded-md border px-3 py-2 space-y-2 bg-muted/20">
+              <p className="text-xs font-medium text-muted-foreground">Calcola offset da altro item <span className="font-normal">(solo aiuto al calcolo, non crea una dipendenza)</span></p>
+              <div className="flex items-center gap-2">
+                <Select value={relItemId} onValueChange={setRelItemId}>
+                  <SelectTrigger size="sm" className="flex-1"><SelectValue placeholder="Scegli item…" /></SelectTrigger>
+                  <SelectContent>
+                    {siblingItems.map(s => (
+                      <SelectItem key={s.id} value={s.id}>
+                        {s.title} ({s.offsetDays >= 0 ? '+' : ''}{s.offsetDays}gg)
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+                <Input
+                  type="number"
+                  value={relDelta}
+                  onChange={e => setRelDelta(e.target.value)}
+                  className="h-8 text-xs w-20"
+                  placeholder="±gg"
+                  disabled={!relItemId}
+                />
+                {computed !== null && (
+                  <>
+                    <span className="text-xs text-muted-foreground shrink-0">= {computed >= 0 ? '+' : ''}{computed}gg</span>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      className="h-8 text-xs shrink-0"
+                      onClick={() => { setOffsetSetByHand(true); setValue('offsetDays', computed); }}
+                    >
+                      Usa
+                    </Button>
+                  </>
+                )}
+              </div>
+            </div>
+          );
+        })()}
+
+        <div className="space-y-2">
+          <Label>Visibile a *</Label>
+          <Controller
+            name="visibilityFunctionIds"
+            control={control}
+            rules={{ validate: v => (v?.length ?? 0) > 0 || 'Seleziona almeno una funzione' }}
+            render={({ field }) => (
+              <div className="flex flex-wrap gap-3">
+                {offered.map(fn => {
+                  const isChecked = field.value?.includes(fn.id) ?? false;
+                  return (
+                    <label key={fn.id} className="flex items-center gap-1.5 cursor-pointer">
+                      <Checkbox
+                        checked={isChecked}
+                        onCheckedChange={() =>
+                          field.onChange(
+                            isChecked
+                              ? field.value.filter((s: string) => s !== fn.id)
+                              : [...(field.value ?? []), fn.id]
+                          )
+                        }
+                      />
+                      <span className={cn('text-sm', !fn.isActive && 'text-muted-foreground')}>{functionLabel(fn)}</span>
+                    </label>
+                  );
+                })}
+              </div>
+            )}
+          />
+          {errors.visibilityFunctionIds && (
+            <p className="text-xs text-destructive">{errors.visibilityFunctionIds.message}</p>
+          )}
+        </div>
+
+        <div className="flex items-center gap-2">
+          <Controller
+            name="allDay"
+            control={control}
+            render={({ field }) => (
+              <Checkbox
+                id="allDay"
+                checked={field.value}
+                onCheckedChange={field.onChange}
+              />
+            )}
+          />
+          <Label htmlFor="allDay">Tutto il giorno</Label>
+        </div>
+
+        <div className="flex items-center gap-2">
+          <Controller
+            name="publishExternally"
+            control={control}
+            render={({ field }) => (
+              <Checkbox
+                id="publishExternally"
+                checked={field.value}
+                onCheckedChange={field.onChange}
+              />
+            )}
+          />
+          <Label htmlFor="publishExternally">Pubblica su Google Calendar</Label>
+        </div>
+
+        <div className="space-y-1">
+          <Label htmlFor="item-description">Descrizione</Label>
+          <Textarea
+            id="item-description"
+            {...register('description')}
+            placeholder="Descrizione opzionale"
+            rows={2}
+          />
+        </div>
+        </div>
+
+        <DialogFooter className="px-6 py-4 border-t shrink-0">
+          <Button type="button" variant="outline" onClick={onClose} disabled={isPending}>
+            Annulla
+          </Button>
+          <Button type="submit" disabled={isPending}>
+            {isPending ? 'Salvataggio…' : 'Salva'}
+          </Button>
+        </DialogFooter>
+      </form>
+    </>
   );
 }

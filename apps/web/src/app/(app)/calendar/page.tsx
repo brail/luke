@@ -688,6 +688,7 @@ export default function CalendarPage() {
       {/* Personal note dialog */}
       {noteEvent && (
         <CalendarEventNoteDialog
+          key={noteEvent.id}
           open={!!noteEventId}
           onClose={() => setNoteEventId(null)}
           eventId={noteEvent.id}
