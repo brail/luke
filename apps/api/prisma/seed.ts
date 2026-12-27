@@ -7,10 +7,10 @@
  * - seedAppConfigs(prisma): Creates base configurations (no LDAP)
  */
 
-import { homedir } from 'os';
 import { join } from 'path';
 
 import { APP_CONFIG_DEFAULTS, DEFAULT_PASSWORD_POLICY, type AppConfigKey } from '@luke/core';
+import { LUKE_DATA_DIR } from '@luke/core/server';
 import { createPrismaClient, type PrismaClient } from '@luke/db';
 
 import { getConfigOrDefault, prepareConfigWrite } from '../src/lib/configManager';
@@ -143,7 +143,7 @@ export async function seedAppConfigs(prisma: PrismaClient): Promise<void> {
     },
     {
       key: 'storage.local.basePath',
-      value: join(homedir(), '.luke', 'storage'),
+      value: join(LUKE_DATA_DIR, 'storage'),
       encrypt: false,
     },
     {

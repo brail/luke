@@ -15,11 +15,12 @@ import { fileURLToPath, pathToFileURL } from 'url';
 
 import { describe, expect, it } from 'vitest';
 
-const SOURCE = pathToFileURL(join(fileURLToPath(new URL('.', import.meta.url)), '..', 'secrets.server.ts')).href;
+const SRC = join(fileURLToPath(new URL('.', import.meta.url)), '..', '..');
 
-/** A separate Node process deriving a secret from the key under `home`. */
-function deriveInChild(home: string): Promise<string> {
-  const script = `import(${JSON.stringify(SOURCE)}).then(m => process.stdout.write(m.deriveSecret('probe')))`;
+/** What `expression` gives on the module `m` (a path under `src`), in a separate Node process at `home`. */
+function evaluateInChild(home: string, module: string, expression: string): Promise<string> {
+  const source = pathToFileURL(join(SRC, module)).href;
+  const script = `import(${JSON.stringify(source)}).then(m => process.stdout.write(${expression}))`;
   return new Promise((resolve, reject) => {
     const child = spawn(process.execPath, ['--no-warnings', '-e', script], { env: { ...process.env, HOME: home } });
     let out = '';
@@ -29,6 +30,9 @@ function deriveInChild(home: string): Promise<string> {
     child.on('close', code => (code === 0 ? resolve(out) : reject(new Error(err || `exit ${code}`))));
   });
 }
+
+/** A separate Node process deriving a secret from the key under `home`. */
+const deriveInChild = (home: string) => evaluateInChild(home, 'crypto/secrets.server.ts', "m.deriveSecret('probe')");
 
 describe('getMasterKey on a fresh home', () => {
   it('gives every concurrent process the same key and leaves no temporary file', async () => {
@@ -45,4 +49,16 @@ describe('getMasterKey on a fresh home', () => {
       }
     }
   }, 60_000);
+
+  it('puts the key in `LUKE_DATA_DIR`, which spells the same path on its own', async () => {
+    const home = mkdtempSync(join(tmpdir(), 'luke-master-key-'));
+    try {
+      await deriveInChild(home);
+      const dataDir = await evaluateInChild(home, 'server/dataDir.ts', 'm.LUKE_DATA_DIR');
+
+      expect(readdirSync(dataDir)).toEqual(['secret.key']);
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
 });

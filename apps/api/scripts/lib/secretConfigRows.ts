@@ -5,17 +5,17 @@
  */
 
 import { existsSync } from 'fs';
-import { homedir } from 'os';
 import { join } from 'path';
 
 import { CONFIG_SECRET_PLACEHOLDER, SECRET_CONFIG_KEYS, isSecretConfigKey, validateConfigValue } from '@luke/core';
+import { LUKE_DATA_DIR } from '@luke/core/server';
 import type { PrismaClient } from '@luke/db';
 
 import { logAudit } from '../../src/lib/auditLog.js';
 import { decryptValue, encryptValue } from '../../src/lib/configManager.js';
 
 /** Where the API keeps its master key (`getMasterKey` in `@luke/core/server`). */
-const MASTER_KEY_PATH = join(homedir(), '.luke', 'secret.key');
+const MASTER_KEY_PATH = join(LUKE_DATA_DIR, 'secret.key');
 
 /** The script stops before writing anything: the reason is safe to print. */
 export class EncryptSecretsRefused extends Error {}
@@ -46,8 +46,6 @@ export async function encryptPlainSecretRows(
 
   // `getMasterKey` creates a key when the file is missing: encrypting under a key the API does not
   // hold would make every row this script touches unreadable.
-  // ponytail: duplicates the private MASTER_KEY_PATH of `secrets.server.ts`; export it from there if
-  // the key ever moves.
   if (!existsSync(options.masterKeyPath ?? MASTER_KEY_PATH)) {
     throw new EncryptSecretsRefused(
       'no master key file: run inside the API container, whose volume holds the key the rows were encrypted with'

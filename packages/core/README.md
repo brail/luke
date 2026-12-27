@@ -54,7 +54,7 @@ Shared, runtime-neutral contracts for the Luke monorepo: Zod schemas and their i
 
 ### Additional entry points
 
-- `@luke/core/server` exports the master-key secret derivation helpers and the AppConfig-backed RBAC cache (`getRbacConfig`, which reads the stored role defaults per entry and merges them per section over the static table; `mergeSectionAccessDefaults`; `setRbacConfigWarningHandler`), and the outbound policy (ADR-058: `OUTBOUND_FAMILIES`, `initOutboundPolicy`, `assertOutboundAllowed`, `outboundFetch`, `OutboundRefusedError`, the test seam `resetOutboundPolicyForTests`), kept on `globalThis` so every copy of the module reads one policy. It is server-only and must never be imported by a client component.
+- `@luke/core/server` exports the master-key secret derivation helpers and the AppConfig-backed RBAC cache (`getRbacConfig`, which reads the stored role defaults per entry and merges them per section over the static table; `mergeSectionAccessDefaults`; `setRbacConfigWarningHandler`), and the outbound policy (ADR-058: `OUTBOUND_FAMILIES`, `initOutboundPolicy`, `assertOutboundAllowed`, `outboundFetch`, `OutboundRefusedError`, the test seam `resetOutboundPolicyForTests`), kept on `globalThis` so every copy of the module reads one policy, and `LUKE_DATA_DIR`, the API's data directory (`~/.luke`). It is server-only and must never be imported by a client component.
 - There is no other entry point (ADR-037): the date helpers (`CalendarDate`, `calendarDateIn`, `formatInstant`, `formatCalendarDate`, …) are in the main entry.
 <!-- luke-docs:end:exports -->
 

@@ -6,13 +6,13 @@
  */
 
 import { randomUUID } from 'crypto';
-import { homedir } from 'os';
 import { join } from 'path';
 
 import { TRPCError } from '@trpc/server';
 import { z } from 'zod';
 
 import { PRESIGNED_UPLOAD_BUCKETS, storageSaveConfigSchema, type Permission, type StorageBucket } from '@luke/core';
+import { LUKE_DATA_DIR } from '@luke/core/server';
 
 import { logAudit } from '../lib/auditLog';
 import { getConfig, getConfigForForm, getConfigOrDefault, rethrowUnreadable, saveConfigs } from '../lib/configManager';
@@ -297,7 +297,7 @@ export const storageRouter = router({
       return {
         type,
         local: {
-          basePath: basePath || join(homedir(), '.luke', 'storage'),
+          basePath: basePath || join(LUKE_DATA_DIR, 'storage'),
           maxFileSizeMB,
           enableProxy,
         },

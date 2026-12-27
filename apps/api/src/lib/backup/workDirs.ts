@@ -5,8 +5,9 @@
  */
 
 import { rm } from 'fs/promises';
-import { homedir } from 'os';
 import { join } from 'path';
+
+import { LUKE_DATA_DIR } from '@luke/core/server';
 
 import type { FastifyBaseLogger } from 'fastify';
 
@@ -14,9 +15,9 @@ import type { FastifyBaseLogger } from 'fastify';
 export const TEMP_ROOTS = ['backup-tmp', 'restore-tmp', 'bridge-tmp'] as const;
 export type TempRoot = (typeof TEMP_ROOTS)[number];
 
-let lukeDir = join(homedir(), '.luke');
+let lukeDir = LUKE_DATA_DIR;
 
-/** The API's data directory, as backup work and the restore marker use it (the master key's path is `@luke/core`'s). */
+/** The API's data directory, as backup work and the restore marker use it: `LUKE_DATA_DIR`, unless a test moved it. */
 export function lukeDataDir(): string {
   return lukeDir;
 }

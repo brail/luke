@@ -26,6 +26,7 @@ import {
   type StorageType,
   type StoredObjectMeta,
 } from '@luke/core';
+import { LUKE_DATA_DIR } from '@luke/core/server';
 import type { PrismaClient } from '@luke/db';
 
 import { logAudit, type AuditContext } from '../lib/auditLog';
@@ -57,7 +58,7 @@ let providerInitPromise: Promise<IStorageProvider> | null = null;
  * reaper used to read it raw, and with a `~/…` value it swept a directory that does not exist.
  */
 export function resolveLocalBasePath(configured: string | null): string {
-  const raw = configured || join(homedir(), '.luke', 'storage');
+  const raw = configured || join(LUKE_DATA_DIR, 'storage');
   return raw.startsWith('~/') ? join(homedir(), raw.slice(2)) : raw;
 }
 
