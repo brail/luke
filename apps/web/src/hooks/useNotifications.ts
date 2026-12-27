@@ -1,7 +1,5 @@
 'use client';
 
-import { useRef } from 'react';
-
 import { useAppContext } from '../contexts/AppContextProvider';
 import { useSseFallbackPoll, useSseMessage } from '../contexts/SseProvider';
 import { trpc } from '../lib/trpc';
@@ -27,11 +25,6 @@ export function useNotifications() {
   const listQuery = trpc.notifications.list.useQuery({ limit: 20 }, { refetchInterval });
   const countQuery = trpc.notifications.counts.useQuery(undefined, { refetchInterval });
 
-  // Read inside the SSE handler without forcing a reconnect when the user switches season —
-  // the shared connection itself is season-agnostic.
-  const seasonIdRef = useRef(season?.id);
-  seasonIdRef.current = season?.id;
-
   useSseMessage<SseMessage>(data => {
     if (data.type === 'notification' || data.type === 'connected') {
       void utils.notifications.list.invalidate();
@@ -42,7 +35,7 @@ export function useNotifications() {
       } else if (data.entity === 'kimo') {
         void utils.sales.statistics.kimo.getSyncState.invalidate();
       }
-    } else if (data.type === 'calendar-updated' && data.seasonId === seasonIdRef.current) {
+    } else if (data.type === 'calendar-updated' && data.seasonId === season?.id) {
       // Scoped to the season currently in view — otherwise every connected client would
       // refetch calendar/alert-engine data for seasons it isn't even looking at.
       void utils.seasonCalendar.listMilestones.invalidate();

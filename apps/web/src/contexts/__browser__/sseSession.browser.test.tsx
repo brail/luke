@@ -11,7 +11,8 @@ import { SseProvider, useSseConnected, useSseFallbackPoll, useSseMessage } from 
  * The shared SSE stream and the session (ADR-052): a pushed `session-revoked` signs the tab out at
  * once; while the stream is open, `useSseConnected` lets polling stop, and a dropped or silent stream
  * turns it back on; a ticket refused because the session ended is not asked for again, and one
- * refused with a wait is asked for after it.
+ * refused with a wait is asked for after it. One mounted provider holds one stream, however often the
+ * page renders, and each message reaches the handler of the last render.
  */
 
 const h = vi.hoisted(() => ({ endSession: vi.fn() }));
@@ -178,4 +179,52 @@ test('the first open asks for no catch-up, a reopen does', async () => {
   await vi.waitFor(() => expect(sources).toHaveLength(2));
   sources[1]?.emit({ type: 'connected' });
   expect(received).toEqual(['connected']);
+});
+
+test('one provider asks for one ticket and opens one stream, however often the page renders', async () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  network.mockImplementation(async () => Response.json({ result: { data: { ticket: 't' } } }));
+  const page = () => (
+    <TRPCProvider>
+      <SseProvider>
+        <Connected />
+      </SseProvider>
+    </TRPCProvider>
+  );
+  const screen = await render(page());
+  await vi.waitFor(() => expect(sources).toHaveLength(1));
+  sources[0]?.onopen?.();
+  await expect.element(screen.getByText('stream open')).toBeInTheDocument();
+
+  await screen.rerender(page());
+  await screen.rerender(page());
+  // Past the first reconnect delay, short of the silence that counts as dead.
+  await vi.advanceTimersByTimeAsync(60_000);
+
+  expect(ticketCalls()).toBe(1);
+  expect(sources).toHaveLength(1);
+  await expect.element(screen.getByText('stream open')).toBeInTheDocument();
+});
+
+test('a message reaches the handler of the last render, once', async () => {
+  network.mockImplementation(async () => Response.json({ result: { data: { ticket: 't' } } }));
+  function Tagged({ tag }: { tag: string }) {
+    useSseMessage<{ type: string }>(data => received.push(`${tag}: ${data.type}`));
+    return null;
+  }
+  const page = (tag: string) => (
+    <TRPCProvider>
+      <SseProvider>
+        <Tagged tag={tag} />
+      </SseProvider>
+    </TRPCProvider>
+  );
+  const screen = await render(page('before'));
+  await expect.poll(() => sources.length).toBe(1);
+
+  sources[0]?.emit({ type: 'notification' });
+  await screen.rerender(page('after'));
+  sources[0]?.emit({ type: 'notification' });
+
+  expect(received).toEqual(['before: notification', 'after: notification']);
 });

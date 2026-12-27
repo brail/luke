@@ -104,11 +104,6 @@
       "count": 1
     }
   },
-  "src/contexts/SseProvider.tsx": {
-    "react-hooks/refs": {
-      "count": 1
-    }
-  },
   "src/hooks/useMenuPreferences.ts": {
     "react-hooks/set-state-in-effect": {
       "count": 1
@@ -116,11 +111,6 @@
   },
   "src/hooks/useMobile.tsx": {
     "react-hooks/set-state-in-effect": {
-      "count": 1
-    }
-  },
-  "src/hooks/useNotifications.ts": {
-    "react-hooks/refs": {
       "count": 1
     }
   }
