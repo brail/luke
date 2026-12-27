@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useSyncExternalStore } from 'react';
 
 import {
   DEFAULT_CLOCKS_TIMEZONES,
@@ -25,6 +25,16 @@ const TZ_LABELS: Record<string, string> = {
   'America/Chicago': 'Chicago',
 };
 
+const MINUTE_MS = 60_000;
+
+/** The minute shown: a new minute of the instant is a new one on every clock (zone offsets are whole minutes). */
+const currentMinute = () => Math.floor(Date.now() / MINUTE_MS);
+
+function everySecond(onTick: () => void) {
+  const timer = setInterval(onTick, 1000);
+  return () => clearInterval(timer);
+}
+
 function formatTime(tz: string, now: Date): string {
   return formatInstant(now, tz, NUMERIC_TIME, DEFAULT_LOCALE);
 }
@@ -48,27 +58,15 @@ function getCnWindowStatus(shanghaiHour: number): { open: boolean; suffix: strin
  *
  * The first two timezones are displayed as large primary clocks; additional ones appear
  * as a compact list. Shows a China business-hours indicator based on the Asia/Shanghai time.
- * Updates every second but re-renders only when the minute changes.
+ * Checks the time every second but re-renders only when the minute changes; the server renders no time.
  *
  * @param settings - Widget settings typed as `ClocksSettings`; falls back to `DEFAULT_CLOCKS_TIMEZONES`.
  */
 export function ClocksWidget({ settings }: { settings?: Record<string, unknown> }) {
-  const [now, setNow] = useState<Date | null>(null);
+  const minute = useSyncExternalStore(everySecond, currentMinute, () => null);
+  const now = minute === null ? null : new Date(minute * MINUTE_MS);
   // Valid zones: the settings are checked on save, and dropped on read when stored before that.
   const timezones = (settings as ClocksSettings | undefined)?.timezones ?? [...DEFAULT_CLOCKS_TIMEZONES];
-
-  useEffect(() => {
-    setNow(new Date());
-    const timer = setInterval(() => {
-      setNow(prev => {
-        const next = new Date();
-        // A new minute of the instant is a new minute on every clock (zone offsets are whole minutes).
-        if (prev && Math.floor(prev.getTime() / 60_000) === Math.floor(next.getTime() / 60_000)) return prev;
-        return next;
-      });
-    }, 1000);
-    return () => clearInterval(timer);
-  }, []);
 
   const [primary, secondary, ...rest] = timezones;
   const cnStatus = now ? getCnWindowStatus(getShanghaiHour(now)) : null;

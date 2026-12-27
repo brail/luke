@@ -46,14 +46,10 @@ export function AppContextProvider({ children }: AppContextProviderProps) {
     enabled: !!session?.user, // Enabled only when the user is authenticated
   });
 
-  // Error handling and setup reset
-  React.useEffect(() => {
-    if (contextQuery.error?.data?.code === 'PRECONDITION_FAILED') {
-      setNeedsSetup(true);
-    } else if (contextQuery.data) {
-      setNeedsSetup(false);
-    }
-  }, [contextQuery.error, contextQuery.data]);
+  // A state, not a value of the query: a query without data drops its error while it asks again, and
+  // the setup would close at every retry.
+  const isMissing = contextQuery.error?.data?.code === 'PRECONDITION_FAILED';
+  if (isMissing !== needsSetup && (isMissing || contextQuery.data)) setNeedsSetup(isMissing);
 
   const contextValue: AppContextType = {
     brand: contextQuery.data?.brand || null,

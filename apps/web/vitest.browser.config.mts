@@ -109,6 +109,9 @@ export default defineConfig({
       // Added for ClusterOverview.browser.test.tsx, the first to mount Control's cluster tab, whose
       // other views draw with recharts: listed up front for the same cold-cache reason.
       'recharts',
+      // Added for useMobile and ClocksWidget.browser.test.tsx, the first to render on the server too:
+      // listed up front for the same cold-cache reason.
+      'react-dom/server',
     ],
   },
   // Next inlines `process.env.NEXT_PUBLIC_*` at build time; the test browser has no `process`. Left
