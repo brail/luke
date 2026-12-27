@@ -317,6 +317,23 @@ test('company profile: the stored profile fills the form', async () => {
   await expect.element(screen.getByLabelText('Ragione sociale *')).toHaveValue('Febos S.r.l.');
 });
 
+test('company profile: the same profile read again keeps the edits, a changed one replaces them', async () => {
+  const updatedAt = '2026-12-01T10:00:00.000Z';
+  const stored = { legalName: 'Febos S.r.l.', displayName: 'Febos', updatedAt };
+  h.state.profile = read(stored);
+  const screen = await render(<ProfileTab />);
+  const legalName = screen.getByLabelText('Ragione sociale *');
+  await legalName.fill('In modifica');
+
+  h.state.profile = read({ ...stored });
+  await screen.rerender(<ProfileTab />);
+  await expect.element(legalName).toHaveValue('In modifica');
+
+  h.state.profile = read({ ...stored, legalName: 'Febos S.p.A.', updatedAt: '2026-12-02T10:00:00.000Z' });
+  await screen.rerender(<ProfileTab />);
+  await expect.element(legalName).toHaveValue('Febos S.p.A.');
+});
+
 test('business time zone: a failed read shows the error, not the default as if it were stored', async () => {
   h.state.zone = failed();
   const screen = await render(<BusinessTimeZoneCard />);

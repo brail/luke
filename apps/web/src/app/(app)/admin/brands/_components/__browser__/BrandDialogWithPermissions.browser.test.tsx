@@ -1,5 +1,6 @@
 import { type ComponentProps } from 'react';
-import { expect, test, vi } from 'vitest';
+import { afterEach, expect, test, vi } from 'vitest';
+import { userEvent } from 'vitest/browser';
 import { render } from 'vitest-browser-react';
 
 import { TooltipProvider } from '../../../../../../components/ui/tooltip';
@@ -11,6 +12,8 @@ import { BrandDialogWithPermissions } from '../BrandDialogWithPermissions';
  * create or update, read-only is read without create, the logo is update. No role grants update
  * without create, so the cases hold arbitrary permission sets through `hasPermission` instead of
  * real roles; the session only has to carry a role at all, and without one nothing is granted.
+ *
+ * Every opening starts from the brand it is given: nothing typed or uploaded in an earlier one stays.
  */
 
 const h = vi.hoisted((): { held: Set<string>; role: string | null; navEnabled: unknown } => ({
@@ -142,4 +145,93 @@ test.each([
   const screen = await open([...held]);
   await expect.element(screen.getByRole('heading')).toBeVisible();
   expect(h.navEnabled).toBe(enabled);
+});
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
+
+const adidas = { ...brand, id: 'b-2', code: 'adidas', name: 'Adidas' };
+
+/** The dialog as the page drives it: closing clears the brand in the same update. */
+function editor(value: Brand | null, isOpen = true, onSubmit = vi.fn()) {
+  h.held = new Set(['brands:read', 'brands:create', 'brands:update']);
+  h.role = 'editor';
+  return (
+    <TooltipProvider delayDuration={0}>
+      <BrandDialogWithPermissions open={isOpen} onOpenChange={vi.fn()} brand={value} onSubmit={onSubmit} isLoading={false} />
+    </TooltipProvider>
+  );
+}
+
+test.each([
+  ['the same brand', brand, 'nike', 'Nike'],
+  ['another brand', adidas, 'adidas', 'Adidas'],
+  ['a new brand', null, '', ''],
+])('reopened on %s after an unsaved edit, it starts from that brand', async (_case, next, code, name) => {
+  const screen = await render(editor(brand));
+  await screen.getByPlaceholder('es. Nike, Adidas').fill('Non salvato');
+
+  await screen.rerender(editor(null, false));
+  await screen.rerender(editor(next));
+
+  await expect.element(screen.getByPlaceholder('es. Nike, Adidas')).toHaveValue(name);
+  await expect.element(screen.getByPlaceholder('es. nike-2024')).toHaveValue(code);
+});
+
+test('it opens with the focus on the code', async () => {
+  const screen = await render(editor(null));
+  await expect.element(screen.getByPlaceholder('es. nike-2024')).toHaveFocus();
+});
+
+test('closing the dialog stops a logo still uploading, which does not reach the next brand', async () => {
+  let finish = () => {};
+  const abort = vi.fn();
+  class SlowXhr {
+    status = 200;
+    responseText = JSON.stringify({ fileObjectId: 'file-1', publicUrl: 'data:image/gif;base64,R0lGODlhAQABAAAAACH5BAEKAAEALAAAAAABAAEAAAICTAEAOw==' });
+    upload = { addEventListener: () => undefined };
+    addEventListener(type: string, listener: () => void) {
+      if (type === 'load') finish = listener;
+    }
+    open() {}
+    setRequestHeader() {}
+    send() {}
+    abort = abort;
+  }
+  vi.stubGlobal('XMLHttpRequest', SlowXhr);
+  const onSubmit = vi.fn();
+  const screen = await render(editor(brand));
+  const input = document.querySelector<HTMLInputElement>('[role="dialog"] input[type="file"]');
+  if (!input) throw new Error('file input not found');
+  await userEvent.upload(input, new File(['logo'], 'logo.png', { type: 'image/png' }));
+  await expect.element(screen.getByText('Caricamento...', { exact: false })).toBeVisible();
+
+  await screen.rerender(editor(null, false));
+  expect(abort).toHaveBeenCalledOnce();
+  await screen.rerender(editor(adidas, true, onSubmit));
+  finish();
+  await screen.getByRole('button', { name: 'Aggiorna' }).click();
+
+  await vi.waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1));
+  expect(onSubmit.mock.calls[0]?.[0]).toMatchObject({ code: 'adidas', fileObjectId: undefined });
+});
+
+test('while it fades out, the dialog keeps the brand it shows and saves nothing', async () => {
+  // The page clears the brand as it closes the dialog: a save now would create a brand from the edit.
+  const fade = document.createElement('style');
+  fade.textContent = '@keyframes fade { to { opacity: 0 } } [role="dialog"][data-state="closed"] { animation: fade 5s }';
+  document.head.append(fade);
+  const onSubmit = vi.fn();
+  const screen = await render(editor(brand, true, onSubmit));
+
+  await screen.rerender(editor(null, false, onSubmit));
+  const dialog = document.querySelector('[role="dialog"]');
+  expect(dialog?.textContent).toContain('Modifica Brand');
+  expect(dialog?.querySelector<HTMLInputElement>('input[placeholder="es. Nike, Adidas"]')?.value).toBe('Nike');
+  dialog?.querySelector('form')?.requestSubmit();
+  await new Promise(resolve => setTimeout(resolve, 100)); // the form validates before it submits
+
+  expect(onSubmit).not.toHaveBeenCalled();
+  fade.remove();
 });

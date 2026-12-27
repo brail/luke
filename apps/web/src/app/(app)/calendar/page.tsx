@@ -1,7 +1,7 @@
 'use client';
 
 import { Calendar, CalendarClock, CalendarPlus, RefreshCw, Copy, Plus, List, GanttChart, CalendarRange, CalendarDays, Maximize2, Minimize2, ChevronDown, Check, MoreHorizontal, Snowflake } from 'lucide-react';
-import { useState, useMemo, useEffect, useCallback } from 'react';
+import { useState, useMemo, useCallback } from 'react';
 import { toast } from 'sonner';
 
 import { markedLabel, type CalendarDate } from '@luke/core';
@@ -78,12 +78,13 @@ export default function CalendarPage() {
   const contextBrandId = brand?.id ?? null;
   const enabled = !!contextBrandId && !!season?.id;
 
-  useEffect(() => {
-    if (contextBrandId && !selectedBrandIds.includes(contextBrandId)) {
-      // Deduplicated: a followed link may have selected it in the same commit (`CalendarLinkOpener`).
-      setSelectedBrandIds(prev => (prev.includes(contextBrandId) ? prev : [...prev, contextBrandId]));
-    }
-  }, [contextBrandId]); // intentional: only seed brand on context change
+  // The context brand joins the selection when it changes, once: the user may then remove it. Adjusted
+  // while rendering, so the events' query never runs for the selection without it.
+  const [seededBrandId, setSeededBrandId] = useState<string | null>(null);
+  if (contextBrandId !== seededBrandId) {
+    setSeededBrandId(contextBrandId);
+    if (contextBrandId && !selectedBrandIds.includes(contextBrandId)) setSelectedBrandIds([...selectedBrandIds, contextBrandId]);
+  }
 
   // Every brand the filter may offer this season, retired ones with a calendar in it included (#252).
   const { data: offeredBrands } = trpc.seasonCalendar.filterBrands.useQuery({ seasonId: season?.id ?? '' }, { enabled });

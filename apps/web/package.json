@@ -5,7 +5,7 @@
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
-    "lint": "eslint . --max-warnings 3",
+    "lint": "eslint . --max-warnings 0",
     "typecheck": "sh ../../scripts/assert-no-dev.sh && next typegen && tsc --noEmit",
     "test": "vitest run",
     "test:browser": "sh ../../scripts/stay-awake.sh vitest run --config vitest.browser.config.mts && sh ../../scripts/stay-awake.sh vitest run --config vitest.browser.timezone.config.mts",

@@ -1,20 +1,10 @@
 {
-  "src/app/(app)/admin/brands/_components/BrandDialogWithPermissions.tsx": {
-    "react-hooks/set-state-in-effect": {
-      "count": 2
-    }
-  },
   "src/app/(app)/admin/calendar-configuration/_components/TemplateItemDialog.tsx": {
     "react-hooks/set-state-in-effect": {
       "count": 1
     }
   },
   "src/app/(app)/calendar/_components/CalendarEventNoteDialog.tsx": {
-    "react-hooks/set-state-in-effect": {
-      "count": 1
-    }
-  },
-  "src/app/(app)/calendar/page.tsx": {
     "react-hooks/set-state-in-effect": {
       "count": 1
     }
@@ -60,11 +50,6 @@
     }
   },
   "src/app/(app)/settings/company/_components/OrganizationTab.tsx": {
-    "react-hooks/set-state-in-effect": {
-      "count": 1
-    }
-  },
-  "src/app/(app)/settings/company/_components/ProfileTab.tsx": {
     "react-hooks/set-state-in-effect": {
       "count": 1
     }

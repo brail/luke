@@ -1,7 +1,7 @@
 'use client';
 
 import { ImageIcon, Trash2, UploadCloud } from 'lucide-react';
-import { type CSSProperties, type ChangeEvent, useEffect, useRef, useState } from 'react';
+import { type CSSProperties, type ChangeEvent, useRef, useState } from 'react';
 import { toast } from 'sonner';
 
 import {
@@ -132,7 +132,12 @@ export function ProfileTab() {
     setDirty(false);
   };
 
-  useEffect(() => { syncFromProfile(profile); }, [profile?.updatedAt]); // intentional: only re-sync when server data changes
+  // The fields follow the stored profile only when it changes: the same one read again keeps the edits.
+  const [syncedAt, setSyncedAt] = useState<string>();
+  if (profile && profile.updatedAt !== syncedAt) {
+    setSyncedAt(profile.updatedAt);
+    syncFromProfile(profile);
+  }
 
   const updateMutation = trpc.company.profile.update.useMutation();
 

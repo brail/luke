@@ -406,6 +406,8 @@ export default [
       'react-hooks/incompatible-library': 'error',
       // A stored picture is a `StoredImage`, a static asset a `next/image`.
       '@next/next/no-img-element': 'error',
+      // An effect lists what it reads; what it only needs the latest value of goes in `useEffectEvent`.
+      'react-hooks/exhaustive-deps': 'error',
     },
   },
   {

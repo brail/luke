@@ -8,13 +8,17 @@ import CalendarPage from '../page';
 /**
  * The calendar page as a role sees it (#129): a command the role cannot use stays visible, disabled,
  * and says why, by keyboard too; holidays that fail to load are named, not shown as "no holidays".
+ * The brand of the context is selected in the filter when it becomes the context, and not again.
  */
 
 const h = vi.hoisted(() => ({
   permissions: new Set<string>(),
   /** Query results by procedure path; any other query answers an empty success. */
   queries: {} as Record<string, object>,
+  /** The last input of the events' query: the brands selected in the filter. */
+  milestonesInput: undefined as unknown,
   mutate: vi.fn(),
+  brand: { id: 'brand-1', name: 'ACME' },
 }));
 
 vi.mock('../../../../lib/trpc', () => {
@@ -22,7 +26,10 @@ vi.mock('../../../../lib/trpc', () => {
   const node = (path: string): unknown =>
     new Proxy({}, {
       get: (_target, key: string) => {
-        if (key === 'useQuery') return () => h.queries[path] ?? { data: undefined, isLoading: false, isLoadingError: false };
+        if (key === 'useQuery') return (input: unknown) => {
+          if (path === 'seasonCalendar.listMilestones') h.milestonesInput = input;
+          return h.queries[path] ?? { data: undefined, isLoading: false, isLoadingError: false };
+        };
         if (key === 'useMutation') return () => ({ mutate: (input: unknown) => h.mutate(path, input), isPending: false });
         if (key === 'useUtils') return () => ({});
         return node(path ? `${path}.${key}` : key);
@@ -36,7 +43,7 @@ vi.mock('next-auth/react', async importOriginal => ({
 }));
 vi.mock('../../../../contexts/AppContextProvider', () => ({
   useAppContext: () => ({
-    brand: { id: 'brand-1', name: 'ACME' },
+    brand: h.brand,
     season: { id: 'season-1', name: 'FW27', year: 2027 },
     isLoading: false,
   }),
@@ -65,6 +72,7 @@ afterEach(() => {
   h.permissions = new Set();
   h.queries = {};
   h.mutate.mockReset();
+  h.brand = { id: 'brand-1', name: 'ACME' };
 });
 
 function renderPage(permissions: string[], queries: Record<string, object> = {}) {
@@ -121,4 +129,20 @@ test('says nothing about holidays that loaded', async () => {
 
   await expect.element(screen.getByRole('button', { name: 'Nuovo evento' })).toBeVisible();
   expect(screen.getByText(HOLIDAYS_FAILED).elements()).toHaveLength(0);
+});
+
+test('the context brand joins the selection when it changes, and one the user removed stays out', async () => {
+  const brands = [{ id: 'brand-1', name: 'ACME', isActive: true }, { id: 'brand-2', name: 'Beta', isActive: true }];
+  const screen = await renderPage(['read'], { 'seasonCalendar.filterBrands': { data: brands } });
+  const page = () => <TooltipProvider delayDuration={0}><CalendarPage /></TooltipProvider>;
+  const selected = () => (h.milestonesInput as { brandIds: string[] }).brandIds; // the input `listMilestones` takes
+  await expect.poll(selected).toEqual(['brand-1']);
+
+  h.brand = { id: 'brand-2', name: 'Beta' };
+  await screen.rerender(page());
+  await expect.poll(selected).toEqual(['brand-1', 'brand-2']);
+
+  await screen.getByRole('button', { name: 'Beta' }).click();
+  await screen.rerender(page());
+  await expect.poll(selected).toEqual(['brand-1']);
 });
