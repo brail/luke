@@ -142,7 +142,7 @@ async function release(prisma: PrismaClient, name: SchedulerName): Promise<void>
  *
  * **Wrap the actual awaited work, not a fire-and-forget dispatcher.** If your scheduler's tick
  * kicks off work via `void doWork()` instead of `await doWork()` (the pattern in
- * `kimoSyncScheduler.ts`/`portafoglioSyncScheduler.ts`/`navSyncScheduler.ts`, needed there because
+ * `replicaSyncScheduler.ts` and `navSyncScheduler.ts`, needed there because
  * a sync can outlive the tick interval), wrap `doWork` itself — `withSchedulerLock(prisma, name,
  * doWork)()` — not the outer tick. Wrapping the outer tick in that case is a no-op: the tick
  * returns (and the lock releases) as soon as it fires off `doWork`, before any real work has

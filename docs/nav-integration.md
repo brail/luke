@@ -12,7 +12,8 @@ The code lives in the dedicated `@luke/nav` package (`packages/nav/`).
 
 The same package also maintains the `nav_pf_*` (order portfolio) and
 `nav_kimo_*` (KIMO-FASHION) analytics replicas, driven by
-`portafoglioSyncScheduler.ts` and `kimoSyncScheduler.ts` in `apps/api/src/lib/`;
+`portafoglioSyncScheduler.ts` and `kimoSyncScheduler.ts`, two configurations of
+`replicaSyncScheduler.ts`, in `apps/api/src/lib/`;
 see [Order-portfolio and KIMO replicas](#order-portfolio-and-kimo-replicas).
 
 ---
