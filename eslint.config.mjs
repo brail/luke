@@ -139,20 +139,9 @@ try {
  * blocks say. `apps/web`'s runtime-globals blocks below apply to the same
  * `WEB_FILES` and supply whatever this block used to.
  *
- * Turning these on exposed errors and warnings that were always there. No
- * severity is lowered to absorb them. Both halves are pinned at today's count
- * and can only be paid down:
- * - the errors are in `apps/web/eslint-suppressions.json`, ESLint's own bulk
- *   suppression file, listing an exact count per file per rule. One more — or a
- *   second in a file that had one — is not suppressed and fails;
- * - the warnings stay visible on every run, capped by `--max-warnings` in
- *   `apps/web`'s lint script, so they cannot quietly grow.
- * Every rule the preset ships still runs at the severity it ships with, or at
- * error once its warnings are paid down to zero (the block after these), so any
- * rule with no debt today — `rules-of-hooks` and the erroring `@next/next`
- * rules among them — already blocks on its first violation. The path to full
- * enforcement is `--prune-suppressions` and a smaller number; the only config
- * edit is to raise a paid-down warning to error.
+ * Every rule the preset ships runs at the severity it ships with, or at error (the block after
+ * these), and `apps/web`'s lint script takes no warning (`--max-warnings 0`): each one blocks on its
+ * first violation, with no accepted debt.
  */
 const webFrameworkBlocks = ['next', 'next/core-web-vitals'].map((entryName) => {
   const entry = nextCoreWebVitals.find((candidate) => candidate.name === entryName);
