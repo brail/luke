@@ -1,14 +1,4 @@
 {
-  "src/app/(app)/product/collection-layout/page.tsx": {
-    "react-hooks/set-state-in-effect": {
-      "count": 1
-    }
-  },
-  "src/app/(app)/settings/nav-sync/page.tsx": {
-    "react-hooks/set-state-in-effect": {
-      "count": 4
-    }
-  },
   "src/components/dashboard/widgets/ClocksWidget.tsx": {
     "react-hooks/set-state-in-effect": {
       "count": 1

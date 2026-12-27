@@ -1,8 +1,8 @@
 'use client';
 
 import { History } from 'lucide-react';
-import { useRouter, useSearchParams } from 'next/navigation';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useRouter } from 'next/navigation';
+import { useState } from 'react';
 import { toast } from 'sonner';
 
 import type { RouterOutputs } from '@luke/api';
@@ -270,18 +270,12 @@ export default function CollectionLayoutPage() {
   // The only way `rowDrawer` is ever set to a non-null value — bumping `rowDrawerSessionSeq`
   // alongside it here (an event-handler, not render) is what makes `rowDrawerKey` change on every
   // genuinely new session, including switching rows while already open and reopening after close.
-  // `useCallback` with an empty dep array (both setters are stable, nothing else is captured)
-  // keeps this referentially stable, so the deep-link effect below can depend on `openEditRow`
-  // directly instead of needing to suppress the lint warning for omitting it.
-  const openRowDrawer = useCallback((next: RowDrawerState) => {
+  const openRowDrawer = (next: RowDrawerState) => {
     setRowDrawer(next);
     setRowDrawerSessionSeq(seq => seq + 1);
-  }, []);
+  };
 
-  const openEditRow = useCallback(
-    (row: CollectionRowData, rowIds?: string[]) => openRowDrawer({ mode: 'edit', rowId: row.id, rowIds }),
-    [openRowDrawer]
-  );
+  const openEditRow = (row: CollectionRowData, rowIds?: string[]) => openRowDrawer({ mode: 'edit', rowId: row.id, rowIds });
 
   /** Another row of the board, keeping the rows the drawer was opened with (#55). */
   const openSiblingRow = (rowId: string) => openRowDrawer({ mode: 'edit', rowId, rowIds: rowDrawer?.rowIds });
@@ -300,7 +294,7 @@ export default function CollectionLayoutPage() {
   /** Row being edited, resolved on every render from the live query instead of a snapshot in state:
    * completing the row writes immediately and invalidates the layout while the drawer is open.
    * Deliberately not memoized — a dependency array would have to include the whole `layout`
-   * (too deep for TS, see TS2589 in the deep link below), and a narrower key such as
+   * (too deep for TS, see TS2589 on `layout` above), and a narrower key such as
    * `layout.updatedAt` would not change when a row is edited, returning stale data.
    * The scan is linear over a few hundred rows, on a page that renders as many. */
   const liveRows = rowDrawer?.rowId
@@ -313,38 +307,7 @@ export default function CollectionLayoutPage() {
 
   const rowDrawerKey = String(rowDrawerSessionSeq);
 
-  // Deep-link from the "Fase scaduta" notification (?rowId=...): opens that row's edit drawer
-  // once the layout has loaded, then strips the param so closing the drawer or refreshing doesn't
-  // reopen it. Row not found means the currently-selected brand/season doesn't match the one the
-  // notification was about — the page doesn't switch brand/season from the link (that's a
-  // separate, server-side user-preference concern, see milestoneDeadlineScheduler.ts) — so this
-  // is the expected failure mode, not an edge case, and gets an explicit toast rather than a
-  // silent no-op.
   const router = useRouter();
-  const searchParams = useSearchParams();
-  const deepLinkHandledRef = useRef(false);
-  useEffect(() => {
-    if (deepLinkHandledRef.current || !layout) return;
-    const rowId = searchParams.get('rowId');
-    if (!rowId) return;
-    deepLinkHandledRef.current = true;
-    router.replace('/product/collection-layout');
-    // `as any` breaks instantiation depth before `.flatMap().find()` — same TS2589 workaround as
-    // the `layout` cast above (RouterOutputs is too deep for TS to chain two array ops over it).
-    const row = (layout.groups as any).flatMap((g: any) => g.rows).find((r: any) => r.id === rowId) as CollectionRowData | undefined;
-    if (row) {
-      openEditRow(row);
-    } else {
-      toast.error('Riga non trovata nel brand/stagione corrente — verifica di aver selezionato il contesto giusto');
-    }
-    // Depend on `layout?.id` (shallow) rather than `layout` itself — putting the full RouterOutputs
-    // type in a dependency array tuple hits the same TS2589 instantiation-depth wall as above.
-    // `openEditRow` is stable (see its own `useCallback`) and included normally; only `layout`
-    // needs the suppression, verified by temporarily removing it and rerunning ESLint — with
-    // `openEditRow` unstable that reported both `layout` and `openEditRow` as missing, and with it
-    // fixed it reports only `layout`.
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- `layout` deliberately excluded: adding it fails tsc (TS2589, verified), same wall as the `as any` cast above.
-  }, [layout?.id, searchParams, router, openEditRow]);
 
   // ─── Render ─────────────────────────────────────────────────────
   if (contextLoading || layoutLoading) {

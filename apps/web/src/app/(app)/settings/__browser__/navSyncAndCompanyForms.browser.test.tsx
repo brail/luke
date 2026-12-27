@@ -227,6 +227,42 @@ test('NAV sync "Fornitori": without config:update the selection cannot be change
   await expect.element(row).not.toBeChecked();
 });
 
+test('NAV sync "Fornitori": a search starts from the first page, another criterion from a clean list', async () => {
+  h.state.filter = read({ entity: 'vendor', mode: 'whitelist', navNos: ['V1'], autoSyncEnabled: false, intervalMinutes: 30, updatedAt: new Date() });
+  h.preview = {
+    data: Array.from({ length: 60 }, (_, i) => ({ navNo: `V${i + 1}`, name: `Fornitore ${i + 1}`, city: null, countryCode: null, blocked: 0 })),
+  };
+  const screen = await render(navSync());
+  await screen.getByRole('button', { name: 'Pagina successiva' }).click();
+  await expect.element(screen.getByText('2 / 3')).toBeVisible();
+
+  const search = screen.getByPlaceholder('Cerca per nome…');
+  await search.fill('Fornitore');
+  await expect.element(screen.getByText('1 / 3')).toBeVisible();
+
+  await screen.getByRole('button', { name: 'Pagina successiva' }).click();
+  await screen.getByRole('radio', { name: 'Escludi selezionati' }).click();
+  await expect.element(screen.getByText('1 / 3')).toBeVisible();
+  await expect.element(search).toHaveValue('');
+
+  await screen.getByRole('button', { name: 'Mostra selezionati (1)' }).click();
+  await expect.element(screen.getByText('1 di 60 (filtrati)')).toBeVisible();
+  await screen.getByRole('radio', { name: 'Solo selezionati' }).click();
+  await expect.element(screen.getByText('60 record totali da NAV')).toBeVisible();
+});
+
+test('NAV sync "Fornitori": a changed filter read again replaces the criterion and the schedule', async () => {
+  const saved = { entity: 'vendor', mode: 'whitelist', navNos: ['V1'], autoSyncEnabled: false, intervalMinutes: 30, updatedAt: new Date() };
+  h.state.filter = read(saved);
+  const screen = await render(navSync());
+  await expect.element(screen.getByText(/^1 fornitori selezionati/)).toBeVisible();
+
+  h.state.filter = read({ ...saved, mode: 'all', navNos: [], autoSyncEnabled: true, intervalMinutes: 45 });
+  await screen.rerender(navSync());
+  await expect.element(screen.getByRole('radio', { name: 'Sincronizza tutti' })).toBeChecked();
+  await expect.element(screen.getByText('Ogni 45 min')).toBeVisible();
+});
+
 test('NAV sync "Stagioni": the preview shows the season days, a blank one as a dash', async () => {
   h.state.filter = read({ entity: 'season', mode: 'whitelist', navNos: [], autoSyncEnabled: false, intervalMinutes: 30, updatedAt: new Date() });
   h.preview = { data: [{ navNo: 'S26', name: 'Estate 2026', city: null, countryCode: null, blocked: 0, startingDate: '2026-02-01', endingDate: null }] };

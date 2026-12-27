@@ -1,7 +1,7 @@
 'use client';
 
 import { ChevronLeft, ChevronRight, LoaderCircle, RefreshCw } from 'lucide-react';
-import React, { useEffect, useId, useState } from 'react';
+import React, { useId, useState } from 'react';
 import { toast } from 'sonner';
 
 import type { RouterOutputs } from '@luke/api';
@@ -169,12 +169,12 @@ function SyncScheduleCard({
 
   // Keyed on `data` alone: a refetch that returns the same filter keeps its reference (structural
   // sharing), so a failed refetch that recovers does not discard unsaved edits.
-  useEffect(() => {
-    if (filterQuery.data) {
-      setAutoSyncEnabled(filterQuery.data.autoSyncEnabled ?? false);
-      setIntervalMinutes(filterQuery.data.intervalMinutes ?? defaultIntervalMinutes);
-    }
-  }, [filterQuery.data, defaultIntervalMinutes]);
+  const [loaded, setLoaded] = useState<typeof filterQuery.data>();
+  if (filterQuery.data && filterQuery.data !== loaded) {
+    setLoaded(filterQuery.data);
+    setAutoSyncEnabled(filterQuery.data.autoSyncEnabled ?? false);
+    setIntervalMinutes(filterQuery.data.intervalMinutes ?? defaultIntervalMinutes);
+  }
 
   const saveSyncScheduleMutation = trpc.integrations.nav.sync.saveSyncSchedule.useMutation({
     onSuccess: () => {
@@ -458,28 +458,29 @@ function NavSyncTab({
 
   // Initialize selection, mode and schedule from the saved filter. Keyed on `data` alone, as in
   // SyncScheduleCard: a recovered failed refetch keeps unsaved edits.
-  useEffect(() => {
-    const saved = filterQuery.data;
-    if (!saved) return;
+  const saved = filterQuery.data;
+  const [loaded, setLoaded] = useState<typeof saved>();
+  if (saved && saved !== loaded) {
+    setLoaded(saved);
     setMode(saved.mode as SyncMode);
     setSelectedNavNos(new Set(saved.navNos));
     setAutoSyncEnabled(saved.autoSyncEnabled ?? false);
     setIntervalMinutes(saved.intervalMinutes ?? NAV_SYNC_DEFAULT_INTERVAL_MINUTES[entity]);
-  }, [filterQuery.data, entity]);
+  }
 
-  // Reset preview when mode changes
-  useEffect(() => {
-    setTextFilter('');
+  const isNotConfigured = saved === null;
+
+  const changeTextFilter = (text: string) => {
+    setTextFilter(text);
     setCurrentPage(1);
+  };
+
+  /** Another criterion starts from the whole list. */
+  const changeMode = (next: SyncMode) => {
+    setMode(next);
+    changeTextFilter('');
     setShowOnlySelected(false);
-  }, [mode]);
-
-  const isNotConfigured = filterQuery.data === null;
-
-  // Reset page when text filter changes
-  useEffect(() => {
-    setCurrentPage(1);
-  }, [textFilter]);
+  };
 
   // ── Derived state ──────────────────────────────────────────────────────────
   const showPreview = mode === 'whitelist' || mode === 'exclude';
@@ -531,7 +532,7 @@ function NavSyncTab({
   };
 
   // Checked before the filter is saved, so an invalid interval never leaves the filter saved alone.
-  const { error: intervalProblem, interval } = scheduleInterval(intervalMinutes, autoSyncEnabled, filterQuery.data?.intervalMinutes, entity);
+  const { error: intervalProblem, interval } = scheduleInterval(intervalMinutes, autoSyncEnabled, saved?.intervalMinutes, entity);
 
   const handleSaveFilter = () => {
     if (!mode || interval === null) return;
@@ -566,7 +567,7 @@ function NavSyncTab({
         <SettingsFormGate
           isPending={filterQuery.isPending}
           error={filterQuery.error}
-          hasData={filterQuery.data !== undefined}
+          hasData={saved !== undefined}
           onRetry={() => void filterQuery.refetch()}
         >
           <fieldset disabled={!canUpdate} className="space-y-4">
@@ -581,9 +582,9 @@ function NavSyncTab({
             {showPreview && selectedNavNos.size > 0 && (
               <Badge variant="secondary" className="text-sm">
                 {selectedNavNos.size} {entityLabel.toLowerCase()} selezionati
-                {filterQuery.data?.updatedAt && (
+                {saved?.updatedAt && (
                   <span className="ml-2 text-xs text-muted-foreground">
-                    — salvato {fmt.dateTime(filterQuery.data.updatedAt)}
+                    — salvato {fmt.dateTime(saved.updatedAt)}
                   </span>
                 )}
               </Badge>
@@ -607,7 +608,7 @@ function NavSyncTab({
                       name={`sync-mode-${entity}`}
                       value={opt.value}
                       checked={mode === opt.value}
-                      onChange={() => setMode(opt.value)}
+                      onChange={() => changeMode(opt.value)}
                       className="accent-primary h-4 w-4"
                     />
                     <span className="text-sm">{opt.label}</span>
@@ -671,7 +672,7 @@ function NavSyncTab({
                   <Input
                     placeholder="Cerca per nome…"
                     value={textFilter}
-                    onChange={e => setTextFilter(e.target.value)}
+                    onChange={e => changeTextFilter(e.target.value)}
                     className="max-w-xs"
                   />
                   <Select

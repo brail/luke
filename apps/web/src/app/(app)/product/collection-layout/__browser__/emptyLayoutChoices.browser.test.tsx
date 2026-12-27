@@ -21,8 +21,7 @@ const h = vi.hoisted(() => ({
 }));
 
 vi.mock('next/navigation', () => ({
-  useRouter: () => ({ push: vi.fn(), replace: vi.fn() }),
-  useSearchParams: () => new URLSearchParams(),
+  useRouter: () => ({ push: vi.fn() }),
 }));
 vi.mock('next-auth/react', () => ({
   useSession: () => ({ data: { user: { role: 'admin' }, accessToken: 't' } }),
