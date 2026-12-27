@@ -111,45 +111,8 @@ export const ldapSearchTestSchema = z.object({
     .max(256, 'Username troppo lungo (max 256 caratteri)'),
 });
 
-/** Response shape for an LDAP search test, including matched entries and effective search config. */
-export const ldapSearchTestResponseSchema = z.object({
-  success: z.boolean(),
-  message: z.string(),
-  results: z.array(
-    z.object({
-      dn: z.string(),
-      attributes: z.record(z.string(), z.array(z.string())),
-    })
-  ),
-  searchConfig: z.object({
-    base: z.string(),
-    filter: z.string(),
-    username: z.string(),
-  }),
-});
-
-/** Response shape for an LDAP connectivity test (bind attempt). */
-export const ldapConnectionTestResponseSchema = z.object({
-  success: z.boolean(),
-  message: z.string(),
-});
-
-/** Generic success/failure response for LDAP write operations (save, enable, disable). */
-export const ldapOperationResponseSchema = z.object({
-  success: z.boolean(),
-  message: z.string(),
-});
-
 // Types inferred from the schemas
 export type LdapConfigInput = z.infer<typeof ldapConfigSchema>;
-export type LdapSearchTestInput = z.infer<typeof ldapSearchTestSchema>;
-export type LdapSearchTestResponse = z.infer<
-  typeof ldapSearchTestResponseSchema
->;
-export type LdapConnectionTestResponse = z.infer<
-  typeof ldapConnectionTestResponseSchema
->;
-export type LdapOperationResponse = z.infer<typeof ldapOperationResponseSchema>;
 
 /** The LDAP settings stored under `auth.ldap.`, encrypted by the settings form. */
 export const LDAP_STORED_FIELDS = [

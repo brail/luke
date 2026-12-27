@@ -26,7 +26,7 @@ export const PHASE_DESCRIPTION_MAX = 500;
  * milestone name the same phases. It holds no order — a planning group orders its phases by their
  * events' deadlines (#159).
  */
-export const PhaseInputBaseSchema = z.object({
+export const PhaseInputSchema = z.object({
   value: z.string().min(1).max(100),
   label: z.string().min(1).max(200),
   /** Free text; absent is null, never an empty string. */
@@ -36,6 +36,3 @@ export const PhaseInputBaseSchema = z.object({
   durationDays: z.number().int().min(1).max(PHASE_DURATION_DAYS_MAX).nullable().optional(),
   color: PhaseColorSchema.nullable().optional(),
 });
-
-export const PhaseInputSchema = PhaseInputBaseSchema;
-export type PhaseInput = z.infer<typeof PhaseInputSchema>;

@@ -20,7 +20,7 @@ export const AuditLogGetLastChangeInputSchema = z.object({
   targetId: z.uuid(),
 });
 
-export const AuditLogResultSchema = z.enum(['SUCCESS', 'FAILURE']);
+const AuditLogResultSchema = z.enum(['SUCCESS', 'FAILURE']);
 
 /**
  * Shared filter fields between `auditLog.list` (paginated) and `auditLog.getExportLink` (same filters, unpaginated export).
@@ -48,4 +48,3 @@ export type AuditLogGetLastChangeInput = z.infer<typeof AuditLogGetLastChangeInp
 export type AuditLogResult = z.infer<typeof AuditLogResultSchema>;
 export type AuditLogFilters = z.infer<typeof AuditLogFiltersSchema>;
 export type AuditLogExportFormat = z.infer<typeof AuditLogExportFormatSchema>;
-export type AuditLogListInput = z.infer<typeof AuditLogListInputSchema>;

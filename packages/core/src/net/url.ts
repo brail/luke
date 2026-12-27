@@ -173,7 +173,7 @@ const LANE_PROCEDURES = { essential: ESSENTIAL_PROCEDURES, background: BACKGROUN
  * in flight, so it must not share its own request with one. The web sends them unbatched and the API
  * refuses a batch that carries one.
  */
-export const SOLE_REQUEST_PROCEDURES = ['maintenance.backup.restore'] as const;
+const SOLE_REQUEST_PROCEDURES = ['maintenance.backup.restore'] as const;
 
 /** Whether a procedure (dotted path) is one a request carries alone. */
 export function isSoleRequestProcedure(procedure: string): boolean {

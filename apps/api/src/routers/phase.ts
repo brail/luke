@@ -7,7 +7,7 @@
 import { TRPCError } from '@trpc/server';
 import { z } from 'zod';
 
-import { PhaseInputSchema, PhaseInputBaseSchema, partialWithoutDefaults } from '@luke/core';
+import { PhaseInputSchema, partialWithoutDefaults } from '@luke/core';
 
 
 import { logAudit } from '../lib/auditLog';
@@ -117,7 +117,7 @@ export const phaseRouter = router({
    * Updates mutable fields of a phase (label, description, durationDays, color).
    *
    * @auth {phase_catalog:update}
-   * @input {{ id: string, data: Partial<PhaseInputBaseSchema without value> }}
+   * @input {{ id: string, data: Partial<PhaseInputSchema without value> }}
    * @output {Phase} — the updated phase.
    */
   update: protectedProcedure
@@ -126,7 +126,7 @@ export const phaseRouter = router({
     .input(
       z.object({
         id: z.uuid(),
-        data: partialWithoutDefaults(PhaseInputBaseSchema.omit({ value: true })),
+        data: partialWithoutDefaults(PhaseInputSchema.omit({ value: true })),
       })
     )
     .mutation(async ({ input, ctx }) => {

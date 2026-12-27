@@ -43,7 +43,7 @@ import { basename, dirname, join, relative, sep } from 'node:path';
 import { sequence } from './lib/pnpmWorkspace.ts';
 
 /** Where the builder writes, and the runner carries, the web stage's entitled entries. */
-export const WEB_INVENTORY_FILE = '/runtime-files.txt';
+const WEB_INVENTORY_FILE = '/runtime-files.txt';
 
 /** The image's application root: every runner stage works under `WORKDIR /app`. */
 const IMAGE_ROOT = '/app';
@@ -112,7 +112,7 @@ export function workspaceDirs(root: string): string[] {
  * Read from the directory rather than through `require.resolve`, which a
  * package's `exports` may forbid for `package.json`.
  */
-export function resolvePackage(from: string, name: string): string | null {
+function resolvePackage(from: string, name: string): string | null {
   for (let dir = from; ; dir = dirname(dir)) {
     if (basename(dir) !== 'node_modules') {
       const candidate = join(dir, 'node_modules', name);
@@ -314,7 +314,7 @@ export function pngWidth(bytes: Uint8Array): number | null {
 }
 
 /** The native addons the production install rebuilt, run rather than loaded. */
-export async function apiProbes(root: string): Promise<string[]> {
+async function apiProbes(root: string): Promise<string[]> {
   const problems: string[] = [];
   const api = join(root, 'apps', 'api');
   const load = createRequire(join(api, 'package.json'));
@@ -438,7 +438,7 @@ function probeImage(root: string): { path: string; width: number } | null {
  * included, so a server bound to the container address instead of every
  * interface fails here — and probes it on loopback. No probe needs the API.
  */
-export async function webSmoke(root: string): Promise<string[]> {
+async function webSmoke(root: string): Promise<string[]> {
   const problems: string[] = [];
   const base = `http://127.0.0.1:${SMOKE_PORT}`;
   const server = spawn(process.execPath, [join(root, WEB_APP, 'server.js')], {

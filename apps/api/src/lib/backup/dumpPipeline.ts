@@ -60,7 +60,7 @@ export async function deleteBackupBlob(provider: IStorageProvider, backupId: str
 }
 
 /** Sidecar metadata written next to the encrypted blob — the disaster-recovery safety net if `BackupRecord` itself is lost. */
-export interface BackupSidecarMeta {
+interface BackupSidecarMeta {
   version: 1;
   backupId: string;
   scope: BackupScope;

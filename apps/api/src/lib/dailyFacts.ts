@@ -5,7 +5,7 @@
 
 import { pickRandom } from './random';
 
-export const DAILY_FACTS: string[] = [
+const DAILY_FACTS: string[] = [
   'Il miele non scade mai: negli archeologi hanno trovato vasi di miele commestibile nelle tombe egizie, vecchi di oltre 3000 anni.',
   "Un giorno su Venere dura più di un anno su Venere: il pianeta impiega più tempo a ruotare su se stesso che a orbitare intorno al Sole.",
   'I polpi hanno tre cuori e il sangue blu, grazie a una proteina a base di rame chiamata emocianina.',

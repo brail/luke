@@ -37,7 +37,6 @@ NAV table details and the decisions behind them: [`docs/nav-integration.md`](../
 | Symbol | Type | Description |
 |--------|------|-------------|
 | `runNavSync(prisma, getConfig, logger, entity)` | function | Syncs one master-data entity; failed rows are counted in `errors`, an entity that fails as a whole throws |
-| `syncVendors` / `syncBrands` / `syncSeasons` | function | Per-entity sync: NAV read, `nav_*` replica upsert and local master upsert inside one transaction |
 | `navDateOrNull(value)` | function | A NAV date, or `null` when the field is empty — missing, or NAV's blank date `1753-01-01`; the season sync stores `Starting Date` and `Ending Date` through it |
 
 ### Analytics replicas and reporting queries
@@ -57,14 +56,11 @@ NAV table details and the decisions behind them: [`docs/nav-integration.md`](../
 
 | Symbol | Type | Description |
 |--------|------|-------------|
-| `NavDbConfig` / `GetConfigFn` | type | Connection parameters, and the injected config-accessor signature that keeps this package free of any dependency on `apps/api` |
+| `NavDbConfig` | type | Connection parameters |
 | `NavValidatedKey` | type | The stored keys whose value `getNavDbConfig` validates and can refuse (`integrations.nav.port`, `integrations.nav.readOnly`), carried by `NavConfigIncompleteError.invalidKey` |
-| `NavConnectionStep` | type | One diagnostic step of `testNavConnection`: name, outcome, a fixed `message` for the admin, and the driver's error as `detail`, for the caller's log only |
-| `NavSyncReport` / `SyncResult` | type | Run summary (`startedAt`, `completedAt`, `result`) and the per-entity outcome (`entity`, `upserted`, `unlinked`, `errors`, `skipped`, `filterMode`); `errors` counts rows that failed and were logged, `unlinked` counts NAV brands or seasons left unlinked because a local row already holds their code |
 | `PortafoglioSyncResult` / `KimoSyncResult` | type | Replica sync outcome: per-table statistics, total duration, and the error message when the run failed |
-| `TableSyncStats` | type | Rows upserted and elapsed time for a single replica table |
 | `PortafoglioParams` / `PortafoglioRow` | type | Query filters — season and trademark mandatory, salesperson and customer optional — and the loosely typed result row |
-| `KimoParams` / `KimoRow` | type | The same filters, and the typed row of the KIMO report |
+| `KimoRow` | type | The typed row of the KIMO report |
 
 <!-- luke-docs:end:exports -->
 
@@ -72,7 +68,7 @@ NAV table details and the decisions behind them: [`docs/nav-integration.md`](../
 
 <!-- luke-docs:start:concepts -->
 
-- **Nothing is imported from `apps/api`.** Configuration arrives through `GetConfigFn`, and the Prisma client is passed in by the caller. `@luke/db` supplies Prisma types and `@luke/core` the error text (`toErrorMessage`); the logger is the caller's too. The direction is enforced by two checks, not by convention: `tools/scripts/check-platform-integrity.ts` holds declared dependencies to the layer policy, and `@luke/no-undeclared-workspace-import` holds imports to what is declared.
+- **Nothing is imported from `apps/api`.** Configuration arrives through an injected accessor (`GetConfigFn` in `src/config.ts`), and the Prisma client is passed in by the caller. `@luke/db` supplies Prisma types and `@luke/core` the error text (`toErrorMessage`); the logger is the caller's too. The direction is enforced by two checks, not by convention: `tools/scripts/check-platform-integrity.ts` holds declared dependencies to the layer policy, and `@luke/no-undeclared-workspace-import` holds imports to what is declared.
 - **Dual entity, and a soft delete the sync cannot undo.** Every synced entity has a `nav_*` replica faithful to NAV plus an enriched local master (`vendors`, `brands`, `seasons`). The sync writes only the fields that come from NAV — never `isActive`, never the enriched columns — so an entity deactivated by an administrator is never reactivated by a later run.
 - **Table names are composed, never parameterized.** SQL Server cannot bind an identifier, so every table is built as `[${sanitizeCompany(config.company)}$TableName]` and `sanitizeCompany` rejects anything outside `[A-Za-z0-9 _\-.]`, `]` included: the allowlist is the one defence. `CLAUDE.md` places NAV SQL in this package, yet `apps/api` still queries NAV directly in one place, through `createSyncRequest`: the live previews in `routers/integrations.nav.router.ts`. Raw PostgreSQL here takes five unsafe calls, all with bound values: `$executeRawUnsafe` in `bulkUpsert`, whose identifiers come from the caller, and `$queryRawUnsafe` in `queryPortafoglioFromPg`, `queryPortafoglioSalespersonCodes`, `queryKimoFromPg` and `queryKimoSalespersonCodes`, whose values travel through `PgParams`.
 - **Master data in full, replicas on a rowversion window.** Vendor, brand and season re-read their filtered selection on every run: the tables are small, and the vendor table's `[Last Date Modified]` (a date only, blank as 1753-01-01) could not drive a correct differential read (#107). The analytics replicas page on the SQL Server `rowversion` in chunks of 3 000 rows (1 000 for the sales headers, written with their lines and extensions), inside a window from the stored position up to `MIN_ACTIVE_ROWVERSION()` read once per run, so no transaction still open can later commit a row below the new position; they persist that position in `nav_pf_sync_state` after every page, in the page's PostgreSQL transaction, so a run that stops resumes after its last committed page. The season-scoped sales tables record the seasons their position covers (`scope`) and read again from 0 when a season enters it; each sales-header page also reads its lines and extensions again by document number, and items a line references but the replica lacks are fetched by number. The window compares the column with converted parameters, never a converted column, so an index on it can be used.
@@ -93,16 +89,16 @@ import {
   getNavDbConfig,
   runNavSync,
   testNavConnection,
-  type GetConfigFn,
-  type NavSyncReport,
 } from '@luke/nav';
+
+// The caller's own accessor: `apps/api` passes the one of its `configManager.ts`.
+import { getConfig } from '../lib/configManager';
 
 /** Verifies the NAV connection, then syncs vendors only. */
 export async function resyncVendors(
   prisma: PrismaClient,
-  getConfig: GetConfigFn,
   logger: Logger,
-): Promise<NavSyncReport> {
+) {
   const config = await getNavDbConfig(prisma, getConfig);
 
   const { success, steps } = await testNavConnection(config);

@@ -26,7 +26,7 @@ const IMMUTABLE: StorageBucket = 'collection-row-pictures-revisions';
 
 export const PHOTO_REPAIR_AUDIT_ACTION = 'COLLECTION_LAYOUT_REVISION_PHOTO_REPAIR';
 
-export type KeyOutcome =
+type KeyOutcome =
   | { key: string; outcome: 'immutable' }
   | { key: string; outcome: 'repairable' | 'repaired'; newKey?: string; revisionIds: string[] }
   | { key: string; outcome: 'not-recoverable'; revisionIds: string[] }

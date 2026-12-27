@@ -32,7 +32,6 @@ export const VendorClosureDaysInOrder = z.refine<{ startDate: string; endDate: s
  * open-day period within a season, shown while events are placed; the working-day math does not
  * read it (`docs/country-aware-working-days.md`). Its days are calendar days, the last included. */
 export const VendorClosureUpsertInputSchema = VendorClosureUpsertBaseSchema.check(VendorClosureDaysInOrder);
-export type VendorClosureUpsertInput = z.infer<typeof VendorClosureUpsertInputSchema>;
 
 /**
  * The answer of Nager.Date's `GET /api/v3/PublicHolidays/{year}/{countryCode}`, the fields the
@@ -52,7 +51,7 @@ export const NagerHolidaysSchema = z.array(z.object({
  * the countdown stays in plain calendar days (default, opt-in only). See
  * docs/country-aware-working-days.md for the full design and resolution rules.
  */
-export const CALENDAR_DAYS_RELEVANCE = ['COMPANY', 'VENDOR', 'BOTH'] as const;
+const CALENDAR_DAYS_RELEVANCE = ['COMPANY', 'VENDOR', 'BOTH'] as const;
 export type CalendarDaysRelevance = (typeof CALENDAR_DAYS_RELEVANCE)[number];
 
 // ─── CalendarEvent input ──────────────────────────────────────────────────────
@@ -104,7 +103,7 @@ export function calendarLinkTargetOf(params: { get(name: string): string | null 
 }
 
 /** The longest range, in days, a digest can be re-sent for (`CalendarDigestRangeInputSchema`). */
-export const CALENDAR_DIGEST_MAX_DAYS = 31;
+const CALENDAR_DIGEST_MAX_DAYS = 31;
 
 /**
  * Inclusive date range for a manually triggered calendar digest.
@@ -126,7 +125,6 @@ export const CalendarDigestRangeInputSchema = z
     path: ['to'],
     message: `Al massimo ${CALENDAR_DIGEST_MAX_DAYS} giorni`,
   });
-export type CalendarDigestRangeInput = z.infer<typeof CalendarDigestRangeInputSchema>;
 
 // ─── Milestone lifecycle inputs ───────────────────────────────────────────────
 
@@ -192,14 +190,12 @@ export const MilestoneRescheduleInputSchema = z.object({
   reason: MandatoryReasonSchema,
   expected: EventDatesExpectedSchema,
 });
-export type MilestoneRescheduleInput = z.infer<typeof MilestoneRescheduleInputSchema>;
 
 /** Retiring a milestone instead of deleting it: the event stays in history, with its reason. */
 export const MilestoneCancelInputSchema = z.object({
   id: z.uuid(),
   reason: MandatoryReasonSchema,
 });
-export type MilestoneCancelInput = z.infer<typeof MilestoneCancelInputSchema>;
 
 // ─── Planning group input ─────────────────────────────────────────────────────
 
@@ -207,7 +203,6 @@ export type MilestoneCancelInput = z.infer<typeof MilestoneCancelInputSchema>;
 export const PlanningGroupInputSchema = z.object({
   name: z.string().min(1).max(100),
 });
-export type PlanningGroupInput = z.infer<typeof PlanningGroupInputSchema>;
 
 /**
  * A planning group's displayed name: the default group stores none (#128). Also the Google sync
@@ -227,7 +222,6 @@ export const ApplyTemplateInputSchema = z.object({
   anchorDate:      CalendarDateSchema.optional(),
   force:           z.boolean().default(false),
 });
-export type ApplyTemplateInput = z.infer<typeof ApplyTemplateInputSchema>;
 
 // ─── Personal note input ──────────────────────────────────────────────────────
 
@@ -236,7 +230,6 @@ export const CalendarEventPersonalNoteInputSchema = z.object({
   eventId: z.uuid(),
   body: z.string().max(4000),
 });
-export type CalendarEventPersonalNoteInput = z.infer<typeof CalendarEventPersonalNoteInputSchema>;
 
 // ─── Template inputs ──────────────────────────────────────────────────────────
 
@@ -253,16 +246,12 @@ export const MilestoneTemplateItemBaseSchema = z.object({
   visibilityFunctionIds: boundedArray(z.uuid(), INPUT_LIST_MAX.functions).min(1, 'Seleziona almeno una funzione'),
 });
 
-/** `offsetDays` is relative to the template's anchor date. */
-export type MilestoneTemplateItemInput = z.infer<typeof MilestoneTemplateItemBaseSchema>;
-
 /** Input schema for the header of a milestone template (name and optional description). */
 export const MilestoneTemplateInputSchema = z.object({
   name: z.string().min(1).max(100),
   // `null` clears it on update; `undefined` leaves it as it is.
   description: z.string().max(500, 'Descrizione troppo lunga (max 500 caratteri)').nullable().optional(),
 });
-export type MilestoneTemplateInput = z.infer<typeof MilestoneTemplateInputSchema>;
 
 // ─── Clone input ──────────────────────────────────────────────────────────────
 

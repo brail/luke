@@ -70,4 +70,3 @@ export const CompanyProfileInputSchema = z.object({
    */
   fileObjectId: z.uuid().optional(),
 });
-export type CompanyProfileInput = z.infer<typeof CompanyProfileInputSchema>;

@@ -89,7 +89,4 @@ export const VendorSchema = z.object({
 });
 
 export type VendorInput = z.infer<typeof VendorInputSchema>;
-export type VendorId = z.infer<typeof VendorIdSchema>;
-export type VendorUpdateInput = z.infer<typeof VendorUpdateInputSchema>;
-export type VendorListInput = z.infer<typeof VendorListInputSchema>;
 export type Vendor = z.infer<typeof VendorSchema>;

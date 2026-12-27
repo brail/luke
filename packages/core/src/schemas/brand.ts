@@ -56,33 +56,6 @@ export const BrandIdSchema = z.object({
 /** Input schema for permanently deleting a brand — an id alone is not enough. */
 export const BrandHardDeleteInputSchema = BrandIdSchema.extend(HardDeleteConfirmSchema.shape);
 
-/** Full brand record as returned by the API (includes all fields). */
-export const BrandSchema = z.object({
-  /** UUID of the brand */
-  id: z.uuid(),
-
-  /** Unique brand code */
-  code: z.string(),
-
-  /** Brand name */
-  name: z.string(),
-
-  /** Logo URL (nullable) */
-  logoUrl: z.string().nullable(),
-
-  /** Associated NAV code (nullable) */
-  navBrandId: z.string().nullable(),
-
-  /** Active status of the brand */
-  isActive: z.boolean(),
-
-  /** Creation date */
-  createdAt: z.date(),
-
-  /** Last update date */
-  updatedAt: z.date(),
-});
-
 /** Input schema for listing brands: optional search, `includeInactive` for administration views, cursor pagination. */
 export const BrandListInputSchema = z.object({
   /** Administration views: every row, the inactive ones too; active only without it (soft delete pattern). */
@@ -114,10 +87,6 @@ export const BrandUpdateInputSchema = z.object({
 });
 
 export type BrandInput = z.infer<typeof BrandInputSchema>;
-export type BrandId = z.infer<typeof BrandIdSchema>;
-export type Brand = z.infer<typeof BrandSchema>;
-export type BrandListInput = z.infer<typeof BrandListInputSchema>;
-export type BrandUpdateInput = z.infer<typeof BrandUpdateInputSchema>;
 
 /**
  * Normalizes a brand code for consistency: trims whitespace, uppercases,

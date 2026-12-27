@@ -5,7 +5,7 @@
  * are covered; `getAuditActionLabel` falls back to a humanized version of the raw code.
  */
 
-export const AUDIT_ACTION_LABELS: Record<string, string> = {
+const AUDIT_ACTION_LABELS: Record<string, string> = {
   // Collection layout
   COLLECTION_ROW_CREATE: 'Riga collezione creata',
   COLLECTION_ROW_UPDATE: 'Riga collezione modificata',

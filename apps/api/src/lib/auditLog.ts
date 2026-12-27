@@ -359,10 +359,10 @@ const SAFE_KEY_LIST = [
 ] as const;
 
 /** A key that may be persisted in `AuditLog.metadata`. */
-export type AuditMetadataKey = (typeof SAFE_KEY_LIST)[number];
+type AuditMetadataKey = (typeof SAFE_KEY_LIST)[number];
 
 /** Shape accepted by `logAudit`: only allowlisted keys, any JSON-serialisable value. */
-export type AuditMetadata = Partial<Record<AuditMetadataKey, unknown>>;
+type AuditMetadata = Partial<Record<AuditMetadataKey, unknown>>;
 
 const SAFE_KEYS = new Set<string>(SAFE_KEY_LIST);
 

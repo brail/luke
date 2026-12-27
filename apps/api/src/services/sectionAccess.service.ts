@@ -209,7 +209,7 @@ export async function listOverridesForUser(
  * `settings.users` already makes it effective, and a kill switch on `settings`
  * turns `settings.users` off with it (ADR-027).
  */
-export const ADMIN_RECOVERY_SECTION = 'settings.users' satisfies Section;
+const ADMIN_RECOVERY_SECTION = 'settings.users' satisfies Section;
 
 /**
  * A user's per-section overrides, in the shape `effectiveSectionAccess` accepts. Only the

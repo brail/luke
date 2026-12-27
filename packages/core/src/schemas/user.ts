@@ -19,36 +19,6 @@ export const EmailSchema = z
   .toLowerCase()
   .pipe(z.email('Email non valida').max(255, 'Email troppo lunga'));
 
-/** Full user record as returned by the API (excludes password hash). */
-export const UserSchema = z.object({
-  /** Unique user ID (UUID v4) */
-  id: z.uuid(),
-
-  /** User email, in the stored form */
-  email: EmailSchema,
-
-  /** User username */
-  username: z.string(),
-
-  /** User first name */
-  firstName: z.string().default(''),
-
-  /** User last name */
-  lastName: z.string().default(''),
-
-  /** User role in the system */
-  role: z.enum(Roles),
-
-  /** User activation state */
-  isActive: z.boolean(),
-
-  /** User creation date */
-  createdAt: z.date(),
-
-  /** Last update date */
-  updatedAt: z.date(),
-});
-
 /**
  * Input schema for creating a user.
  *
@@ -155,9 +125,7 @@ export const UserIdSchema = z.object({
 /** Input schema for permanently deleting a user — an id alone is not enough. */
 export const UserHardDeleteInputSchema = UserIdSchema.extend(HardDeleteConfirmSchema.shape);
 
-export type User = z.infer<typeof UserSchema>;
-export type CreateUserInput = z.infer<typeof CreateUserInputSchema>;
-export type UpdateUserInput = z.infer<typeof UpdateUserInputSchema>;
+type UpdateUserInput = z.infer<typeof UpdateUserInputSchema>;
 
 /**
  * User fields that may be locked when the account is managed by an external provider (e.g. LDAP).

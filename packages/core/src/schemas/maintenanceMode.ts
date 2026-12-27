@@ -6,7 +6,7 @@ import { z } from 'zod';
 
 import { TimedInstantSchema } from './dates.js';
 
-export const MaintenanceModeStatusSchema = z.enum(['INACTIVE', 'SCHEDULED', 'ACTIVE']);
+const MaintenanceModeStatusSchema = z.enum(['INACTIVE', 'SCHEDULED', 'ACTIVE']);
 
 /** Default warning thresholds (minutes before activation) when the admin doesn't override them. */
 export const DEFAULT_WARNING_LEAD_MINUTES = [15, 5, 1];
@@ -56,8 +56,6 @@ export const MaintenanceModeViewSchema = MaintenanceModeStateSchema.pick({
 });
 
 export type MaintenanceModeStatus = z.infer<typeof MaintenanceModeStatusSchema>;
-export type MaintenanceModeScheduleInput = z.infer<typeof MaintenanceModeScheduleInputSchema>;
-export type MaintenanceModeActivateInput = z.infer<typeof MaintenanceModeActivateInputSchema>;
 export type MaintenanceModeState = z.infer<typeof MaintenanceModeStateSchema>;
 export type MaintenanceModeView = z.infer<typeof MaintenanceModeViewSchema>;
 

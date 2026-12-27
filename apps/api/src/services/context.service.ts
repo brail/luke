@@ -11,16 +11,8 @@ import type { Prisma, PrismaClient } from '@luke/db';
 import { getConfigOrDefault } from '../lib/configManager';
 import { makeUrlResolver } from '../lib/storageUrl';
 
-/**
- * The brand scope guards live in `brandScope.service.ts` (they need the
- * session, this module doesn't). Re-exported here because this is where the
- * routers that already used them import them from.
- */
-export {
-  assertBrandAccess,
-  assertBrandAccessAll,
-  filterAllowedBrandIds,
-} from './brandScope.service';
+// Lives in `brandScope.service.ts`; re-exported for the routers that import it from here.
+export { assertBrandAccess } from './brandScope.service';
 
 /** Shape of `UserPreference.data` (Json column) — see the doc comment on the model in `identity.prisma`. */
 interface UserPreferenceData {

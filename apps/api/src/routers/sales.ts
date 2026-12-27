@@ -87,6 +87,8 @@ const REPLICA_TABLE_PREFIX = { portafoglio: 'nav_pf_', kimo: 'nav_kimo_' } as co
 /**
  * Why the replicas cannot serve a season's sales report yet, with the text the user reads. Exported only
  * because the router's emitted declarations name it.
+ *
+ * @public The router's emitted declarations name it.
  */
 export interface ReportUnavailable {
   reason: Exclude<ReplicaState, 'ready'>;
@@ -97,6 +99,8 @@ export interface ReportUnavailable {
  * When one half of a served report last completed a sync, and whether a later run failed (#319, owner
  * #128 b): informative only, the report stays served. `completedAt` is null on a row covered before it was
  * recorded. Exported only because the router's emitted declarations name it.
+ *
+ * @public The router's emitted declarations name it.
  */
 export interface ReportFreshness {
   source: 'orders' | 'basket';

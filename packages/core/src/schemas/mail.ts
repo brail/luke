@@ -39,4 +39,3 @@ export const mailTestSchema = z.object({
 
 // Types inferred from the schemas
 export type MailSmtpConfigInput = z.infer<typeof mailSmtpConfigSchema>;
-export type MailTestInput = z.infer<typeof mailTestSchema>;

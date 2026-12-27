@@ -321,7 +321,7 @@ function mapMilestone(m: MilestoneRow): MilestoneForSync {
  * admins), plus active members of an active team that holds both the function and the season
  * calendar's brand. Users pending approval read nothing.
  */
-export async function getCalendarReaderEmails(
+async function getCalendarReaderEmails(
   companyFunctionId: string,
   brandId: string,
   prisma: PrismaClient
@@ -556,7 +556,7 @@ async function prepareRun(prisma: PrismaClient, logger: SyncLogger): Promise<Syn
  * (calendar budget: the calendars it allowed are created), copies whose deletion waits for an
  * administrator (the brake).
  */
-export interface PassResult {
+interface PassResult {
   written: number;
   deleted: number;
   failed: number;
@@ -1226,6 +1226,8 @@ interface ReportedCalendar {
  * answers but is not in the identity's list, calendars event copies point at with no binding, and
  * calendars made before tokens (`Luke • ` name, Luke's identity as data owner, no token, unbound).
  * Also the bindings whose calendar answers 404, which the GC rebinds (ADR-055).
+ *
+ * @public The router's emitted declarations name it.
  */
 export interface GoogleCleanupReport {
   checkedAt: Date;

@@ -9,7 +9,7 @@ import { getConfig, getConfigOrDefault } from './configManager';
  * Reads the storage URL configuration from AppConfig and returns a `UrlConfig` object
  * suitable for passing to `@luke/core` URL builder functions.
  */
-export async function getStorageUrlConfig(
+async function getStorageUrlConfig(
   prisma: PrismaClient
 ): Promise<UrlConfig> {
   const [publicBaseUrl, enableProxy] = await Promise.all([

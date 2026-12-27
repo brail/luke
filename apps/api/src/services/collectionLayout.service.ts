@@ -662,7 +662,7 @@ export async function createRow(
  * Raw SQL exception: row locks (`FOR SHARE`), which the ORM cannot express, inside an interactive
  * transaction.
  */
-export async function lockLayoutParents(tx: Prisma.TransactionClient, brandId: string, seasonId: string): Promise<void> {
+async function lockLayoutParents(tx: Prisma.TransactionClient, brandId: string, seasonId: string): Promise<void> {
   await tx.$queryRaw(Prisma.sql`
     SELECT 1 FROM brands b, seasons s WHERE b.id = ${brandId} AND s.id = ${seasonId} FOR SHARE`);
 }

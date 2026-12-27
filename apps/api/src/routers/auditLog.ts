@@ -58,7 +58,7 @@ const LAST_CHANGE_TARGET_ACCESS: Record<AuditLogLastChangeTargetType, (ctx: Bran
  * Prisma's `findMany`/`include` generics and TypeScript hits "Type instantiation is excessively
  * deep" in consumers (the audit log page). A concrete interface keeps the wire type shallow.
  */
-export interface AuditLogEntryDTO {
+interface AuditLogEntryDTO {
   id: string;
   action: string;
   targetType: string;

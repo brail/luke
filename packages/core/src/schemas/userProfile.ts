@@ -83,6 +83,4 @@ export const ChangePasswordSchema = z
   });
 
 export type UserProfileInput = z.infer<typeof UserProfileSchema>;
-export type UpdateTimezoneInput = z.infer<typeof UpdateTimezoneSchema>;
 export type ChangePasswordInput = z.infer<typeof ChangePasswordSchema>;
-export type ChangeEmailInput = z.infer<typeof ChangeEmailSchema>;

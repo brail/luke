@@ -12,7 +12,7 @@ import { WeeklySalesWidget } from './widgets/WeeklySalesWidget';
 
 import type { ComponentType } from 'react';
 
-export interface WidgetInstanceProps {
+interface WidgetInstanceProps {
   settings?: Record<string, unknown>;
 }
 

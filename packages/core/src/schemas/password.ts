@@ -26,7 +26,7 @@ export const PASSWORD_SPECIAL_CHARS = '!@#$%^&*()_+-=[]{};\':"\\|,.<>/?';
  * Built from the constant so the two cannot drift; the escapes cover the characters that carry
  * meaning inside a character class.
  */
-export const PASSWORD_SPECIAL_CHAR_REGEX = new RegExp(
+const PASSWORD_SPECIAL_CHAR_REGEX = new RegExp(
   `[${PASSWORD_SPECIAL_CHARS.replace(/[\\\]^-]/g, '\\$&')}]`
 );
 

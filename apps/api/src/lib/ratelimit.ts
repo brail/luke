@@ -318,7 +318,7 @@ export const rateLimitStore = new RateLimitStore();
  * @returns The resolved key string.
  * @throws {Error} If `keyBy` is `'userId'` but the session is missing.
  */
-export function extractRateLimitKey(
+function extractRateLimitKey(
   ctx: { req: FastifyRequest; session?: { user: { id: string } } | null },
   keyBy: 'ip' | 'userId'
 ): string {

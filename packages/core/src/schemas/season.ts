@@ -61,21 +61,3 @@ export const SeasonUpdateInputSchema = z.object({
   id: z.uuid('ID season non valido'),
   data: partialWithoutDefaults(SeasonInputSchema),
 });
-
-/** Full output schema for Season (server response) */
-export const SeasonSchema = z.object({
-  id: z.uuid(),
-  code: z.string(),
-  year: z.number().nullable(),
-  name: z.string(),
-  navSeasonId: z.string().nullable(),
-  isActive: z.boolean(),
-  createdAt: z.date(),
-  updatedAt: z.date(),
-});
-
-export type SeasonInput = z.infer<typeof SeasonInputSchema>;
-export type SeasonId = z.infer<typeof SeasonIdSchema>;
-export type SeasonListInput = z.infer<typeof SeasonListInputSchema>;
-export type SeasonUpdateInput = z.infer<typeof SeasonUpdateInputSchema>;
-export type Season = z.infer<typeof SeasonSchema>;

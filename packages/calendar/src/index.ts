@@ -7,7 +7,6 @@ export {
   setGoogleFetchImplementation,
   getGoogleIdentity,
   type CalendarConfig,
-  type GoogleCalendarClient,
 } from './google/client.js';
 export {
   buildCalendarSummary,
@@ -19,20 +18,14 @@ export {
   ownedByLuke,
   parseCalendarToken,
   patchCalendar,
-  type CalendarToken,
-  type OwnedCalendarEntry,
 } from './google/calendars.js';
-export { syncCalendarAcl, type AclSyncResult, type UnmanagedAclRule } from './google/acl.js';
+export { syncCalendarAcl, type AclSyncResult } from './google/acl.js';
 export { googleErrorStatus, isRetryableGoogleError, withRetry } from './google/retry.js';
 export {
-  createEvent,
-  updateEvent,
   deleteEvent,
   googleEventIdFor,
   listEvents,
   GOOGLE_EVENT_ID_GENERATIONS,
-  type EventInput,
-  type EventLabels,
   type ListedEvent,
 } from './google/events.js';
 export {
@@ -43,6 +36,5 @@ export {
   syncMilestone,
   undesiredMappings,
 } from './sync/engine.js';
-export { computeContentHash } from './sync/hash.js';
-export type { MilestoneForSync, SyncContext, GoogleCalendarBindingRecord, GoogleEventMappingRecord } from './sync/types.js';
-export { generateIcal, type ICalMilestone } from './ical/generator.js';
+export type { MilestoneForSync, SyncContext, GoogleEventMappingRecord } from './sync/types.js';
+export { generateIcal } from './ical/generator.js';

@@ -59,7 +59,6 @@ export {
   ancestorSectionsOf,
   childSectionsOf,
   isLeafSection,
-  parentSectionOf,
 } from './rbac/sectionHierarchy.js';
 
 // Re-export auth/permissions
@@ -111,7 +110,6 @@ export {
   TRPC_MAX_BATCH_SIZE,
   sendsUnbatched,
   isSoleRequestProcedure,
-  SOLE_REQUEST_PROCEDURES,
   trpcLaneOf,
   trpcProceduresOf,
   type TrpcLane,

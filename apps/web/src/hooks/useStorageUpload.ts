@@ -4,7 +4,7 @@ import { useSession } from 'next-auth/react';
 import { useCallback, useState } from 'react';
 
 /** Result of a completed upload: the public URL plus the id needed to link the file to an entity. */
-export interface StorageUploadResult {
+interface StorageUploadResult {
   publicUrl: string;
   /**
    * Id of the `FileObject` to pass to the mutation that links the file to the entity.

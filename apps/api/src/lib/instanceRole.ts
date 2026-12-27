@@ -11,7 +11,7 @@
 
 import { initOutboundPolicy, OUTBOUND_FAMILIES, type OutboundPolicy } from '@luke/core/server';
 
-export const INSTANCE_ROLES = ['production', 'non-production'] as const;
+const INSTANCE_ROLES = ['production', 'non-production'] as const;
 export type InstanceRole = (typeof INSTANCE_ROLES)[number];
 
 export class InstanceRoleConfigError extends Error {}

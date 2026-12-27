@@ -74,7 +74,7 @@ export const publicProcedure = t.procedure.use(readOnlyQueries).use(t.middleware
 /**
  * Middleware that logs the start and completion of every tRPC call with duration.
  */
-export const loggingMiddleware = t.middleware(
+const loggingMiddleware = t.middleware(
   async ({ next, path, type, ctx }) => {
     const start = Date.now();
 
@@ -108,7 +108,7 @@ export const loggingMiddleware = t.middleware(
  * A bearer that no longer authenticates is a `SessionEndedError` (the web signs out); a request
  * with no bearer at all is not — a page still loading its session sends none (ADR-052).
  */
-export const authMiddleware = t.middleware(async ({ ctx, next }) => {
+const authMiddleware = t.middleware(async ({ ctx, next }) => {
   if (!ctx.session) {
     if (extractTokenFromRequest(ctx.req)) throw new SessionEndedError();
     throw new TRPCError({
@@ -145,7 +145,7 @@ export const authMiddleware = t.middleware(async ({ ctx, next }) => {
  * `ctx.session` is guaranteed. Those are never blocked: they must keep working during the very
  * maintenance they're managing (`maintenance.mode.end`, which also takes `maintenance:mode_manage`).
  */
-export const maintenanceGuard = t.middleware(async ({ ctx, next }) => {
+const maintenanceGuard = t.middleware(async ({ ctx, next }) => {
   if (!ctx.session) {
     throw new TRPCError({
       code: 'UNAUTHORIZED',

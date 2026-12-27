@@ -10,7 +10,7 @@ import { cn } from '../lib/utils';
 
 import type { Route } from 'next';
 
-export type NotificationRowItem = RouterOutputs['notifications']['list']['items'][number];
+type NotificationRowItem = RouterOutputs['notifications']['list']['items'][number];
 
 interface NotificationRowProps {
   notification: NotificationRowItem;

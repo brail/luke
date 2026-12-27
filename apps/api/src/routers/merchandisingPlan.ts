@@ -283,7 +283,7 @@ export const merchandisingPlanRouter = router({
    * Partially updates a plan row (patch semantics — only supplied fields are changed).
    *
    * @auth merchandising_plan:update
-   * @input { id, data: Partial<MerchandisingPlanRowInput> }
+   * @input { id, data: Partial<MerchandisingPlanRowInputSchema> }
    * @output Updated MerchandisingPlanRow
    */
   updateRow: protectedProcedure
@@ -377,7 +377,7 @@ export const merchandisingPlanRouter = router({
    * Creates or updates the header fields of the specsheet for a plan row.
    *
    * @auth merchandising_plan:update
-   * @input { rowId, ...MerchandisingSpecsheetInput }
+   * @input { rowId, ...MerchandisingSpecsheetInputSchema }
    * @output The upserted MerchandisingSpecsheet
    */
   upsertSpecsheet: protectedProcedure
@@ -410,7 +410,7 @@ export const merchandisingPlanRouter = router({
    * under the specsheet's row lock: two concurrent saves apply one after the other, never merged).
    *
    * @auth merchandising_plan:update
-   * @input { specsheetId, components: MerchandisingComponentInput[] }
+   * @input { specsheetId, components: MerchandisingComponentInputSchema[] }
    * @output { success: true }
    */
   upsertComponents: protectedProcedure

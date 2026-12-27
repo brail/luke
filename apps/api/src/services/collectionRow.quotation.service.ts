@@ -10,7 +10,7 @@ import type { CollectionRowQuotation, Prisma, PricingParameterSet } from '@luke/
 
 import { FOREIGN_KEYS, refuseOnForeignKey } from '../lib/error.js';
 
-export type QuotationWithParamSet = CollectionRowQuotation & {
+type QuotationWithParamSet = CollectionRowQuotation & {
   pricingParameterSet: PricingParameterSet | null;
 };
 

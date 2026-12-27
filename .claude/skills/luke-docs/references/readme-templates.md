@@ -83,7 +83,7 @@ Title: `# apps/api — Luke Backend`
 | Environment Variables | `env` | Table: Variable \| Type \| Default \| Description. Sources: `.env.production.example` + env policy in CLAUDE.md. `NODE_ENV` has no default: only `development` and `production` change the runtime posture, and any other value or none runs as neither (`isDevelopment()` in `packages/core/src/runtime/env.ts`); `test` additionally registers a test-only route in `apps/api/src/server.ts`. Mention `assertEnvPolicy()` in `apps/api/src/lib/envPolicy.ts` (production enforcement). |
 | Database | `database` | PostgreSQL + Prisma. migrate + studio commands. List of models detected in Phase 1. |
 | NAV Sync | `nav` | packages/nav, direct MSSQL (no DAB), one-way NAV → Luke sync. NAV config read from AppConfig, not from env. |
-| Storage | `storage` | IStorageProvider provider. Valid buckets: point to `APP_STORAGE_BUCKETS` in `packages/core/src/storage/types.ts`, the only list (`isValidBucket()` derives from it and also admits the internal `backups` bucket) — don't hardcode it. Content-addressed SHA256 key for revision photos. |
+| Storage | `storage` | IStorageProvider provider. Valid buckets: point to `APP_STORAGE_BUCKETS` in `packages/core/src/storage/types.ts`, the only list (`STORAGE_BUCKETS` adds the internal `backups` bucket) — don't hardcode it. Content-addressed SHA256 key for revision photos. |
 
 ---
 

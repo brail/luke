@@ -10,12 +10,12 @@
  * - `resource:action` = specific action (e.g. 'brands:create')
  */
 
-import { Roles, type Role } from '../rbac.js';
+import type { Role } from '../rbac.js';
 
 /**
  * Available resources in the Luke system. Each entry represents a functional entity or domain area.
  */
-export const RESOURCES = {
+const RESOURCES = {
   BRANDS: 'brands',
   SEASONS: 'seasons',
   USERS: 'users',
@@ -41,32 +41,28 @@ export const RESOURCES = {
 /** Union of all valid resource string values (e.g. `'brands'`, `'users'`). */
 export type Resource = (typeof RESOURCES)[keyof typeof RESOURCES];
 
-/**
- * Available actions on resources. `'*'` is the wildcard matching all actions.
- */
-export const ACTIONS = {
-  CREATE: 'create',
-  READ: 'read',
-  UPDATE: 'update',
-  DELETE: 'delete',
-  UPLOAD: 'upload',
-  SYNC: 'sync',
-  EXPORT: 'export',
-  REVISE: 'revise',
-  VIEW_REVISIONS: 'view_revisions',
-  FREEZE: 'freeze',
-  UNFREEZE: 'unfreeze',
-  UNCANCEL: 'uncancel',
-  BACKUP_CREATE: 'backup_create',
-  BACKUP_RESTORE: 'backup_restore',
-  BACKUP_DELETE: 'backup_delete',
-  BACKUP_EXPORT: 'backup_export',
-  MODE_MANAGE: 'mode_manage',
-  READ_ALL: 'read_all',
-  CONFIGURE: 'configure',
-} as const;
-
-export type Action = (typeof ACTIONS)[keyof typeof ACTIONS] | '*';
+/** Available actions on resources. `'*'` is the wildcard matching all actions. */
+export type Action =
+  | 'create'
+  | 'read'
+  | 'update'
+  | 'delete'
+  | 'upload'
+  | 'sync'
+  | 'export'
+  | 'revise'
+  | 'view_revisions'
+  | 'freeze'
+  | 'unfreeze'
+  | 'uncancel'
+  | 'backup_create'
+  | 'backup_restore'
+  | 'backup_delete'
+  | 'backup_export'
+  | 'mode_manage'
+  | 'read_all'
+  | 'configure'
+  | '*';
 
 /**
  * A typed permission string in `Resource:Action` form.
@@ -83,7 +79,7 @@ export interface PermissionDeclaration {
   description: string;
 }
 
-/** Allowlist of valid actions per resource. Used to expand wildcards and validate permission strings. */
+/** Allowlist of valid actions per resource. Used to expand wildcards. */
 export const VALID_RESOURCE_ACTIONS: Record<Resource, readonly Action[]> = {
   [RESOURCES.BRANDS]: ['create', 'read', 'update', 'delete'] as const,
   [RESOURCES.SEASONS]: ['create', 'read', 'update', 'delete'] as const,
@@ -236,8 +232,8 @@ export function hasPermission(
 }
 
 /**
- * Expands a role into its specific permissions
- * Useful for debug, UI and audit
+ * Expands a role into its specific permissions. Only tests call it: they state on it what a role may
+ * and may not hold (`sectionHierarchy.test.ts`, `permissions.test.ts`).
  *
  * @param role - Role to expand
  * @returns Array of specific permissions (without wildcards)
@@ -277,132 +273,3 @@ export function expandRole(role: Role): Permission[] {
 
   return expanded;
 }
-
-
-// ── Type guards ──────────────────────────────────────────────────────────────
-
-const RESOURCE_VALUES = Object.values(RESOURCES) as string[];
-const ACTION_VALUES: string[] = [...Object.values(ACTIONS), '*'];
-
-/** Returns `true` if `v` is a known `Resource` value. */
-export function isResource(v: unknown): v is Resource {
-  return typeof v === 'string' && RESOURCE_VALUES.includes(v);
-}
-
-/** Returns `true` if `v` is a known `Action` value (including `'*'`). */
-export function isAction(v: unknown): v is Action {
-  return typeof v === 'string' && ACTION_VALUES.includes(v);
-}
-
-/**
- * Returns `true` if `v` is a structurally valid `Permission` string.
- * Validates that the resource is known and the action is valid for that resource.
- */
-export function isPermission(v: unknown): v is Permission {
-  if (typeof v !== 'string') return false;
-  if (v === '*:*') return true;
-
-  const parts = v.split(':');
-  if (parts.length !== 2) return false;
-
-  const [resource, action] = parts;
-  if (!isResource(resource)) return false;
-
-  // resource:* wildcard
-  if (action === '*') return true;
-
-  // resource:action — must be in VALID_RESOURCE_ACTIONS for that resource
-  const validActions = VALID_RESOURCE_ACTIONS[resource as Resource] as readonly string[];
-  return validActions.includes(action);
-}
-
-// ── Matrix utilities ──────────────────────────────────────────────────────────
-
-/** Returns all valid permissions including wildcards (`*:*`, `resource:*`) and specific grants. */
-export function getAllPermissions(): Permission[] {
-  const result: Permission[] = ['*:*'];
-
-  for (const resource of Object.values(RESOURCES)) {
-    result.push(`${resource}:*` as Permission);
-    const actions = VALID_RESOURCE_ACTIONS[resource as Resource];
-    for (const action of actions) {
-      result.push(`${resource}:${action}` as Permission);
-    }
-  }
-
-  return result;
-}
-
-/** Returns a complete snapshot of the permission matrix for inspection and debugging. */
-export function getPermissionMatrix(): {
-  resources: Resource[];
-  actions: Action[];
-  validResourceActions: typeof VALID_RESOURCE_ACTIONS;
-  rolePermissions: typeof ROLE_PERMISSIONS;
-  expandedRolePermissions: Record<Role, Permission[]>;
-  allPermissions: Permission[];
-} {
-  const expandedRolePermissions = Object.fromEntries(
-    Roles.map(role => [role, expandRole(role)]),
-  ) as Record<Role, Permission[]>;
-
-  return {
-    resources: Object.values(RESOURCES) as Resource[],
-    actions: Object.values(ACTIONS) as Action[],
-    validResourceActions: VALID_RESOURCE_ACTIONS,
-    rolePermissions: ROLE_PERMISSIONS,
-    expandedRolePermissions,
-    allPermissions: getAllPermissions(),
-  };
-}
-
-/**
- * Validates the integrity of the permission matrix.
- *
- * @returns `{ valid: true }` when no issues are found, or `{ valid: false, errors }` listing problems.
- */
-export function validatePermissionMatrix(): { valid: boolean; errors: string[] } {
-  const errors: string[] = [];
-
-  // Each resource must have at least one valid action
-  for (const resource of Object.values(RESOURCES)) {
-    const actions = VALID_RESOURCE_ACTIONS[resource as Resource];
-    if (!actions || actions.length === 0) {
-      errors.push(`Resource '${resource}' has no valid actions`);
-    }
-  }
-
-  // Each resource in VALID_RESOURCE_ACTIONS must correspond to a defined resource
-  for (const resource of Object.keys(VALID_RESOURCE_ACTIONS)) {
-    if (!isResource(resource)) {
-      errors.push(`VALID_RESOURCE_ACTIONS references unknown resource '${resource}'`);
-    }
-  }
-
-  return { valid: errors.length === 0, errors };
-}
-
-/** Serializes the permission matrix to CSV with columns: Resource, Action, Admin, Editor, Viewer. */
-export function permissionMatrixToCSV(): string {
-  const rows: string[] = ['Resource,Action,Admin,Editor,Viewer'];
-
-  for (const resource of Object.values(RESOURCES) as Resource[]) {
-    const actions = VALID_RESOURCE_ACTIONS[resource];
-    for (const action of actions) {
-      const perm = `${resource}:${action}` as Permission;
-      const cols = Roles.map(role => {
-        const user = { role, id: '' };
-        return hasPermission(user, perm) ? 'Yes' : 'No';
-      });
-      rows.push([`"${resource}"`, `"${action}"`, ...cols].join(','));
-    }
-  }
-
-  return rows.join('\n');
-}
-
-/** Builds a typed `Permission` string from a resource and action. */
-export function createPermission(resource: Resource, action: Action): Permission {
-  return `${resource}:${action}` as Permission;
-}
-

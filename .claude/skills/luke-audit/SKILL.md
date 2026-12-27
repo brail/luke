@@ -40,7 +40,7 @@ Then read these files:
 - `packages/core/src/schemas/config.ts` (AppConfigRegistry)
 - `packages/core/src/schemas/rbac.ts` (sectionEnum, SECTION_TO_PERMISSION, SECTION_ACCESS_DEFAULTS)
 - `packages/core/src/auth/permissions.ts` (RESOURCES, ROLE_PERMISSIONS)
-- `packages/core/src/storage/config.ts` (`isValidBucket()` — the authoritative bucket list)
+- `packages/core/src/storage/types.ts` (`APP_STORAGE_BUCKETS` — the authoritative bucket list; `STORAGE_BUCKETS` adds the internal `backups`)
 - `packages/core/src/schemas/pricing.ts` (`PRICING_CURRENCIES` — the authoritative currency list)
 
 These source files are the single source of truth for enum-like checks below —
@@ -188,7 +188,7 @@ Check:
 **Storage:**
 
 - File handling outside an `IStorageProvider` implementation
-- Bucket names not accepted by `isValidBucket()` in `packages/core/src/storage/config.ts`
+- Bucket names outside `STORAGE_BUCKETS` in `packages/core/src/storage/types.ts`
 - `/upload/` or `/api/uploads/` paths constructed manually
 - `enableProxy` hardcoded instead of reading from config
 

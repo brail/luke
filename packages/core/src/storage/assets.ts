@@ -15,10 +15,9 @@ import type { StorageBucket } from './types.js';
 /** Bump to force regeneration of every derivative (e.g. a preset's dimensions changed). */
 export const ASSET_PIPELINE_VERSION = 1;
 
-export const ASSET_VARIANTS_TUPLE = ['thumb', 'card', 'export'] as const;
-export type AssetVariant = (typeof ASSET_VARIANTS_TUPLE)[number];
+export type AssetVariant = 'thumb' | 'card' | 'export';
 
-export type VariantOutputFormat = 'webp' | 'auto';
+type VariantOutputFormat = 'webp' | 'auto';
 
 export interface VariantSpec {
   /** Never upscales past this box — `fit: 'inside', withoutEnlargement: true`. */

@@ -45,15 +45,12 @@ export type CollectionGender = (typeof COLLECTION_GENDER)[number];
 /**
  * Default strategy catalog values. The `CollectionCatalogItem` rows were seeded by migration SQL,
  * which spells the values itself; nothing reads this constant to seed them.
+ *
+ * @public No consumer: kept until `CLAUDE.md` (Collection Layout) stops naming it.
  */
-export const DEFAULT_CATALOG_STRATEGY = ['CORE', 'INNOVATION'] as const;
-/** Default line-status catalog values. */
-export const DEFAULT_CATALOG_LINE_STATUS = ['CARRY_OVER', 'NEW'] as const;
-// The collection-layout group form and the API integration tests read the defaults through these aliases.
-export const COLLECTION_STRATEGY = DEFAULT_CATALOG_STRATEGY;
-export type CollectionStrategy = (typeof COLLECTION_STRATEGY)[number];
-export const COLLECTION_STATUS = DEFAULT_CATALOG_LINE_STATUS;
-export type CollectionStatus = (typeof COLLECTION_STATUS)[number];
+export const COLLECTION_STRATEGY = ['CORE', 'INNOVATION'] as const;
+/** Default line-status catalog values: the API integration tests read them. */
+export const COLLECTION_STATUS = ['CARRY_OVER', 'NEW'] as const;
 
 /** All catalog dimension types managed via the `CollectionCatalogItem` table. */
 export const COLLECTION_CATALOG_TYPES = [
@@ -75,10 +72,6 @@ export const ISO9001_CATEGORIES = [
   'VALIDAZIONE',
 ] as const;
 export type Iso9001Category = (typeof ISO9001_CATEGORIES)[number];
-
-/** Allowed causes for a collection layout revision. `MILESTONE` requires a linked `milestoneId`. */
-export const REVISION_CAUSES = ['MANUAL', 'MILESTONE'] as const;
-export type RevisionCause = (typeof REVISION_CAUSES)[number];
 
 /**
  * Input schema for creating or updating a collection group. `skuBudget` belongs to the group, not to
@@ -167,9 +160,6 @@ export const CollectionLayoutBulkAssignPlanningGroupInputSchema = z.object({
   rowIds: z.array(z.uuid()).min(1).max(100),
   planningGroupId: z.uuid(),
 });
-export type CollectionLayoutBulkAssignPlanningGroupInput = z.infer<
-  typeof CollectionLayoutBulkAssignPlanningGroupInputSchema
->;
 
 /**
  * Input schema for concluding or reopening the development of a collection row: `note` is mandatory
@@ -184,9 +174,6 @@ export const CollectionRowSetCompletedInputSchema = z.object({
   force: z.boolean().optional(),
   phaseId: z.uuid().optional(),
 });
-export type CollectionRowSetCompletedInput = z.infer<
-  typeof CollectionRowSetCompletedInputSchema
->;
 
 /** Quotation draft buffered client-side in the row drawer: `id` present = existing row to
  *  update, absent = new one to create. No `order`: the server recomputes it from the position
@@ -215,9 +202,6 @@ export const CollectionCatalogItemInputSchema = z.object({
   order: z.number().int().min(0).optional(),
   iso9001Categories: boundedArray(z.enum(ISO9001_CATEGORIES), ISO9001_CATEGORIES.length).optional().nullable(),
 });
-export type CollectionCatalogItemInput = z.infer<
-  typeof CollectionCatalogItemInputSchema
->;
 
 // ─── Revision schemas ─────────────────────────────────────────────────────────
 
@@ -232,7 +216,7 @@ export const CreateRevisionRequestSchema = z.object({
   revisionTypeValue: z.string().min(1),
   notes: z.string().max(1000).optional().nullable(),
 });
-export type CreateRevisionRequest = z.infer<typeof CreateRevisionRequestSchema>;
+type CreateRevisionRequest = z.infer<typeof CreateRevisionRequestSchema>;
 
 /**
  * Service-level input for `createRevision`. The cause/milestone pairing is a union rather than a
@@ -245,15 +229,12 @@ export type CreateRevisionInput = CreateRevisionRequest &
 export const GetRevisionsListInputSchema = z.object({
   collectionLayoutId: z.uuid(),
 });
-export type GetRevisionsListInput = z.infer<typeof GetRevisionsListInputSchema>;
 
 export const GetRevisionDetailInputSchema = z.object({
   revisionId: z.uuid(),
 });
-export type GetRevisionDetailInput = z.infer<typeof GetRevisionDetailInputSchema>;
 
 export const GetLayoutAsOfRevisionInputSchema = z.object({
   collectionLayoutId: z.uuid(),
   revisionId: z.uuid(),
 });
-export type GetLayoutAsOfRevisionInput = z.infer<typeof GetLayoutAsOfRevisionInputSchema>;

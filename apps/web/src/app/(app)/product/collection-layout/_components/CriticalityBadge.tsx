@@ -91,7 +91,7 @@ export function formatCompletionTooltip({ completedDay, eventHidden, daysVsDeadl
  * "tra 12 giorni" (days left, positive) — same day count `formatCriticalityTooltip` spells out,
  * spelled out in full for the "Situazione" detail line (not the abbreviated "gg" form — that reads
  * fine in a dense tooltip, not as a standalone sentence). */
-export function formatDaysLabel(daysToDeadline: number, reached: boolean): string {
+function formatDaysLabel(daysToDeadline: number, reached: boolean): string {
   if (daysToDeadline < 0) {
     const days = Math.abs(daysToDeadline);
     return `${days} ${days === 1 ? 'giorno' : 'giorni'} di ritardo`;

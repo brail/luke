@@ -67,20 +67,15 @@ export const BackupRestoreInputSchema = z.object({
  *   (a newer Luke version, or an unrelated schema) — migrations have no maintained "down" path
  *   and several are structurally destructive, so this is a hard block with no bypass.
  */
-export const SchemaCompatibilitySchema = z.enum(['SAME', 'OLDER', 'NEWER_OR_UNKNOWN']);
+export type SchemaCompatibility = 'SAME' | 'OLDER' | 'NEWER_OR_UNKNOWN';
 
-/** Result of `classifySchemaCompatibility` — shared between the API's migration-bridge engine and the tRPC output below. */
-export const SchemaCompatibilityResultSchema = z.object({
-  classification: SchemaCompatibilitySchema,
-  currentSchemaMigrationName: z.string().nullable(),
+/** Result of `classifySchemaCompatibility` — shared between the API's migration-bridge engine and the tRPC output (`CheckRestoreCompatibilityOutput`). */
+export interface SchemaCompatibilityResult {
+  classification: SchemaCompatibility;
+  currentSchemaMigrationName: string | null;
   /** Populated only when `classification === 'OLDER'`: the migrations that will be replayed, in order. */
-  pendingMigrations: z.array(z.string()),
-});
-
-/** Output of `maintenance.backup.checkRestoreCompatibility`. */
-export const CheckRestoreCompatibilityOutputSchema = SchemaCompatibilityResultSchema.extend({
-  backupSchemaMigrationName: z.string().nullable(),
-});
+  pendingMigrations: string[];
+}
 
 /** Input schema for running the migration bridge on a backup classified `OLDER`. */
 export const RunMigrationBridgeInputSchema = BackupIdSchema.extend({
@@ -102,7 +97,7 @@ export const BackupImportFieldsSchema = z.object({
 });
 
 /** A backup's DEK, wrapped a second time with a key derived from a user passphrase (Argon2id) — additive to the server-master-key wrapping, so the package is decryptable without access to `~/.luke/secret.key`. */
-export const PassphraseWrappedDekSchema = z.object({
+const PassphraseWrappedDekSchema = z.object({
   saltHex: z.string(),
   ivHex: z.string(),
   authTagHex: z.string(),
@@ -155,28 +150,6 @@ export function isUnfinishedBackup(status: BackupRecordStatus): boolean {
   return !BACKUP_STATUS_IS_FINAL[status];
 }
 
-/** Full backup record as returned by the API. */
-export const BackupRecordSchema = z.object({
-  id: z.uuid(),
-  filename: z.string(),
-  scope: BackupScopeSchema,
-  trigger: z.enum(['MANUAL', 'SCHEDULED', 'PRE_RESTORE_SAFETY', 'IMPORTED', 'PRE_MIGRATION_SAFETY', 'MIGRATED']),
-  status: z.enum(BACKUP_STATUSES),
-  label: z.string().nullable(),
-  sourceBackupId: z.string().nullable(),
-  sizeBytesEncrypted: z.string().nullable(), // BigInt serialized as string over the wire
-  checksumSha256: z.string().nullable(),
-  fileCount: z.number().int().nullable(),
-  appVersion: z.string().nullable(),
-  schemaMigrationName: z.string().nullable(),
-  errorMessage: z.string().nullable(),
-  createdById: z.string().nullable(),
-  // tRPC has no superjson transformer configured — Dates cross the wire as ISO strings.
-  startedAt: z.string(),
-  completedAt: z.string().nullable(),
-  createdAt: z.string(),
-});
-
 /** Form/input schema for the automatic-backup schedule + retention settings (one AppConfig key each). */
 export const BackupScheduleConfigSchema = z.object({
   enabled: z.boolean(),
@@ -188,21 +161,34 @@ export const BackupScheduleConfigSchema = z.object({
   notifyOnFailure: z.boolean(),
 });
 
-export type BackupScope = z.infer<typeof BackupScopeSchema>;
-export type BackupCreateInput = z.infer<typeof BackupCreateInputSchema>;
-export type BackupListInput = z.infer<typeof BackupListInputSchema>;
-export type BackupId = z.infer<typeof BackupIdSchema>;
-export type BackupRestoreInput = z.infer<typeof BackupRestoreInputSchema>;
-export type SchemaCompatibility = z.infer<typeof SchemaCompatibilitySchema>;
-export type SchemaCompatibilityResult = z.infer<typeof SchemaCompatibilityResultSchema>;
-export type CheckRestoreCompatibilityOutput = z.infer<typeof CheckRestoreCompatibilityOutputSchema>;
-export type RunMigrationBridgeInput = z.infer<typeof RunMigrationBridgeInputSchema>;
-export type BackupExportInput = z.infer<typeof BackupExportInputSchema>;
-export type BackupImportFields = z.infer<typeof BackupImportFieldsSchema>;
+type BackupScope = z.infer<typeof BackupScopeSchema>;
+/** Output of `maintenance.backup.checkRestoreCompatibility`. */
+export type CheckRestoreCompatibilityOutput = SchemaCompatibilityResult & { backupSchemaMigrationName: string | null };
 export type PassphraseWrappedDek = z.infer<typeof PassphraseWrappedDekSchema>;
 export type BackupExportHeader = z.infer<typeof BackupExportHeaderSchema>;
-export type BackupRecord = z.infer<typeof BackupRecordSchema>;
 export type BackupScheduleConfig = z.infer<typeof BackupScheduleConfigSchema>;
+
+/** Full backup record as returned by the API. */
+export interface BackupRecord {
+  id: string;
+  filename: string;
+  scope: BackupScope;
+  trigger: 'MANUAL' | 'SCHEDULED' | 'PRE_RESTORE_SAFETY' | 'IMPORTED' | 'PRE_MIGRATION_SAFETY' | 'MIGRATED';
+  status: BackupRecordStatus;
+  label: string | null;
+  sourceBackupId: string | null;
+  sizeBytesEncrypted: string | null; // BigInt serialized as string over the wire
+  checksumSha256: string | null;
+  fileCount: number | null;
+  appVersion: string | null;
+  schemaMigrationName: string | null;
+  errorMessage: string | null;
+  createdById: string | null;
+  // tRPC has no superjson transformer configured — Dates cross the wire as ISO strings.
+  startedAt: string;
+  completedAt: string | null;
+  createdAt: string;
+}
 
 /**
  * The stored schedule as `maintenance.backup.getScheduleConfig` reports it. `scope` is `null` when

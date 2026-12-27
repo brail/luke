@@ -53,7 +53,7 @@ function endAll(): void {
 /**
  * Discriminated union of all SSE event shapes pushed to connected clients.
  */
-export type SSEEvent =
+type SSEEvent =
   | { type: 'notification'; payload: Record<string, unknown> }
   | { type: 'sync-state'; entity: string; isRunning: boolean }
   | { type: 'calendar-updated'; seasonId: string }

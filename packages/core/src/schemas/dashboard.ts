@@ -4,7 +4,7 @@ import { CalendarDateSchema, TimeZoneSchema } from './dates.js';
 import { boundedArray } from './pagination.js';
 
 /** All registered dashboard widget identifiers. Each ID maps to a rendered widget component. */
-export const WIDGET_IDS = [
+const WIDGET_IDS = [
   'kpi-stats',
   'season-progress',
   'clocks',
@@ -24,12 +24,12 @@ export const DEFAULT_FOREX_PAIRS = ['EUR/CNY', 'EUR/USD', 'EUR/GBP', 'EUR/CHF'] 
 export const FOREX_PAIR_PATTERN = /^[A-Z]{3}\/[A-Z]{3}$/;
 
 /** Settings schema for the Clocks dashboard widget — 1 to 6 IANA zones, in the spelling `Intl` gives them. */
-export const ClocksSettingsSchema = z.object({
+const ClocksSettingsSchema = z.object({
   timezones: z.array(TimeZoneSchema).min(1, 'Almeno un fuso orario').max(6).default([...DEFAULT_CLOCKS_TIMEZONES]),
 });
 
 /** Settings schema for the Forex dashboard widget — 1 to 8 currency pairs in `AAA/BBB` format. */
-export const ForexSettingsSchema = z.object({
+const ForexSettingsSchema = z.object({
   pairs: z
     .array(z.string().regex(FOREX_PAIR_PATTERN, 'Coppia di valute non valida (AAA/BBB)'))
     .min(1, 'Almeno una coppia di valute')
@@ -41,7 +41,7 @@ export type ClocksSettings = z.infer<typeof ClocksSettingsSchema>;
 export type ForexSettings = z.infer<typeof ForexSettingsSchema>;
 
 /** Per-widget configuration entry in the user's dashboard layout: position, enabled flag, and widget-specific settings. */
-export const WidgetConfigItemSchema = z.object({
+const WidgetConfigItemSchema = z.object({
   id: z.enum(WIDGET_IDS),
   enabled: z.boolean().default(true),
   position: z.number().int().min(0),
@@ -88,8 +88,6 @@ export const DashboardTaskInputSchema = z.object({
   done: z.boolean().optional(),
   dueDate: CalendarDateSchema.optional().nullable(),
 });
-
-export type DashboardTaskInput = z.infer<typeof DashboardTaskInputSchema>;
 
 /**
  * The answer of Frankfurter (`https://api.frankfurter.app/{latest|YYYY-MM-DD}?from=…&to=…`), the ECB

@@ -24,7 +24,7 @@ export function googleEventIdFor(ownerTag: string, eventId: string, functionId: 
 }
 
 /** Private extended properties every event Luke writes carries: whose it is, and what it copies. */
-export type EventLabels = {
+type EventLabels = {
   lukeOwner: string;
   lukeEvent: string;
   lukeFunction: string;
@@ -45,7 +45,7 @@ export interface EventInput {
 }
 
 /** Google's exclusive `end.date` for an all-day event's last day (see `dayAfter`). */
-export function exclusiveEndDate(lastDay: Date): string {
+function exclusiveEndDate(lastDay: Date): string {
   return addCalendarDays(calendarDateOf(lastDay), 1);
 }
 

@@ -87,14 +87,10 @@ export const PricingParameterSetUpdateSchema =
     id: z.uuid('ID non valido'),
   });
 
-export type PricingParameterSetUpdate = z.infer<
-  typeof PricingParameterSetUpdateSchema
->;
-
 /**
  * Available calculation modes
  */
-export const PricingModeSchema = z.enum(['forward', 'inverse', 'margin']);
+const PricingModeSchema = z.enum(['forward', 'inverse', 'margin']);
 export type PricingMode = z.infer<typeof PricingModeSchema>;
 
 const PricingCalculateScope = {
@@ -127,5 +123,3 @@ export const PricingCalculateInputSchema = z.discriminatedUnion('mode', [
     retailPrice: RetailPriceSchema,
   }),
 ]);
-
-export type PricingCalculateInput = z.infer<typeof PricingCalculateInputSchema>;

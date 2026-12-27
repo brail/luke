@@ -423,7 +423,7 @@ function minimumVersion(
 
 // ── The validation ───────────────────────────────────────────────────────────
 
-export type TargetKind = 'rc-first' | 'rc-next' | 'stable';
+type TargetKind = 'rc-first' | 'rc-next' | 'stable';
 
 export interface TargetValidation {
   kind: TargetKind;

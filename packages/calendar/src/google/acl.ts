@@ -7,7 +7,7 @@ import type { calendar_v3 } from 'googleapis';
 type AclRule = calendar_v3.Schema$AclRule;
 
 /** An ACL rule Luke does not manage: reported, never changed. */
-export interface UnmanagedAclRule {
+interface UnmanagedAclRule {
   role: string;
   scopeType: string;
 }

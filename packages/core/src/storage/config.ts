@@ -7,8 +7,6 @@ import { z } from 'zod';
 
 import { intInRange, PortSchema } from '../schemas/number.js';
 
-import { STORAGE_BUCKETS, type StorageBucket } from './types.js';
-
 /**
  * What `LocalFsProvider` needs to run: nothing more.
  *
@@ -112,14 +110,6 @@ export const storageTypeSchema = z.enum(['local', 's3']);
  * Type that identifies the storage provider.
  */
 export type StorageType = z.infer<typeof storageTypeSchema>;
-
-/**
- * Returns `true` if `bucket` is a recognized `StorageBucket` value.
- * Use before constructing storage paths to avoid runtime errors from typos.
- */
-export function isValidBucket(bucket: string): bucket is StorageBucket {
-  return (STORAGE_BUCKETS as readonly string[]).includes(bucket);
-}
 
 /**
  * Legacy SMB provider configuration, stored as a single JSON blob under `storage.smb`.

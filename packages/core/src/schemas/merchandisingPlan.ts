@@ -69,9 +69,6 @@ export const MerchandisingPlanRowInputSchema = z.object({
   // No `assignedUserId`: a row is assigned only through `merchandisingPlan.assignUser`, which
   // checks the assignee and notifies them.
 });
-export type MerchandisingPlanRowInput = z.infer<
-  typeof MerchandisingPlanRowInputSchema
->;
 
 /** Input schema for a single component entry in a product specsheet. */
 export const MerchandisingComponentInputSchema = z.object({
@@ -83,9 +80,6 @@ export const MerchandisingComponentInputSchema = z.object({
   pantoneNotes: z.string().optional().nullable(),
   order: z.number().int().default(0),
 });
-export type MerchandisingComponentInput = z.infer<
-  typeof MerchandisingComponentInputSchema
->;
 
 /** Input schema for the header-level specsheet fields (sourcing, notes). */
 export const MerchandisingSpecsheetInputSchema = z.object({
@@ -93,6 +87,3 @@ export const MerchandisingSpecsheetInputSchema = z.object({
   supplierName: z.string().optional().nullable(),
   notes: z.string().optional().nullable(),
 });
-export type MerchandisingSpecsheetInput = z.infer<
-  typeof MerchandisingSpecsheetInputSchema
->;

@@ -20,8 +20,6 @@ import type { FastifyRequest, FastifyReply } from 'fastify';
 // even ones that don't also reach server.ts (e.g. apps/web's typecheck graph).
 import type {} from '@fastify/cookie';
 
-export type { JWTPayload } from './jwt';
-
 /**
  * Authenticated user session attached to every tRPC context.
  */
@@ -79,7 +77,7 @@ export function createToken(
  * @returns Decoded payload, or `null` if the token is refused (invalid or expired).
  * @throws On a server fault while verifying it (`verifyJWT`).
  */
-export function verifyToken(token: string): JWTPayload | null {
+function verifyToken(token: string): JWTPayload | null {
   return verifyJWT(token);
 }
 

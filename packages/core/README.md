@@ -20,9 +20,9 @@ Shared, runtime-neutral contracts for the Luke monorepo: Zod schemas and their i
 
 | Area | Representative exports |
 |------|------------------------|
-| Identity and authentication | `UserSchema`, `UserProfileSchema`, password-reset and email-verification schemas, LDAP and mail schemas |
+| Identity and authentication | `UserProfileSchema`, password-reset and email-verification schemas, LDAP and mail schemas |
 | Runtime configuration | `AppConfigRegistry`, `APP_CONFIG_DEFAULTS`, `AppConfigKey`, `parseConfigValue`, `validateConfigValue` |
-| Catalog and pricing | `BrandInputSchema`, `SeasonInputSchema`, `VendorInputSchema`, `PricingParameterSetInputSchema`, `PricingModeSchema`, `PRICING_CURRENCIES` |
+| Catalog and pricing | `BrandInputSchema`, `SeasonInputSchema`, `VendorInputSchema`, `PricingParameterSetInputSchema`, `PricingMode`, `PRICING_CURRENCIES` |
 | Collection and merchandising | `CollectionLayoutRowInputSchema`, `CollectionGroupInputSchema`, revision schemas, merchandising-plan and specsheet schemas |
 | Calendar, company and platform | season-calendar, company, dashboard, notification, backup, audit-log, maintenance and feedback schemas |
 
@@ -37,7 +37,7 @@ Shared, runtime-neutral contracts for the Luke monorepo: Zod schemas and their i
 | `refusedRoleDefaults`, `SectionPermissionMissingError` | The `(role, leaf)` pairs a role-defaults map turns on without the leaf's permission (ADR-043), and the error `setRbacSectionDefaultsTx` throws with that list before it writes |
 | `isGloballyDisabled` | Layer 0: whether the kill switch covers a section or any section it is nested under; shared by the resolver and the access dialogs |
 | `sectionAccessDefaultsSchema`, `SectionDefault` | The stored per-role section defaults: partial over roles and sections, `'enabled'`, `'disabled'` or `'auto'` |
-| `parentSectionOf`, `childSectionsOf`, `ancestorSectionsOf`, `isLeafSection` | The section tree, derived from the dot notation of `sectionEnum` |
+| `childSectionsOf`, `ancestorSectionsOf`, `isLeafSection` | The section tree, derived from the dot notation of `sectionEnum` |
 | `sectionEnum`, `SECTION_TO_PERMISSION`, `SECTION_ACCESS_DEFAULTS` | The three declarations that must move together when a navigation section is added |
 
 ### Utilities and storage
@@ -46,7 +46,7 @@ Shared, runtime-neutral contracts for the Luke monorepo: Zod schemas and their i
 |------|------------------------|
 | Network URLs | `buildApiUrl`, `buildTrpcUrl`, upload and download URL builders |
 | Dates and pricing | date formatting and working-day helpers, `priceForward`, `priceInverse`, `landedCostBreakdown`, `retailMargin`, `classifyMargin`, `meetsTargetMargin`, `suggestRetailPrice`, `calcMaxSupplierCost`, `formatCompanyMultiplier` |
-| Storage | `IStorageProvider`, `APP_STORAGE_BUCKETS`, `isValidBucket`, local and S3 configuration schemas, asset kinds and variants |
+| Storage | `IStorageProvider`, `APP_STORAGE_BUCKETS`, local and S3 configuration schemas, asset kinds and variants |
 | Sanitisation | `sanitizeFileName`, `isPathSafe`, text and Zod helpers |
 | Error text | `toErrorMessage` (a readable message from any caught value), `withoutQueryArguments` (a Prisma error's text without the query values it renders) |
 | Retry | `calcBackoffDelay` (exponential back-off), `isTransientNetworkError` / `isTransientNetworkCode` (a network failure or timeout a retry can change, read on the error and two `cause` levels) |

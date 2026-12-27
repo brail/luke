@@ -36,7 +36,7 @@ export const FALLBACK_PASSWORD_POLICY: ClientPasswordPolicy = {
   specialChars: PASSWORD_SPECIAL_CHARS,
 };
 
-export interface PasswordCheck {
+interface PasswordCheck {
   key: PasswordRequirementKey | 'match';
   /** What to show the user, already phrased with the configured values. */
   label: string;

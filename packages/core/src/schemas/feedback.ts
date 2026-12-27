@@ -6,8 +6,7 @@ import { z } from 'zod';
  * The type drives the issue's labels server-side, so the two values are a contract with the
  * router's LABEL_MAP rather than free-form UI copy.
  */
-export const FeedbackTypeSchema = z.enum(['bug', 'feature']);
-export type FeedbackType = z.infer<typeof FeedbackTypeSchema>;
+const FeedbackTypeSchema = z.enum(['bug', 'feature']);
 
 /** Input schema for submitting a bug report or feature request. */
 export const FeedbackSubmitInputSchema = z.object({
@@ -15,7 +14,6 @@ export const FeedbackSubmitInputSchema = z.object({
   title: z.string().min(1, 'Il titolo è obbligatorio').max(200),
   description: z.string().min(1, 'La descrizione è obbligatoria').max(4000),
 });
-export type FeedbackSubmitInput = z.infer<typeof FeedbackSubmitInputSchema>;
 
 /** What `feedback.submit` reads from the issue it created; the address, on GitHub only, is stored with the submission. */
 export const GitHubCreatedIssueSchema = z.object({

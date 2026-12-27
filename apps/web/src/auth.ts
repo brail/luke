@@ -33,9 +33,6 @@ interface LukeAuthUser {
   tokenVersion: number;
 }
 
-// Forza runtime Node.js: necessari moduli Node in @luke/core/server
-export const runtime = 'nodejs';
-
 // Throttles the token refresh: no new `auth.refreshToken` call for a user before this instant.
 // 30 s — an acceptable window between session revocation and forced logout. A 429 pushes it to the
 // limiter's `Retry-After`, capped so a malformed header cannot stop refreshes for long.
@@ -191,4 +188,4 @@ export const config = {
   secret: resolveNextAuthSecret(),
 } satisfies NextAuthConfig;
 
-export const { handlers, auth, signIn, signOut } = NextAuth(config);
+export const { handlers, auth, signOut } = NextAuth(config);

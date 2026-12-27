@@ -26,7 +26,7 @@ import {
  * from the configured policy, applied server-side. The live checklist under the field shows them,
  * so the user sees what is missing before submitting.
  */
-export const CreateUserSchema = CreateUserInputSchema.extend({
+const CreateUserSchema = CreateUserInputSchema.extend({
   confirmPassword: z.string().min(1, 'Conferma password richiesta'),
   isActive: z.boolean(),
 }).refine(data => data.password === data.confirmPassword, {
@@ -47,7 +47,7 @@ export const CreateUserSchema = CreateUserInputSchema.extend({
  * are gone: they were a copy of a rule that is configured in AppConfig, and the checklist under the
  * field now reads the real one.
  */
-export const EditUserSchema = UpdateUserInputSchema
+const EditUserSchema = UpdateUserInputSchema
   .omit({ id: true })
   .required({ email: true, username: true, role: true })
   .extend({
@@ -69,8 +69,8 @@ export const EditUserSchema = UpdateUserInputSchema
     }
   );
 
-export type CreateUserData = z.infer<typeof CreateUserSchema>;
-export type EditUserData = z.infer<typeof EditUserSchema>;
+type CreateUserData = z.infer<typeof CreateUserSchema>;
+type EditUserData = z.infer<typeof EditUserSchema>;
 export type UserFormData = CreateUserData | EditUserData;
 
 export type UserFormMode = 'create' | 'edit';

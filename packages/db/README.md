@@ -29,10 +29,8 @@ The surface is exactly what `@prisma/client` used to answer for. It is re-export
 
 | Symbol | Type | Description |
 |--------|------|-------------|
-| `createPrismaClient` | function | Builds a client bound to Postgres through the `@prisma/adapter-pg` driver adapter; throws if neither `connectionString` nor `DATABASE_URL` is set |
-| `CreatePrismaClientOptions` | type | `connectionString?` and `log?`, the two options the factory accepts |
+| `createPrismaClient` | function | Builds a client bound to Postgres through the `@prisma/adapter-pg` driver adapter, from `connectionString?` and `log?`; throws if neither `connectionString` nor `DATABASE_URL` is set |
 | `PRISMA_PACKAGE_ROOT` | constant | The directory holding `prisma.config.ts`, and therefore the only correct `cwd` for a `prisma` CLI invocation |
-| `PRISMA_DIR` | constant | The directory holding the `*.prisma` schema files and `migrations/` |
 | `PRISMA_MIGRATIONS_DIR` | constant | The versioned migration folder, as bundled with this build |
 <!-- luke-docs:end:exports -->
 

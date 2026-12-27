@@ -2,13 +2,8 @@ import { z } from 'zod';
 
 import { boundedArray, INPUT_LIST_MAX } from './pagination.js';
 
-/** Well-known function slugs seeded on first install. Used to guard against accidental deletion. */
-export const COMPANY_FUNCTION_SEED_SLUGS = ['product', 'sales', 'sourcing'] as const;
-export type CompanyFunctionSeedSlug = (typeof COMPANY_FUNCTION_SEED_SLUGS)[number];
-
 /** Allowed roles for a member within a company team. */
-export const CompanyTeamMemberRoleEnum = z.enum(['LEADER', 'MEMBER']);
-export type CompanyTeamMemberRole = z.infer<typeof CompanyTeamMemberRoleEnum>;
+const CompanyTeamMemberRoleEnum = z.enum(['LEADER', 'MEMBER']);
 
 /**
  * A function's or team's description. A cleared field arrives as '' (or blanks): no description is
@@ -28,13 +23,11 @@ export const CompanyFunctionInputSchema = z.object({
   description,
   order: z.number().int().min(0).optional(),
 });
-export type CompanyFunctionInput = z.infer<typeof CompanyFunctionInputSchema>;
 
 /** Input schema for updating a company function. `slug` is immutable after creation. */
 export const CompanyFunctionUpdateInputSchema = CompanyFunctionInputSchema.omit({ slug: true }).extend({
   id: z.uuid(),
 });
-export type CompanyFunctionUpdateInput = z.infer<typeof CompanyFunctionUpdateInputSchema>;
 
 /**
  * Input schema for creating a team within a company function. No `.default()`, as for functions
@@ -47,7 +40,6 @@ export const CompanyTeamInputSchema = z.object({
   isActive: z.boolean().optional(),
   brandIds: boundedArray(z.uuid(), INPUT_LIST_MAX.records).optional(),
 });
-export type CompanyTeamInput = z.infer<typeof CompanyTeamInputSchema>;
 
 /**
  * Input schema for updating a team. `functionId` is immutable after creation. Unlike a function, a
@@ -56,7 +48,6 @@ export type CompanyTeamInput = z.infer<typeof CompanyTeamInputSchema>;
 export const CompanyTeamUpdateInputSchema = CompanyTeamInputSchema.omit({ functionId: true }).extend({
   id: z.uuid(),
 });
-export type CompanyTeamUpdateInput = z.infer<typeof CompanyTeamUpdateInputSchema>;
 
 /** Input schema for adding one or more users to a team with a specified role. */
 export const CompanyTeamMembershipInputSchema = z.object({
@@ -64,14 +55,12 @@ export const CompanyTeamMembershipInputSchema = z.object({
   userIds: boundedArray(z.uuid(), INPUT_LIST_MAX.records).min(1),
   role: CompanyTeamMemberRoleEnum.optional().default('MEMBER'),
 });
-export type CompanyTeamMembershipInput = z.infer<typeof CompanyTeamMembershipInputSchema>;
 
 /** Input schema for removing one or more users from a team. */
 export const CompanyTeamMembershipRemoveInputSchema = z.object({
   teamId: z.uuid(),
   userIds: boundedArray(z.uuid(), INPUT_LIST_MAX.records).min(1),
 });
-export type CompanyTeamMembershipRemoveInput = z.infer<typeof CompanyTeamMembershipRemoveInputSchema>;
 
 /** Input schema for changing the role of an existing team member. */
 export const CompanyTeamMembershipUpdateRoleInputSchema = z.object({
@@ -79,5 +68,4 @@ export const CompanyTeamMembershipUpdateRoleInputSchema = z.object({
   userId: z.uuid(),
   role: CompanyTeamMemberRoleEnum,
 });
-export type CompanyTeamMembershipUpdateRoleInput = z.infer<typeof CompanyTeamMembershipUpdateRoleInputSchema>;
 

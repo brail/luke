@@ -122,7 +122,7 @@ export const LdapResilienceSchema = z.object({
  * - `soft`: tinted background, colored border and text
  * - `solid`: fully filled background, contrast-picked text
  */
-export const AlertBandEmphasisSchema = z.enum(['outline', 'soft', 'solid']);
+const AlertBandEmphasisSchema = z.enum(['outline', 'soft', 'solid']);
 
 /**
  * A single criticality band: rows whose days-to-deadline fall in
@@ -140,7 +140,7 @@ export const AlertBandSchema = z.object({
 });
 
 /** Ordered list of criticality bands for one scope (default or a specific Phase override). */
-export const AlertBandSetSchema = z.object({
+const AlertBandSetSchema = z.object({
   bands: boundedArray(AlertBandSchema, INPUT_LIST_MAX.alertBands).min(1),
 });
 
@@ -149,7 +149,7 @@ export const AlertBandSetSchema = z.object({
  * ordered list: completion is a state, not a day range — there is nothing to match against.
  * Solid by default so a concluded row reads as a finished outcome rather than one more countdown.
  */
-export const AlertOutcomeBandSchema = z.object({
+const AlertOutcomeBandSchema = z.object({
   color: z.string().min(1),
   label: z.string().min(1),
   emphasis: AlertBandEmphasisSchema.default('solid'),
@@ -176,7 +176,6 @@ export const CollectionAlertThresholdsSchema = z.object({
 export type AlertBandEmphasis = z.infer<typeof AlertBandEmphasisSchema>;
 export type AlertBand = z.infer<typeof AlertBandSchema>;
 export type AlertOutcomeBand = z.infer<typeof AlertOutcomeBandSchema>;
-export type AlertBandSet = z.infer<typeof AlertBandSetSchema>;
 export type CollectionAlertThresholds = z.infer<typeof CollectionAlertThresholdsSchema>;
 
 export type RateLimitPolicy = z.infer<typeof RateLimitPolicySchema>;
@@ -196,5 +195,3 @@ export const AppContextDefaultsSchema = z.object({
     .optional()
     .default({}),
 });
-
-export type AppContextDefaults = z.infer<typeof AppContextDefaultsSchema>;

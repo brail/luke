@@ -59,7 +59,7 @@ import type { VendorListItem } from './VendorCombobox';
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
-export type { CollectionGroup, CollectionRow, PricingParameterSet };
+export type { CollectionRow };
 
 interface CollectionRowDrawerProps {
   open: boolean;

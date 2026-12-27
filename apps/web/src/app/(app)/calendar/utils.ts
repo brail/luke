@@ -222,7 +222,7 @@ export function formatVisibleFunctions(
  * Derives a deterministic colour from a brand ID by hashing into the palette.
  * Use `assignBrandColors` when rendering a fixed set of brands for stable colours.
  */
-export function brandColor(brandId: string): string {
+function brandColor(brandId: string): string {
   let hash = 0;
   for (let i = 0; i < brandId.length; i++) {
     hash = (hash * 31 + brandId.charCodeAt(i)) & 0xffffffff;

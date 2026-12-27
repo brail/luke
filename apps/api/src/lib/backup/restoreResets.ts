@@ -37,7 +37,7 @@ interface RestoreReset {
   reset: (prisma: PrismaClient) => unknown;
 }
 
-export const RESTORE_RESETS = [
+const RESTORE_RESETS = [
   { name: 'token versions', reset: clearTokenVersionCache },
   { name: 'RBAC configuration', reset: invalidateRbacCache },
   { name: 'LDAP circuit breakers', reset: resetLdapBreakers },

@@ -820,7 +820,7 @@ The storage layer is abstracted behind `IStorageProvider` (from `@luke/core`). T
 
 **Two-phase upload**: the file is written as a pending `FileObject` (`confirmedAt = null`); confirmation happens in the same Prisma transaction that creates the owning entity. Abandoned pending files are reclaimed by the periodic cleanup (`setupTempFileCleanup` in `src/server.ts`).
 
-**Valid buckets** are declared once, in `APP_STORAGE_BUCKETS` (`packages/core/src/storage/types.ts`); `isValidBucket()` in `packages/core/src/storage/config.ts` derives from that tuple and additionally admits the internal `backups` bucket. The list is deliberately not repeated here — a second copy would drift from the type that gates it.
+**Valid buckets** are declared once, in `APP_STORAGE_BUCKETS` (`packages/core/src/storage/types.ts`); `STORAGE_BUCKETS`, beside it, adds the internal `backups` bucket. The list is deliberately not repeated here — a second copy would drift from the type that gates it.
 
 Images are served through the Next.js proxy `/api/uploads/[...path]`, so the buckets stay private and are never exposed directly.
 <!-- luke-docs:end:storage -->

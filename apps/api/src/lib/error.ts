@@ -311,7 +311,7 @@ export function logTrpcError(
  * its first segment: most mutations nest their fields, so `z.flattenError`'s first-segment
  * grouping filed every issue under `data`. `''` for an issue on the input itself.
  */
-export interface ZodIssueData {
+interface ZodIssueData {
   path: string;
   message: string;
 }

@@ -18,7 +18,7 @@ import type { FastifyBaseLogger } from 'fastify';
 
 
 /** Describes a single readiness check with a name and an async probe function. */
-export interface ReadinessCheck {
+interface ReadinessCheck {
   name: string;
   check: () => Promise<{ ok: boolean; message?: string }>;
 }
@@ -28,7 +28,7 @@ export interface ReadinessCheck {
  *
  * @returns `{ ok: true }` on success, or `{ ok: false, message }` on failure.
  */
-export async function checkDatabase(
+async function checkDatabase(
   prisma: PrismaClient
 ): Promise<{ ok: boolean; message?: string }> {
   try {
@@ -45,7 +45,7 @@ export async function checkDatabase(
  *
  * @returns `{ ok: true }` on success, or `{ ok: false, message }` if derivation fails.
  */
-export async function checkSecrets(): Promise<{
+async function checkSecrets(): Promise<{
   ok: boolean;
   message?: string;
 }> {
@@ -107,7 +107,7 @@ export async function checkLdap(
  * Add new entries here to extend the `/readyz` probe with additional integrations
  * (e.g. SAP, external APIs) without modifying the runner or the HTTP route.
  */
-export function getReadinessChecks(prisma: PrismaClient): ReadinessCheck[] {
+function getReadinessChecks(prisma: PrismaClient): ReadinessCheck[] {
   return [
     { name: 'database', check: () => checkDatabase(prisma) },
     { name: 'secrets', check: () => checkSecrets() },

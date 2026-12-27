@@ -91,7 +91,7 @@ const LOCAL_SIGN_IN_ADMITS: Record<LdapStrategy, (role: Role) => boolean> = {
 };
 
 /** Whether `strategy` lets a local password sign in an account of `role`. */
-export function strategyAdmitsLocal(strategy: LdapStrategy, role: Role): boolean {
+function strategyAdmitsLocal(strategy: LdapStrategy, role: Role): boolean {
   return LOCAL_SIGN_IN_ADMITS[strategy](role);
 }
 

@@ -59,7 +59,7 @@ export interface RankedGroup {
  *
  * @returns Empty array if the layout has no season calendar yet.
  */
-export async function getCalendarEventsForLayout(
+async function getCalendarEventsForLayout(
   collectionLayoutId: string,
   prisma: PrismaClient | Prisma.TransactionClient
 ): Promise<CalendarEventWithContext[]> {

@@ -216,7 +216,7 @@ function generateDigestText(dateLabel: string, digest: UserDigest, calendarLabel
 
 // ─── Core logic ──────────────────────────────────────────────────────────────
 
-export interface DigestDateRange {
+interface DigestDateRange {
   start: Date;
   end: Date;
 }

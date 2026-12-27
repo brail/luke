@@ -406,7 +406,7 @@ model Phase {
   label        String
   /// What the phase covers, shown in the phase catalog.
   description  String?
-  /// How long the phase takes, in calendar days (bounds in `PhaseInputBaseSchema`). Read only to
+  /// How long the phase takes, in calendar days (bounds in `PhaseInputSchema`). Read only to
   /// suggest a milestone template item's offset — not the span of an event, which is
   /// `MilestoneTemplateItem.durationDays`.
   durationDays Int?

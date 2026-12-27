@@ -34,7 +34,7 @@ export interface GoogleEventMappingRecord {
  * Binding between a season calendar section (company function) and a provisioned
  * Google Calendar. Created on first sync for that function; cached for subsequent runs.
  */
-export interface GoogleCalendarBindingRecord {
+interface GoogleCalendarBindingRecord {
   id: string;
   seasonCalendarId: string;
   companyFunctionId: string;

@@ -33,7 +33,7 @@ function allSpecifiersTypeOnly(specifiers, kindKey) {
 }
 
 /**
- * @param {(ref: { node: import('estree').Node, specifier: string, typeOnly: boolean, form: string }) => void} onReference
+ * @param {(ref: { node: import('eslint').Rule.Node, specifier: string, typeOnly: boolean, form: string }) => void} onReference
  * @returns {Record<string, (node: any) => void>} ESLint visitor map
  */
 export function moduleReferenceVisitors(onReference) {

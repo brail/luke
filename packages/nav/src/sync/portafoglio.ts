@@ -55,7 +55,7 @@ export interface PortafoglioSyncResult {
  */
 export type PortafoglioPruneMode = 'report' | 'apply';
 
-export interface PortafoglioPruneCounts {
+interface PortafoglioPruneCounts {
   /** Active-season documents NAV no longer holds. */
   headers: number;
   /** Lines NAV no longer holds, those of removed documents included. */

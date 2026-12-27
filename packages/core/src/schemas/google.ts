@@ -57,4 +57,3 @@ export const googleCleanupConfirmInputSchema = z.object({
     .max(100)
     .refine(units => new Set(units.map(u => u.unit)).size === units.length, 'Unità ripetuta'),
 });
-export type GoogleCleanupConfirmInput = z.infer<typeof googleCleanupConfirmInputSchema>;

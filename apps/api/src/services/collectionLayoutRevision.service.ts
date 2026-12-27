@@ -18,7 +18,7 @@ import { inLayoutTransaction } from './collectionLayout.service.js';
 // ─── Return types ─────────────────────────────────────────────────────────────
 
 /** The author of a revision as its pages show it: the name, nothing that identifies the account. */
-export type RevisionAuthor = { firstName: string; lastName: string };
+type RevisionAuthor = { firstName: string; lastName: string };
 
 /** The person reference narrowed to `RevisionAuthor`. */
 const REVISION_AUTHOR = {
@@ -52,7 +52,7 @@ export type RevisionSummary = Pick<
   rowCount: number;
 };
 
-export type QuotationRevisionData = {
+type QuotationRevisionData = {
   id: string;
   order: number;
   pricingParameterSetId: string | null;
@@ -63,11 +63,11 @@ export type QuotationRevisionData = {
   sku: number | null;
 };
 
-export type RowRevisionData = CollectionLayoutRowRevision & {
+type RowRevisionData = CollectionLayoutRowRevision & {
   quotationRevisions: QuotationRevisionData[];
 };
 
-export type GroupRevisionData = CollectionGroupRevision & {
+type GroupRevisionData = CollectionGroupRevision & {
   rows: RowRevisionData[];
 };
 

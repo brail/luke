@@ -100,7 +100,7 @@ export async function prepareLocalIdentityLocked(
 /** What would still refuse the sign-in after the password is set, unless fixed separately. */
 export type ReadinessBlocker = 'pending_approval' | 'email_unverified';
 
-export interface LocalAccessAccount {
+interface LocalAccessAccount {
   id: string;
   username: string;
   email: string;

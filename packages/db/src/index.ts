@@ -26,5 +26,5 @@
 
 export * from './generated/prisma/client.js';
 
-export { createPrismaClient, type CreatePrismaClientOptions } from './client.js';
-export { PRISMA_DIR, PRISMA_MIGRATIONS_DIR, PRISMA_PACKAGE_ROOT } from './paths.js';
+export { createPrismaClient } from './client.js';
+export { PRISMA_MIGRATIONS_DIR, PRISMA_PACKAGE_ROOT } from './paths.js';

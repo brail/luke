@@ -681,7 +681,7 @@ interface GroupSelectFieldProps {
 }
 
 /** Form field for selecting the parent group of a collection row. */
-export function GroupSelectField({ control, canUpdate, groups }: GroupSelectFieldProps) {
+function GroupSelectField({ control, canUpdate, groups }: GroupSelectFieldProps) {
   return (
     <FormField
       control={control}
@@ -725,7 +725,7 @@ interface PlanningGroupSelectFieldProps {
   isCompleted?: boolean;
 }
 
-export function PlanningGroupSelectField({
+function PlanningGroupSelectField({
   control,
   canUpdate,
   planningGroups,

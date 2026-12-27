@@ -161,7 +161,7 @@ export interface StorageGetResult {
 /**
  * Item in a list operation result
  */
-export interface StorageListItem {
+interface StorageListItem {
   /** File key */
   key: string;
   /** Size in bytes */

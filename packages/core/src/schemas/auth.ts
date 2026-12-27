@@ -108,17 +108,3 @@ export const SubmitPendingEmailSchema = z.object({
 export const RequestEmailVerificationAdminSchema = z.object({
   userId: z.uuid('ID utente non valido'),
 });
-
-// Export types
-export type RequestPasswordResetInput = z.infer<
-  typeof RequestPasswordResetSchema
->;
-export type ConfirmPasswordResetInput = z.infer<
-  typeof ConfirmPasswordResetSchema
->;
-export type ConfirmEmailVerificationInput = z.infer<
-  typeof ConfirmEmailVerificationSchema
->;
-export type RequestEmailVerificationAdminInput = z.infer<
-  typeof RequestEmailVerificationAdminSchema
->;

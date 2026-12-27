@@ -273,15 +273,6 @@ export async function getRbacConfig(
 }
 
 /**
- * Returns the list of globally disabled sections (kill-switch), loaded via the cached `getRbacConfig`.
- */
-export async function getSectionsDisabled(
-  prisma: IPrismaConfigClient
-): Promise<readonly Section[]> {
-  return (await getRbacConfig(prisma)).disabledSections;
-}
-
-/**
  * Persists per-role section-access defaults to AppConfig, the key's only application writer:
  * `saveConfigs` refuses it (ADR-043). Checks one invariant itself — a default `enabled` only on a
  * leaf the role holds the permission for — and throws `SectionPermissionMissingError` before writing
