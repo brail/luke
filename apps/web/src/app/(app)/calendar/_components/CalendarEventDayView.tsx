@@ -2,7 +2,7 @@
 
 import { type DragEndEvent, type DragMoveEvent } from '@dnd-kit/core';
 import { ChevronLeft, ChevronRight, StickyNote } from 'lucide-react';
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useReducer, useRef, useState } from 'react';
 
 import { addCalendarDays, calendarDateIn, type CalendarDate, formatCalendarDate, wallTimeIn } from '@luke/core';
 
@@ -67,25 +67,22 @@ export function CalendarEventDayView({ milestones, viewDate, zone, onViewDateCha
   const allDayEvents = useMemo(() => dayEvents.filter(m => m.allDay), [dayEvents]);
   const timedEvents = useMemo(() => dayEvents.filter(m => !m.allDay), [dayEvents]);
 
-  const [nowMinutes, setNowMinutes] = useState<number>(() => wallMinutes(new Date(), zone));
+  // Read at every render too; the tick only asks for one a minute, to move the line.
+  const nowMinutes = wallMinutes(new Date(), zone);
+  const [, tick] = useReducer((n: number) => n + 1, 0);
   const gridRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     if (!isToday) return;
-    const tick = () => {
-      const mins = wallMinutes(new Date(), zone);
-      setNowMinutes(prev => prev === mins ? prev : mins);
-    };
     const id = setInterval(tick, 60_000);
     return () => clearInterval(id);
-  }, [isToday, zone]);
+  }, [isToday]);
 
-  // Only scroll to current time on mount or when switching to today — not on every tick
+  // Scrolls to the current hour on mount and when switching to today, not on every tick.
   useEffect(() => {
     if (!isToday || !gridRef.current) return;
-    const nowTop = Math.max(0, (nowMinutes / 60 - GRID_START) * ROW_H - 80);
-    gridRef.current.scrollTop = nowTop;
-  }, [isToday]);
+    gridRef.current.scrollTop = Math.max(0, (wallMinutes(new Date(), zone) / 60 - GRID_START) * ROW_H - 80);
+  }, [isToday, zone]);
 
   const nowTop = ((nowMinutes / 60) - GRID_START) * ROW_H;
   const showNow = isToday && nowMinutes / 60 >= GRID_START && nowMinutes / 60 <= GRID_END;

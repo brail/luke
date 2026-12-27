@@ -79,11 +79,6 @@
       "count": 4
     }
   },
-  "src/app/(public)/auth/verify/page.tsx": {
-    "react-hooks/set-state-in-effect": {
-      "count": 1
-    }
-  },
   "src/components/config/ConfigEditDialog.tsx": {
     "react-hooks/set-state-in-effect": {
       "count": 1

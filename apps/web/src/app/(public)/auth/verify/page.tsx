@@ -25,25 +25,19 @@ function VerifyEmailContent() {
   const token = searchParams.get('token');
 
   const [status, setStatus] = useState<'loading' | 'success' | 'error'>(
-    'loading'
+    token ? 'loading' : 'error'
   );
-  const [message, setMessage] = useState('');
+  const [message, setMessage] = useState(token ? '' : "Token di verifica mancante. Controlla il link nell'email.");
 
-  const verifyEmailMutation = trpc.auth.confirmEmailVerification.useMutation();
+  const { mutateAsync: confirmEmail } = trpc.auth.confirmEmailVerification.useMutation();
   // Ref to ensure the mutation fires exactly once even in React StrictMode
   const calledRef = useRef(false);
 
   useEffect(() => {
-    if (calledRef.current) return;
+    if (!token || calledRef.current) return;
     calledRef.current = true;
 
-    if (!token) {
-      setStatus('error');
-      setMessage("Token di verifica mancante. Controlla il link nell'email.");
-      return;
-    }
-
-    verifyEmailMutation.mutateAsync({ token }).then(result => {
+    confirmEmail({ token }).then(result => {
       setStatus('success');
       setMessage(result.message || 'Email verificata con successo!');
     }).catch((err: unknown) => {
@@ -53,7 +47,7 @@ function VerifyEmailContent() {
           'Errore durante la verifica. Il token potrebbe essere scaduto o non valido.'
       );
     });
-  }, [token]); // verifyEmailMutation excluded intentionally — new ref each render
+  }, [token, confirmEmail]);
 
   return (
     <div className="flex min-h-screen items-center justify-center bg-muted/50 p-4">

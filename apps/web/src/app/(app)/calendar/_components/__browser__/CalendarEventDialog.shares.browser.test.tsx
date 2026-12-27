@@ -268,3 +268,20 @@ test('a new event closes at once after a person is ticked and unticked', async (
   await expect.poll(() => onClose.mock.calls.length).toBe(1);
   expect(screen.getByText('Modifiche non salvate').query()).toBeNull();
 });
+
+test('the same event read again keeps what is being typed; another event replaces it', async () => {
+  const dialog = (event: DialogEvent) => (
+    <TooltipProvider delayDuration={0}>
+      <CalendarEventDialog open onClose={() => undefined} onSaved={() => undefined} brandId="b1" seasonId="s1" event={event} />
+    </TooltipProvider>
+  );
+  const screen = await render(dialog(EVENT));
+  const title = screen.getByPlaceholder("Nome dell'evento");
+  await title.fill('In scrittura');
+
+  await screen.rerender(dialog({ ...EVENT }));
+  await expect.element(title).toHaveValue('In scrittura');
+
+  await screen.rerender(dialog({ ...EVENT, id: 'e2', title: 'Altro evento' }));
+  await expect.element(title).toHaveValue('Altro evento');
+});

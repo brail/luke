@@ -1,7 +1,7 @@
 'use client';
 
 import { zodResolver } from '@hookform/resolvers/zod';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useEffectEvent, useMemo, useRef, useState } from 'react';
 import { useForm, useWatch } from 'react-hook-form';
 import { toast } from 'sonner';
 import { z } from 'zod';
@@ -321,8 +321,9 @@ export function CalendarEventDialog({
     return pickablePhases(phases.filter(p => !usedPhaseIds.has(p.id)), event?.phaseId);
   }, [isEdit, existingMilestones, event, effectivePlanningGroupId, phases]);
 
-  useEffect(() => {
-    if (!zone) return;
+  // Filled when the event, the opening, the clicked slot or the zone changes: the same event read
+  // again must not reset what is being typed.
+  const fillForm = useEffectEvent((zone: string) => {
     // An existing event is read in the dialog's zone so that resubmitting it unchanged writes the
     // same instants; a new one starts on the day (and, from the day view, the hour) the user clicked.
     const range = event
@@ -341,8 +342,9 @@ export function CalendarEventDialog({
       publishExternally: event?.publishExternally ?? true,
       ...range,
     });
-    // Deliberately not depending on `form`: it is stable, and listing it would reset the fields
-    // under the user on every render.
+  });
+  useEffect(() => {
+    if (zone) fillForm(zone);
   }, [event?.id, open, defaultDate, defaultTime, zone]);
 
   const toggleVisible = (fnId: string) => {
