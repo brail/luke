@@ -18,6 +18,7 @@ import { acquireLastAdminLock } from '../lib/lastAdminGuard';
 import { sendAccountApprovedEmail, sendPasswordResetEmail } from '../lib/mailer';
 import { can, logAccessDenied, requirePermission } from '../lib/permissions';
 import { withRateLimit } from '../lib/ratelimit';
+import { lockRow } from '../lib/rowLock';
 import { revokingTransaction } from '../lib/sessionRevocation';
 import { router, protectedProcedure } from '../lib/trpc';
 import {
@@ -154,9 +155,8 @@ export const usersAdminRouter = router({
             await applySectionOverride(tx, ctx, id, section, enabled);
           }
 
-          // Row lock (CLAUDE.md "Raw SQL" exception, `FOR NO KEY UPDATE`, the lock a team update takes):
-          // the team stays active until the membership commits.
-          await tx.$executeRaw`SELECT 1 FROM company_teams WHERE id = ${teamId} FOR NO KEY UPDATE`;
+          // The lock a team update takes: the team stays active until the membership commits.
+          await lockRow(tx, 'company_teams', teamId);
           const team = await tx.companyTeam.findUnique({ where: { id: teamId }, select: { isActive: true } });
           if (!team || !team.isActive) {
             throw new TRPCError({

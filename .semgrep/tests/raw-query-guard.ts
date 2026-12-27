@@ -57,3 +57,18 @@ async function goodNavQueryLocal(company: string) {
   // ok: luke-nav-query-interpolation
   await req.query(`SELECT 1 FROM [${co}$Sales Line]`);
 }
+
+async function rowLocks(tx: any, id: string, table: string) {
+  // ruleid: luke-row-lock-by-hand
+  await tx.$executeRaw`SELECT 1 FROM brands WHERE id = ${id} FOR NO KEY UPDATE`;
+  // ruleid: luke-row-lock-by-hand
+  await tx.$queryRaw(Prisma.sql`SELECT id FROM "brands" WHERE id = ${id} FOR UPDATE`);
+  // ok: luke-row-lock-by-hand
+  await lockRow(tx, 'brands', id);
+  // ok: luke-row-lock-by-hand
+  await tx.$queryRaw(Prisma.sql`SELECT email FROM users WHERE id = ${id} FOR UPDATE`);
+  // ok: luke-row-lock-by-hand
+  await tx.$queryRaw(Prisma.sql`SELECT id FROM brands WHERE id = ${id} FOR SHARE`);
+  // ok: luke-row-lock-by-hand
+  await tx.$executeRaw`SELECT 1 FROM brands WHERE id = ANY(${[id]}::text[]) ORDER BY id FOR UPDATE`;
+}

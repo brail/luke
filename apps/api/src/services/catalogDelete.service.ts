@@ -10,6 +10,7 @@ import { Prisma, type PrismaClient } from '@luke/db';
 import { logAudit } from '../lib/auditLog';
 import { runInBackground } from '../lib/backgroundWork';
 import { FOREIGN_KEYS, isForeignKeyViolation } from '../lib/error.js';
+import { lockRow } from '../lib/rowLock';
 import { deleteStoredFilesAfterCommit, filesNoLongerNamed, type StoredFile } from '../storage/storedFileCleanup';
 
 import { exemptTransaction } from './editLock.service';
@@ -311,11 +312,9 @@ export async function purge(ctx: Context, kind: PurgeKind, id: string, confirmNa
   try {
     // Outside the edit lock (owner, #340): the purge wins; a holder's next write finds its calendar gone.
     result = await exemptTransaction(ctx.prisma, 'catalog-purge', async tx => {
-      // Raw SQL exception: a row lock, which the ORM cannot express, inside an interactive
-      // transaction. Taken before the guards, so they hold to the commit; FOR UPDATE also makes a new
-      // layout, calendar, plan or set wait on its foreign key check.
-      // nosemgrep: luke-prisma-raw-fragment -- the table is a constant of ENTITY, never taken from a caller
-      await tx.$queryRaw(Prisma.sql`SELECT 1 FROM ${Prisma.raw(e.table)} WHERE id = ${id} FOR UPDATE`);
+      // Taken before the guards, so they hold to the commit; UPDATE also makes a new layout, calendar,
+      // plan or set wait on its foreign key check.
+      await lockRow(tx, e.table, id, 'UPDATE');
       const { name, logoKey } = await purgeable(tx, kind, id);
       if (confirmName !== name) {
         throw new TRPCError({ code: 'BAD_REQUEST', message: 'Il nome digitato non corrisponde' });

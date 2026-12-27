@@ -38,6 +38,7 @@ import {
   refuseOnRetiredPhase,
   RETIRED_PHASE_CHOSEN,
 } from '../lib/error.js';
+import { lockRow } from '../lib/rowLock';
 import { filesNoLongerNamed, type StoredFile } from '../storage/storedFileCleanup.js';
 
 import { exemptTransaction, guardedOrExempt, guardedTransaction, layoutGuard, type GuardedTx, type LayoutEditor } from './editLock.service.js';
@@ -652,15 +653,6 @@ export async function createRow(
 }
 
 /**
- * Holds a row until the transaction commits, so what the transaction reads from it stays true.
- * Raw SQL exception: a row lock, which the ORM cannot express, inside an interactive transaction.
- * NO KEY: it conflicts with every write to the row, without blocking a child's foreign key check.
- */
-export async function lockRow(tx: Prisma.TransactionClient, rowId: string): Promise<void> {
-  await tx.$queryRaw(Prisma.sql`SELECT 1 FROM collection_layout_rows WHERE id = ${rowId} FOR NO KEY UPDATE`);
-}
-
-/**
  * Holds a brand and a season against a purge until the transaction commits, before a layout of
  * theirs is locked or created: `purge` locks them `FOR UPDATE`, then their layouts, so taking them in
  * the same order means a writer that goes on to create the season calendar cannot close a cycle
@@ -699,9 +691,7 @@ export async function lockLayout(tx: Prisma.TransactionClient, layoutId: string)
     JOIN brands b ON b.id = l."brandId" JOIN seasons s ON s.id = l."seasonId"
     WHERE l.id = ${layoutId} FOR SHARE OF b, s`);
   if (parents.length === 0) throw layoutNotFound();
-  const locked = await tx.$queryRaw<{ id: string }[]>(Prisma.sql`
-    SELECT id FROM collection_layouts WHERE id = ${layoutId} FOR NO KEY UPDATE`);
-  if (locked.length === 0) throw layoutNotFound();
+  if (!(await lockRow(tx, 'collection_layouts', layoutId))) throw layoutNotFound();
 }
 
 /**
@@ -997,7 +987,7 @@ export async function duplicateRow(
   // Shifts siblings, so under the layout lock; then the source row, which a single-row save or delete
   // holds alone: the copy is of what committed (#249).
   return refuseOnForeignKey(FOREIGN_KEYS.quotationParameterSet, setGone, () => inLayoutTransaction(prisma, located.collectionLayoutId, { userId }, async tx => {
-    await lockRow(tx, rowId);
+    await lockRow(tx, 'collection_layout_rows', rowId);
     const row = await tx.collectionLayoutRow.findUnique({
       where: { id: rowId },
       include: {

@@ -30,6 +30,20 @@ rules:
       exclude:
         - '/apps/api/test/**'
 
+  # The plain form only. A lock that also reads a column, shares the row (`FOR SHARE`) or takes several
+  # rows has no shared helper and stays where it is used.
+  - id: luke-row-lock-by-hand
+    languages: [typescript]
+    severity: ERROR
+    message: >-
+      A row lock by id written by hand. Use lockRow(tx, table, id, mode) from
+      `apps/api/src/lib/rowLock.ts`: it binds the table to a type, says whether
+      the row exists and explains which mode to take.
+    pattern-regex: 'SELECT\s+(1|id)\s+FROM\s+("?\w+"?|\$\{[^}]*\})\s+WHERE\s+id\s*=\s*\$\{[^}]*\}\s+FOR\s+(NO\s+KEY\s+)?UPDATE\b'
+    paths:
+      exclude:
+        - '/apps/api/test/**'
+
   - id: luke-nav-query-interpolation
     mode: taint
     languages: [typescript]

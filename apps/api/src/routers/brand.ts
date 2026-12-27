@@ -25,6 +25,7 @@ import { keysetPage, type KeysetOrder } from '../lib/keysetCursor';
 import { confirmPendingFile } from '../lib/pendingFile';
 import { requirePermission } from '../lib/permissions';
 import { withRateLimit } from '../lib/ratelimit';
+import { lockRow } from '../lib/rowLock';
 import { makeUrlResolver } from '../lib/storageUrl';
 import { router, protectedProcedure } from '../lib/trpc';
 import { assertUnreferenced, deleteUnreferenced, previewPurge, purge } from '../services/catalogDelete.service';
@@ -217,9 +218,9 @@ export const brandRouter = router({
       let oldLogoKey: string | null = null;
 
       const result = await ctx.prisma.$transaction(async tx => {
-        // Raw SQL exception: a row lock, which the ORM cannot express. The logo key read below is then the
-        // one this write replaces and deletes; a concurrent logo change waits (NO KEY: FK checks pass).
-        await tx.$executeRaw`SELECT 1 FROM brands WHERE id = ${input.id} FOR NO KEY UPDATE`;
+        // The logo key read below is then the one this write replaces and deletes; a concurrent logo
+        // change waits.
+        await lockRow(tx, 'brands', input.id);
         const existingBrand = await tx.brand.findUnique({
           where: { id: input.id },
         });

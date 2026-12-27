@@ -34,6 +34,7 @@ import { createNotification } from '../lib/notifications';
 import { requirePermission } from '../lib/permissions';
 import { PERSON_REFERENCE_SELECT } from '../lib/personReference';
 import { withRateLimit } from '../lib/ratelimit';
+import { lockRow } from '../lib/rowLock';
 import { makeUrlResolver } from '../lib/storageUrl';
 import { router, protectedProcedure } from '../lib/trpc';
 import {
@@ -425,12 +426,9 @@ export const merchandisingPlanRouter = router({
       await resolveMerchSpecsheetBrandAccess(ctx, input.specsheetId);
 
       await ctx.prisma.$transaction(async tx => {
-        // Raw SQL exception: a row lock inside an interactive transaction. A second save waits here
-        // until this one commits, then replaces its lines. NO KEY: the components' foreign key checks
-        // do not wait on it. No row: the specsheet was deleted since the access check.
-        const locked = await tx.$queryRaw<{ id: string }[]>`
-          SELECT id FROM merchandising_specsheets WHERE id = ${input.specsheetId} FOR NO KEY UPDATE`;
-        if (locked.length === 0) throw new TRPCError({ code: 'NOT_FOUND', message: 'Specsheet non trovata' });
+        // A second save waits here until this one commits, then replaces its lines. No row: the
+        // specsheet was deleted since the access check.
+        if (!(await lockRow(tx, 'merchandising_specsheets', input.specsheetId))) throw new TRPCError({ code: 'NOT_FOUND', message: 'Specsheet non trovata' });
         await tx.merchandisingComponent.deleteMany({ where: { specsheetId: input.specsheetId } });
         await tx.merchandisingComponent.createMany({
           data: input.components.map((c, i) => ({

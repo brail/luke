@@ -33,6 +33,7 @@ import { withIdempotency } from '../lib/idempotencyTrpc';
 import { confirmPendingFile } from '../lib/pendingFile';
 import { requirePermission } from '../lib/permissions';
 import { withRateLimit } from '../lib/ratelimit';
+import { lockRow } from '../lib/rowLock';
 import { sseStore } from '../lib/sseStore';
 import { makeUrlResolver } from '../lib/storageUrl';
 import { router, protectedProcedure } from '../lib/trpc';
@@ -64,7 +65,6 @@ import {
   inLayoutTransaction,
   LAYOUT_LOCK_TIMEOUT_MS,
   lockLayout,
-  lockRow,
   setRowCompleted,
   deleteRow,
   duplicateRow,
@@ -265,7 +265,7 @@ const rowsRouter = router({
         // holds against a completion, which waits here. The stored picture key is the one deleted
         // after the commit: a concurrent picture change of this row waits instead of replacing it
         // in between and leaving a confirmed picture no row references.
-        await lockRow(tx, input.rowId);
+        await lockRow(tx, 'collection_layout_rows', input.rowId);
         // Unconditional (not only when there's a pending photo): always needed for the
         // phase/group diff used in the consolidated audit log below, and as `existingRow` for `updateRow`
         // (a single row fetch instead of one per function that needs it).
@@ -392,7 +392,7 @@ const rowsRouter = router({
       const complete = async (tx: GuardedTx) => {
         // The row's phase and planning group, which the missing phases come from, stay true until
         // the commit. The calendar's milestones are not held: an edit to them is a later change.
-        await lockRow(tx, input.rowId);
+        await lockRow(tx, 'collection_layout_rows', input.rowId);
         // A completed row on a retired phase reopens only onto an active one (#251); any other row
         // keeps its phase, since a completed row's outcome is measured against it.
         const current = await tx.collectionLayoutRow.findUniqueOrThrow({

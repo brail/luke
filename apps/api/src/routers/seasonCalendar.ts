@@ -50,6 +50,7 @@ import { withIdempotency } from '../lib/idempotencyTrpc';
 import { brandSeasonLabel, bulkNotify, notifyCalendarChange } from '../lib/notifications.js';
 import { requirePermission } from '../lib/permissions.js';
 import { withRateLimit } from '../lib/ratelimit.js';
+import { lockRow } from '../lib/rowLock';
 import { sseStore } from '../lib/sseStore.js';
 import { router, protectedProcedure } from '../lib/trpc.js';
 import {
@@ -751,10 +752,10 @@ export const seasonCalendarRouter = router({
       const event = await resolveEventBrandAccess(ctx, input.id);
 
       const result = await guardedTransaction(ctx.prisma, calendarGuard([event.calendarId], ctx.session.user.id), async tx => {
-        // The event first, then its functions (`assertEventFunctionsActive`), as every writer does. Raw SQL
-        // exception: a row lock inside an interactive transaction; what is checked below is re-read
-        // under it, so a concurrent cancel, uncancel or visibility change cannot slip in between.
-        await tx.$executeRaw`SELECT 1 FROM calendar_events WHERE id = ${input.id} FOR NO KEY UPDATE`;
+        // The event first, then its functions (`assertEventFunctionsActive`), as every writer does. What is
+        // checked below is re-read under this lock, so a concurrent cancel, uncancel or visibility change
+        // cannot slip in between.
+        await lockRow(tx, 'calendar_events', input.id);
         const current = await tx.calendarEvent.findUnique({
           where: { id: input.id },
           select: { title: true, cancelledAt: true, planningGroupId: true, phaseId: true, phase: { select: { label: true } } },

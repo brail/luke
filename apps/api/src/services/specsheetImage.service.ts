@@ -5,6 +5,7 @@ import { Prisma } from '@luke/db';
 import { logAudit } from '../lib/auditLog';
 import { FOREIGN_KEYS, isRecordNotFound, refuseOnForeignKey } from '../lib/error';
 import { confirmPendingFile } from '../lib/pendingFile';
+import { lockRow } from '../lib/rowLock';
 import { filesNoLongerNamed, type StoredFile } from '../storage/storedFileCleanup';
 
 import { ingestImageAsset } from './asset.service';
@@ -169,9 +170,8 @@ export async function deletePlanRow(
   rowId: string
 ): Promise<{ deleted: { planId: string; articleCode: string }; files: StoredFile[] }> {
   return ctx.prisma.$transaction(async tx => {
-    // Raw SQL exception: a row lock, which the ORM cannot express, inside an interactive transaction.
-    // FOR UPDATE: it conflicts with the FOR KEY SHARE of a specsheet insert's foreign key check.
-    await tx.$queryRaw(Prisma.sql`SELECT 1 FROM merchandising_plan_rows WHERE id = ${rowId} FOR UPDATE`);
+    // UPDATE: it conflicts with the FOR KEY SHARE of a specsheet insert's foreign key check.
+    await lockRow(tx, 'merchandising_plan_rows', rowId, 'UPDATE');
     const specsheet = await tx.merchandisingSpecsheet.findUnique({ where: { rowId }, select: { id: true } });
     let imageKeys: (string | null)[] = [];
     if (specsheet) {

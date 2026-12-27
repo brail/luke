@@ -32,6 +32,7 @@ import { confirmPendingFile } from '../lib/pendingFile.js';
 import { requirePermission } from '../lib/permissions.js';
 import { PERSON_REFERENCE_SELECT } from '../lib/personReference.js';
 import { withRateLimit } from '../lib/ratelimit.js';
+import { lockRow } from '../lib/rowLock';
 import { router, protectedProcedure } from '../lib/trpc.js';
 import { deleteStoredFilesAfterCommit } from '../storage/storedFileCleanup';
 
@@ -82,9 +83,9 @@ const companyProfileRouter = router({
       let oldLogoKey: string | null = null;
 
       const profile = await ctx.prisma.$transaction(async tx => {
-        // Raw SQL exception: a row lock, which the ORM cannot express. The logo key read below is then the
-        // one this save replaces and deletes; a concurrent save waits. A profile not created yet locks nothing.
-        await tx.$executeRaw`SELECT 1 FROM company_profile WHERE id = ${SINGLETON_ID} FOR NO KEY UPDATE`;
+        // The logo key read below is then the one this save replaces and deletes; a concurrent save waits.
+        // A profile not created yet locks nothing.
+        await lockRow(tx, 'company_profile', SINGLETON_ID);
         const existing = await tx.companyProfile.findUnique({
           where: { id: SINGLETON_ID },
           select: { logoKey: true },
@@ -249,9 +250,9 @@ const companyFunctionRouter = router({
       const { id, ...data } = input;
 
       return ctx.prisma.$transaction(async tx => {
-        // Row lock (CLAUDE.md "Raw SQL" exception): the "before" the audit records is what the write
-        // replaces, and a row removed meanwhile reads as gone instead of failing the write (P2025).
-        await tx.$executeRaw`SELECT 1 FROM company_functions WHERE id = ${id} FOR NO KEY UPDATE`;
+        // The "before" the audit records is then what the write replaces, and a row removed meanwhile
+        // reads as gone instead of failing the write (P2025).
+        await lockRow(tx, 'company_functions', id);
         const before = await tx.companyFunction.findUnique({ where: { id } });
         if (!before) throw new TRPCError({ code: 'NOT_FOUND', message: 'Function not found' });
 
@@ -432,11 +433,7 @@ async function lockTeam(
   teamId: string,
   { members = false, deleting = false } = {}
 ): Promise<void> {
-  if (deleting) {
-    await tx.$executeRaw`SELECT 1 FROM company_teams WHERE id = ${teamId} FOR UPDATE`;
-  } else {
-    await tx.$executeRaw`SELECT 1 FROM company_teams WHERE id = ${teamId} FOR NO KEY UPDATE`;
-  }
+  await lockRow(tx, 'company_teams', teamId, deleting ? 'UPDATE' : 'NO KEY UPDATE');
   await tx.$executeRaw`SELECT 1 FROM company_team_brand_scopes WHERE "teamId" = ${teamId} ORDER BY "brandId" FOR UPDATE`;
   if (members) {
     await tx.$executeRaw`SELECT 1 FROM company_team_memberships WHERE "teamId" = ${teamId} ORDER BY "userId" FOR UPDATE`;

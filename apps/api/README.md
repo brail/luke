@@ -688,8 +688,11 @@ Patterns 3): under READ COMMITTED a `$transaction` alone holds nothing. The shap
   `where`, then its count, or Prisma's P2025 (`isRecordNotFound`): `cancelMilestone`, a reorder's
   `updateMany` with `groupId`.
 - **The check spans statements on one row**: lock the row first, then read it again under the
-  lock (`lockRow`, `lockUserEmail`, `SELECT … FOR NO KEY UPDATE`): `assignUser`, the bill of
-  materials save, `uncancelMilestone`.
+  lock: the bill of materials save, `uncancelMilestone`. A plain lock by id goes through `lockRow`
+  (`src/lib/rowLock.ts`), in mode `UPDATE` when the row is about to be deleted or its new children
+  must wait; the Semgrep rule `luke-row-lock-by-hand` refuses one written by hand. The SQL stays at
+  the call site only for a lock that also reads a column (`assignUser`, `lockUserEmail`), shares the
+  row or takes several.
 - **The invariant spans rows**: an advisory lock (`acquireLastAdminLock`,
   `acquireCalendarFreezeLock`) or one parent row. Collection layout writers that place rows or
   groups, or write several, run in `inLayoutTransaction`: the edit lock check for a user (a named

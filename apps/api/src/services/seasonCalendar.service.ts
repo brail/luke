@@ -24,6 +24,7 @@ import { getConfigOrDefault } from '../lib/configManager';
 import { FOREIGN_KEYS, isForeignKeyViolation, isRecordNotFound, refuseOnRetiredPhase, RETIRED_PHASE_CHOSEN } from '../lib/error';
 import { rootLogger } from '../lib/logger';
 import { PERSON_REFERENCE_SELECT } from '../lib/personReference';
+import { lockRow } from '../lib/rowLock';
 
 import { callerEventVisibility, type BrandScopeCtx } from './brandScope.service';
 import { eventVisibilityWhere, hasBrandAccess, resolveBrandAccess } from './calendarAudience.service';
@@ -907,10 +908,9 @@ export async function updateMilestone(
         });
       }
     }
-    // Row lock (CLAUDE.md "Raw SQL" exception, inside this interactive transaction): the audit row's
-    // before-state and the share rules read the event as no other save can change it until commit.
-    // NO KEY: it conflicts with every write to the event, without blocking a child row's foreign key check.
-    await tx.$executeRaw`SELECT 1 FROM calendar_events WHERE id = ${eventId} FOR NO KEY UPDATE`;
+    // The audit row's before-state and the share rules read the event as no other save can change it
+    // until commit.
+    await lockRow(tx, 'calendar_events', eventId);
     // A missing event is a CONFLICT (`onStaleDates`), as the conditional update below answers it.
     const { visibilities, calendar, ...before } = await tx.calendarEvent.findUniqueOrThrow({
       where: { id: eventId },
@@ -1337,8 +1337,7 @@ export async function updateTemplateItem(
   return prisma.$transaction(async tx => {
     // The item first, then its functions: a template item with an inactive function is refused on
     // any save (#237), so a concurrent change of its set must not slip between the read and the write.
-    // Raw SQL exception: a row lock inside an interactive transaction.
-    await tx.$executeRaw`SELECT 1 FROM milestone_template_items WHERE id = ${id} FOR NO KEY UPDATE`;
+    await lockRow(tx, 'milestone_template_items', id);
     if (!visibilityFunctionIds) await assertTemplateItemFunctionsActive(tx, id);
     const item = await refuseOnRetiredPhase(RETIRED_PHASE_CHOSEN, () => tx.milestoneTemplateItem.update({ where: { id }, data: itemData }));
     if (visibilityFunctionIds) {
