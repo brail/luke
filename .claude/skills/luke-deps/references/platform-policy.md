@@ -65,7 +65,7 @@ validation        Zod, owned by @luke/core
 integration       mssql for NAV, isolated in @luke/nav
 tests             Vitest (unit, integration) + Playwright (E2E)
 lint              ESLint flat config + eslint-plugin-luke
-static analysis   Semgrep, Gitleaks, OSV
+static analysis   Semgrep, Gitleaks, OSV, knip
 ```
 
 ## 3. Lifecycle policy

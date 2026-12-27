@@ -22,7 +22,8 @@ phases. Do NOT modify any file.
 
 **Orchestrate and synthesize. Never invent a sixth checklist of your own** — if
 a check belongs to no phase below, it belongs in the skill that owns that
-domain, not here (`.claude/skills/luke-shared/governance-map.md`).
+domain, not here (`.claude/skills/luke-shared/governance-map.md`). Dead code is
+`pnpm check:dead-code`, whose result Phase 1 reports.
 
 **Read `.claude/skills/luke-shared/audit-protocol.md` first**, and
 `.claude/skills/luke-shared/result-contract.md` for the footer this skill emits.

@@ -31,7 +31,10 @@ policy, toolchain health — belongs to `/luke-deps`
 (`.claude/skills/luke-shared/governance-map.md`). Consume a platform finding
 when it explains an application finding; never maintain a second checklist for
 it. Several checks that used to live here now have a deterministic owner in
-`tools/scripts/check-platform-integrity.ts`.
+`tools/scripts/check-platform-integrity.ts`. Dead code has one too: run
+`pnpm check:dead-code` (knip) and report its result instead of judging unused files,
+exports or dependencies by reading. Judge only what it cannot see: a tRPC procedure no
+client calls, and code only tests use.
 
 Then read these files:
 

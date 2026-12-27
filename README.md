@@ -84,7 +84,7 @@ backups unreadable ([ADR-020](docs/decisions/020-master-key-scope-and-rotation-l
 | `pnpm test` | Runs every workspace's tests (via Turbo) |
 | `pnpm test:integration:local` | Brings the test database up and runs the integration suite |
 | `pnpm test:tools` | Tests for the control-plane scripts in `tools/scripts/` |
-| `pnpm check:drift` | Runs the blocking skill, documentation, platform, override-consumer, tsconfig, and workflow checks; see the [drift-check contracts](tools/README.md#drift-checks). |
+| `pnpm check:drift` | Runs the blocking skill, documentation, platform, override-consumer, tsconfig, workflow, and dead-code checks; see the [drift-check contracts](tools/README.md#drift-checks). |
 | `pnpm security` | SAST (semgrep) + secrets (gitleaks) + dependencies (osv-scanner) |
 | `pnpm backup:open <file.lukebak> [out.tar]` | Decrypts a backup export offline into a plain tar (default `backup.tar`), with no server or database; prompts for the export passphrase. Never overwrites an existing tar, and removes its own output if decryption fails |
 | `pnpm release:prepare <tag>` | The only release entry point: validates the tag and writes the `CHANGELOG.md` section |

@@ -1,0 +1,54 @@
+{
+  // Unused files, exports and dependencies (`pnpm check:dead-code`, part of `check:drift`). It fails on any
+  // finding: delete the code, or drop its `export`. An exception goes here with its reason; for a single
+  // export, a `@public` tag in its comment, with the reason.
+  // What it cannot see: a tRPC procedure nobody calls (the web reaches it through the router's type), code
+  // only tests use, and the unused exports of a module that a file imports whole
+  // (`typeof import('…')`, a spy on the module).
+  "$schema": "https://unpkg.com/knip@6/schema-jsonc.json",
+  "workspaces": {
+    ".": {
+      "entry": ["tools/scripts/**/*.test.ts", "scripts/*.{ts,mjs}"],
+      "project": ["tools/**/*.ts", "scripts/**/*.{ts,mjs}"],
+      // Editors format with it, by `.prettierrc`.
+      "ignoreDependencies": ["prettier"]
+    },
+    "apps/api": {
+      // `restoreMarkerGate`: run by `entrypoint.sh`. `global*`: named by a Vitest config.
+      "entry": ["scripts/*.ts", "src/restoreMarkerGate.ts", "test/global*.ts"],
+      "project": ["src/**/*.ts", "scripts/**/*.ts", "prisma/**/*.ts", "test/**/*.ts"],
+      // `pino-pretty`: named as a string in `lib/logger.ts`. `@prisma/client`: the emitted declarations need it
+      // (`DECLARATION_GRAPH_DEPENDENCIES` in `check-platform-integrity.ts`).
+      "ignoreDependencies": ["pino-pretty", "@prisma/client"],
+      // An argument of a child process whose directory is the package's.
+      "ignoreUnresolved": ["./src/instrument.ts"],
+      // `selfProcedure` is `protectedProcedure` under a name that states a different rule.
+      "ignoreIssues": { "src/lib/trpc.ts": ["duplicates"] }
+    },
+    "apps/web": {
+      "entry": ["src/**/*.browser.test.tsx", "src/lib/__tests__/typedRoutes.types.ts", "playwright.config.ts", "tests/**/*.{setup,spec}.ts"],
+      // Its configuration imports `@luke/core`, which has no `dist` where the check runs without a build.
+      "playwright": false,
+      "project": ["src/**/*.{ts,tsx,css}", "tests/**/*.ts"],
+      // Next.js resolves it by itself.
+      "ignoreDependencies": ["server-only"],
+      // Kept for the i18n cycle.
+      "ignoreFiles": ["src/lib/i18n/locales.ts"],
+      // shadcn/ui files, taken whole from its CLI.
+      "ignoreIssues": { "src/components/ui/**": ["exports", "types"] }
+    },
+    // Nobody outside the repository imports the packages: what their entry points export must be used too.
+    "packages/core": {
+      "includeEntryExports": true,
+      // Changed only on an explicit request (CLAUDE.md, "Auth & Crypto").
+      "ignoreIssues": { "src/crypto/secrets.server.ts": ["exports"] }
+    },
+    "packages/nav": { "includeEntryExports": true },
+    "packages/calendar": { "includeEntryExports": true },
+    "packages/db": { "includeEntryExports": true },
+    "packages/eslint-plugin-luke": { "project": ["**/*.js"] }
+  },
+  // Installed by CI, by the images or on the developer's machine, not by pnpm; `prisma` runs from `packages/db`,
+  // which declares it.
+  "ignoreBinaries": ["prisma", "semgrep", "gitleaks", "osv-scanner", "psql", "pg_dump", "openssl"]
+}
