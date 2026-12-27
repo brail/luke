@@ -1,7 +1,7 @@
 'use client';
 
 import { Lock, LockOpen, ChevronDown, ChevronUp } from 'lucide-react';
-import { useState, useEffect } from 'react';
+import { useState } from 'react';
 import { toast } from 'sonner';
 
 import type { RouterOutputs } from '@luke/api';
@@ -78,14 +78,19 @@ export function PricingCalculator({ parameterSet }: PricingCalculatorProps) {
   const [showDetails, setShowDetails] = useState(false);
 
   const calcMutation = trpc.pricing.calculate.useMutation({
-    onSuccess: setResult,
+    // An answer for a set no longer active is not this set's result.
+    onSuccess: (data, input) => {
+      if (input.parameterSetId === parameterSet?.id) setResult(data);
+    },
     onError: err => toast.error(`Errore calcolo: ${getTrpcErrorMessage(err)}`),
   });
 
   // When the active parameter set changes, clear the result
-  useEffect(() => {
+  const [activeSetId, setActiveSetId] = useState(parameterSet?.id);
+  if (parameterSet?.id !== activeSetId) {
+    setActiveSetId(parameterSet?.id);
     setResult(null);
-  }, [parameterSet?.id]);
+  }
 
   const resolveMode = (): { mode: PricingMode; valid: boolean } => {
     const hasPurchase =

@@ -6,13 +6,14 @@ import { OrganizationTab } from '../OrganizationTab';
 
 /**
  * The organization tab lists the company functions to whoever may read them; the team list of the
- * selected function, and its query, come with the team read.
+ * selected function, and its query, come with the team read. The first function is selected until the
+ * user picks one, and again when the picked one is no longer listed.
  */
 
 const h = vi.hoisted(() => ({
   permissions: new Set<string>(),
   mutation: () => ({ mutate: vi.fn(), mutateAsync: vi.fn(), isPending: false }),
-  // Stable across renders: the tab selects the first function from an effect.
+  // Stable across renders, as the query keeps a settled result.
   functions: [{ id: 'f1', name: 'Design', description: 'Prodotto e stile', isActive: true, order: 1, slug: 'design' }],
   listByFunction: vi.fn((_input: unknown) => ({ data: [], isLoading: false })),
 }));
@@ -51,10 +52,14 @@ vi.mock('../../../../../../hooks/usePermission', () => ({
 vi.mock('../../../../../../lib/refresh', () => ({ useRefresh: () => ({ company: vi.fn() }) }));
 
 // The app mounts TooltipProvider once (components/Providers.tsx); the permission tooltips need it.
-const tab = () => render(<TooltipProvider delayDuration={0}><OrganizationTab /></TooltipProvider>);
+const page = () => <TooltipProvider delayDuration={0}><OrganizationTab /></TooltipProvider>;
+const tab = () => render(page());
+const [DESIGN] = h.functions;
+const SALES = { id: 'f2', name: 'Vendite', description: 'Rete commerciale', isActive: true, order: 2, slug: 'vendite' };
 
 afterEach(() => {
   vi.clearAllMocks();
+  h.functions = [DESIGN];
 });
 
 test('with the function read only, the functions show and the teams are not asked for', async () => {
@@ -71,4 +76,27 @@ test('with the team read as well, the selected function lists its teams', async 
   await tab();
 
   await expect.poll(() => h.listByFunction.mock.calls.at(-1)?.[0]).toEqual({ functionId: 'f1' });
+});
+
+test('the first function stays selected when the order changes, and a new one is listed', async () => {
+  h.permissions = new Set(['company_function:read']);
+  const screen = await tab();
+  await expect.element(screen.getByRole('heading', { name: 'Design' })).toBeVisible();
+
+  h.functions = [SALES, DESIGN];
+  await screen.rerender(page());
+  await expect.element(screen.getByText('Vendite', { exact: true })).toBeVisible();
+  await expect.element(screen.getByRole('heading', { name: 'Design' })).toBeVisible();
+});
+
+test('when the selected function is no longer listed, the first one is selected', async () => {
+  h.permissions = new Set(['company_function:read']);
+  h.functions = [DESIGN, SALES];
+  const screen = await tab();
+  await screen.getByText('Vendite', { exact: true }).click();
+  await expect.element(screen.getByRole('heading', { name: 'Vendite' })).toBeVisible();
+
+  h.functions = [DESIGN];
+  await screen.rerender(page());
+  await expect.element(screen.getByRole('heading', { name: 'Design' })).toBeVisible();
 });

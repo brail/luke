@@ -1,7 +1,7 @@
 'use client';
 
 import { ImageIcon, Plus, Trash2, X } from 'lucide-react';
-import React, { useEffect, useState } from 'react';
+import React, { useState } from 'react';
 import { useWatch } from 'react-hook-form';
 
 import type { RouterOutputs } from '@luke/api';
@@ -621,8 +621,8 @@ export function PictureSidePanel({
   onRemovePicture,
   onUploadPicture,
 }: PictureSidePanelProps) {
-  const [imgFailed, setImgFailed] = useState(false);
-  useEffect(() => { setImgFailed(false); }, [pictureUrl]);
+  // The picture that failed, not a flag: another one is tried.
+  const [failedUrl, setFailedUrl] = useState<string | null>(null);
 
   return (
     <div className="space-y-2">
@@ -635,13 +635,13 @@ export function PictureSidePanel({
         className="rounded-md"
       >
         <div className="flex flex-col items-center gap-3 py-2">
-          {pictureUrl && !imgFailed ? (
+          {pictureUrl && failedUrl !== pictureUrl ? (
             <div className="relative">
               <StoredImage
                 src={pictureUrl}
                 alt="Foto riga"
                 className="h-36 w-full max-w-xs rounded-md object-contain border bg-muted/5"
-                onError={() => setImgFailed(true)}
+                onError={() => setFailedUrl(pictureUrl)}
               />
               {canUpdate && (
                 <button

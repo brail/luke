@@ -16,7 +16,7 @@ import {
 } from '@dnd-kit/sortable';
 import { CSS } from '@dnd-kit/utilities';
 import { GripVertical, Layers, Pencil, RotateCcw, Trash2 } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { toast } from 'sonner';
 
 import { ConfirmDialog } from '../../../../../components/ConfirmDialog';
@@ -162,7 +162,11 @@ export function FunctionSidebar({ functions, selectedId, canCreate, canUpdate, c
   const [fnDialog, setFnDialog] = useState<{ open: boolean; fn?: CompanyFunction }>({ open: false });
   const [deleteTarget, setDeleteTarget] = useState<CompanyFunction | null>(null);
 
-  useEffect(() => { setItems(functions); }, [functions]);
+  const [listed, setListed] = useState(functions);
+  if (functions !== listed) {
+    setListed(functions);
+    setItems(functions);
+  }
 
   const sensors = useSensors(useSensor(PointerSensor));
 

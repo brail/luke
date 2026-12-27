@@ -87,9 +87,9 @@ type CollectionRowData = CollectionGroupData['rows'][number];
 // 88x110px: fixed row-photo thumbnail size (and its placeholder/empty-state below), reused as-is
 // wherever a collection row's photo is shown so the table layout never shifts; no scale equivalent.
 function RowPhoto({ src, alt }: { src: string; alt: string }) {
-  const [failed, setFailed] = useState(false);
-  useEffect(() => setFailed(false), [src]);
-  if (failed) return ( // 88x110px: see comment on RowPhoto above
+  // The picture that failed, not a flag: another one is tried.
+  const [failedSrc, setFailedSrc] = useState<string | null>(null);
+  if (failedSrc === src) return ( // 88x110px: see comment on RowPhoto above
     <div className="h-[88px] w-[110px] rounded border border-dashed flex items-center justify-center bg-muted/30">
       <ImageIcon className="h-4 w-4 text-muted-foreground" />
     </div>
@@ -99,7 +99,7 @@ function RowPhoto({ src, alt }: { src: string; alt: string }) {
       src={src}
       alt={alt}
       className="h-[88px] w-[110px] rounded object-contain border bg-muted/5" // 88x110px: see comment on RowPhoto above
-      onError={() => setFailed(true)}
+      onError={() => setFailedSrc(src)}
     />
   );
 }
@@ -457,14 +457,13 @@ export function CollectionGroupSection({
   const [draggingId, setDraggingId] = useState<string | null>(null);
 
   // Reset order when rows are added/removed (not just reordered)
-  useEffect(() => {
-    setLocalRowOrder(prev => {
-      const nextIds = group.rows.map(r => r.id);
-      const prevSet = new Set(prev);
-      if (prev.length === nextIds.length && nextIds.every(id => prevSet.has(id))) return prev;
-      return nextIds;
-    });
-  }, [group.rows]);
+  const [orderedRows, setOrderedRows] = useState(group.rows);
+  if (group.rows !== orderedRows) {
+    setOrderedRows(group.rows);
+    const nextIds = group.rows.map(r => r.id);
+    const shown = new Set(localRowOrder);
+    if (nextIds.length !== shown.size || !nextIds.every(id => shown.has(id))) setLocalRowOrder(nextIds);
+  }
 
   const utils = trpc.useUtils();
   const reorderMutation = trpc.collectionLayout.rows.reorder.useMutation();

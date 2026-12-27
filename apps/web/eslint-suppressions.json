@@ -9,47 +9,12 @@
       "count": 1
     }
   },
-  "src/app/(app)/product/collection-layout/_components/CollectionGroupSection.tsx": {
-    "react-hooks/set-state-in-effect": {
-      "count": 2
-    }
-  },
-  "src/app/(app)/product/collection-layout/_components/CollectionRowSections.tsx": {
-    "react-hooks/set-state-in-effect": {
-      "count": 1
-    }
-  },
   "src/app/(app)/product/collection-layout/page.tsx": {
     "react-hooks/set-state-in-effect": {
       "count": 1
     }
   },
   "src/app/(app)/product/merchandising-plan/_components/SpecsheetModal.tsx": {
-    "react-hooks/set-state-in-effect": {
-      "count": 1
-    }
-  },
-  "src/app/(app)/product/pricing/_components/PricingCalculator.tsx": {
-    "react-hooks/set-state-in-effect": {
-      "count": 1
-    }
-  },
-  "src/app/(app)/product/pricing/page.tsx": {
-    "react-hooks/set-state-in-effect": {
-      "count": 2
-    }
-  },
-  "src/app/(app)/settings/collection-control/page.tsx": {
-    "react-hooks/set-state-in-effect": {
-      "count": 1
-    }
-  },
-  "src/app/(app)/settings/company/_components/FunctionSidebar.tsx": {
-    "react-hooks/set-state-in-effect": {
-      "count": 1
-    }
-  },
-  "src/app/(app)/settings/company/_components/OrganizationTab.tsx": {
     "react-hooks/set-state-in-effect": {
       "count": 1
     }

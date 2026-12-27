@@ -11,7 +11,8 @@ import type { ComponentProps } from 'react';
  * Dragging a row sends one reorder request (#307), under StrictMode too, where React runs a state
  * updater twice: the request is sent next to the state update, never from inside it. A refused
  * reorder puts the rows back in the order they had before the drag, and a drop while a reorder is in
- * flight is ignored: only the latest request's error handling would run.
+ * flight is ignored: only the latest request's error handling would run. The order dragged stays when
+ * the same rows are read again, and gives way to the stored one when a row is added or removed.
  */
 
 const reorder = vi.hoisted(() => ({ mutate: vi.fn(), isPending: false }));
@@ -60,18 +61,20 @@ beforeEach(() => {
   reorder.isPending = false;
 });
 
+const table = (value: Props['group'] = group) => (
+  <StrictMode>
+    <TooltipProvider>
+      <CollectionGroupSection
+        group={value} canUpdate hiddenColumns={[]} parameterSets={[]} criticalityFilter={[]} selectedRowIds={new Set()}
+        onAddRow={noop} onEditRow={noop} onDeleteRow={noop} onDuplicateRow={noop} onRenameGroup={noop}
+        onDeleteGroup={noop} onToggleRowSelection={noop} onSelectAllRows={noop}
+      />
+    </TooltipProvider>
+  </StrictMode>
+);
+
 async function renderTable() {
-  const screen = await render(
-    <StrictMode>
-      <TooltipProvider>
-        <CollectionGroupSection
-          group={group} canUpdate hiddenColumns={[]} parameterSets={[]} criticalityFilter={[]} selectedRowIds={new Set()}
-          onAddRow={noop} onEditRow={noop} onDeleteRow={noop} onDuplicateRow={noop} onRenameGroup={noop}
-          onDeleteGroup={noop} onToggleRowSelection={noop} onSelectAllRows={noop}
-        />
-      </TooltipProvider>
-    </StrictMode>
-  );
+  const screen = await render(table());
   await expect.element(screen.getByText('Alpha')).toBeInTheDocument();
   return screen;
 }
@@ -79,7 +82,7 @@ async function renderTable() {
 /** The sortable rows' lines, in display order (not the drag overlay's copy, nor the add-row line). */
 const lines = (container: HTMLElement) =>
   [...container.querySelectorAll('tbody tr[aria-roledescription="sortable"]')]
-    .flatMap(tr => ['Alpha', 'Beta'].filter(line => tr.textContent?.includes(line)));
+    .flatMap(tr => ['Alpha', 'Beta', 'Gamma'].filter(line => tr.textContent?.includes(line)));
 
 const fire = (target: EventTarget, type: string, x: number, y: number) =>
   target.dispatchEvent(new PointerEvent(type, { bubbles: true, clientX: x, clientY: y, pointerId: 1, isPrimary: true, button: 0 }));
@@ -139,4 +142,17 @@ test('a drop while a reorder is in flight is ignored', async () => {
   await new Promise(resolve => setTimeout(resolve, 50));
   expect(reorder.mutate).toHaveBeenCalledTimes(1);
   expect(lines(screen.container)).toEqual(['Beta', 'Alpha']);
+});
+
+test('the dragged order stays when the same rows are read again, and yields when one is added', async () => {
+  const screen = await renderTable();
+  await dragFirstBelowSecond(screen.container);
+  await vi.waitFor(() => expect(lines(screen.container)).toEqual(['Beta', 'Alpha']));
+
+  await screen.rerender(table({ ...group, rows: [...group.rows] }));
+  expect(lines(screen.container)).toEqual(['Beta', 'Alpha']);
+
+  const gamma = row('row-3', 'Gamma') as unknown as Props['group']['rows'][number]; // as the fixture above
+  await screen.rerender(table({ ...group, rows: [...group.rows, gamma] }));
+  await vi.waitFor(() => expect(lines(screen.container)).toEqual(['Alpha', 'Beta', 'Gamma']));
 });

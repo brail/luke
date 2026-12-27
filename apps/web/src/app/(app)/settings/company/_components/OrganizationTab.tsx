@@ -1,7 +1,7 @@
 'use client';
 
 import { Building2 } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 
 import { Switch } from '../../../../../components/ui/switch';
 import { usePermission } from '../../../../../hooks/usePermission';
@@ -35,13 +35,10 @@ export function OrganizationTab() {
 
   const [selectedFunctionId, setSelectedFunctionId] = useState<string | null>(null);
 
-  useEffect(() => {
-    if (functions.length > 0 && !selectedFunctionId) {
-      setSelectedFunctionId(functions[0].id);
-    }
-  }, [functions, selectedFunctionId]);
-
+  // The first function until the user picks one, and when the picked one is no longer listed. Kept as
+  // a selection, so that reordering the functions does not move it.
   const selectedFunction = functions.find(f => f.id === selectedFunctionId);
+  if (!selectedFunction && functions.length > 0) setSelectedFunctionId(functions[0].id);
 
   return (
     <div className="flex gap-6">

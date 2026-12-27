@@ -1,7 +1,7 @@
 'use client';
 
 import { AlertTriangle, ArrowDown, ArrowUp, Plus, Trash2 } from 'lucide-react';
-import React, { useEffect, useState } from 'react';
+import React, { useState } from 'react';
 import { toast } from 'sonner';
 
 import {
@@ -411,9 +411,11 @@ export default function CollectionControlPage() {
   // Retired phases too: an override saved on one keeps its label, marked, instead of the raw code (#251).
   const { data: phases } = trpc.phase.list.useQuery({ includeInactive: true });
 
-  useEffect(() => {
-    if (existing) setThresholds(existing);
-  }, [existing]);
+  const [loaded, setLoaded] = useState<CollectionAlertThresholds>();
+  if (existing && existing !== loaded) {
+    setLoaded(existing);
+    setThresholds(existing);
+  }
 
   const updateMutation = trpc.phaseAlert.updateThresholds.useMutation({
     onSuccess: () => {

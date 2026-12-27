@@ -8,7 +8,8 @@ import { PricingCalculator } from '../PricingCalculator';
 /**
  * The calculator showed a margin of its own (#79): the unrounded chain's, coloured by a four-band
  * rule on the already rounded value. It now shows the margin of the prices it produces, rounded and
- * coloured as the collection layout row does, and the inverse details step by step.
+ * coloured as the collection layout row does, and the inverse details step by step. A result belongs to
+ * the parameter set it was asked for: another set clears it, and an answer that arrives later is dropped.
  */
 
 type CalcResult = RouterOutputs['pricing']['calculate'];
@@ -18,19 +19,28 @@ const h = vi.hoisted(() => ({
   mutate: vi.fn(),
   // What the next calculation returns; set by each test.
   result: null as unknown,
+  /** Holds the answers back until the test calls them. */
+  late: null as (() => void)[] | null,
+  /** The callback of the last render: the one TanStack Query calls, for a pending mutation too. */
+  onSuccess: (_data: unknown, _input: unknown): void => {},
 }));
 
 vi.mock('../../../../../../lib/trpc', () => ({
   trpc: {
     pricing: {
       calculate: {
-        useMutation: (opts: { onSuccess: (data: unknown) => void }) => ({
-          mutate: (input: unknown) => {
-            h.mutate(input);
-            opts.onSuccess(h.result);
-          },
-          isPending: false,
-        }),
+        useMutation: (opts: { onSuccess: (data: unknown, input: unknown) => void }) => {
+          h.onSuccess = opts.onSuccess;
+          return {
+            mutate: (input: unknown) => {
+              h.mutate(input);
+              const answer = () => h.onSuccess(h.result, input);
+              if (h.late) h.late.push(answer);
+              else answer();
+            },
+            isPending: false,
+          };
+        },
       },
     },
   },
@@ -40,6 +50,7 @@ vi.mock('sonner', () => ({ toast: { error: vi.fn() } }));
 
 beforeEach(() => {
   vi.clearAllMocks();
+  h.late = null;
 });
 
 const SET: ParameterSet = {
@@ -174,4 +185,27 @@ test('forward mode names the exact company multiplier it applied, to four decima
   expect(detail(screen, '× Molt. aziendale (×2.0833)')).toBe(money(52.38, 'EUR'));
   expect(detail(screen, 'Landed cost (in EUR)')).toBe(money(25.14, 'EUR'));
   expect(detail(screen, 'Margine reale sul retail arrotondato')).toBe('52.0%');
+});
+
+const OTHER: ParameterSet = { ...SET, id: '00000000-0000-4000-8000-000000000009', name: 'ITALIA' };
+
+test('another parameter set clears the result', async () => {
+  const screen = await calculate(INVERSE, { retail: '129.9' });
+  await expect.element(screen.getByText('Prezzo retail', { exact: true })).toBeVisible();
+
+  await screen.rerender(<PricingCalculator parameterSet={OTHER} />);
+  await expect.element(screen.getByRole('button', { name: 'Dettagli calcolo' })).not.toBeInTheDocument();
+});
+
+test('an answer that arrives after another set was picked is not shown as its result', async () => {
+  h.result = INVERSE;
+  h.late = [];
+  const screen = await render(<PricingCalculator parameterSet={SET} />);
+  await screen.getByLabelText(/^Prezzo retail/).fill('129.9');
+  await screen.getByRole('button', { name: /^Calcola/ }).click();
+
+  await screen.rerender(<PricingCalculator parameterSet={OTHER} />);
+  h.late.forEach(answer => answer());
+  await screen.rerender(<PricingCalculator parameterSet={OTHER} />);
+  expect(screen.getByRole('button', { name: 'Dettagli calcolo' }).elements()).toHaveLength(0);
 });

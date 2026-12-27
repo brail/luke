@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { toast } from 'sonner';
 
 import { PageHeader } from '../../../../components/PageHeader';
@@ -14,9 +14,13 @@ import { ParameterSetPanel } from './_components/ParameterSetPanel';
 import { PricingCalculator } from './_components/PricingCalculator';
 import { PricingGrid } from './_components/PricingGrid';
 
+/** The default variant, else the first. */
+const defaultSet = <T extends { isDefault: boolean }>(sets: readonly T[]) => sets.find(s => s.isDefault) ?? sets.at(0);
+
 export default function PricingPage() {
   const { brand, season, isLoading: contextLoading } = useAppContext();
-  const [selectedSetId, setSelectedSetId] = useState<string | null>(null);
+  /** The variant the user works on, per brand and season. */
+  const [pickedSetIds, setPickedSetIds] = useState<Record<string, string | undefined>>({});
 
   const enabled = !!brand?.id && !!season?.id;
 
@@ -31,22 +35,14 @@ export default function PricingPage() {
 
   const utils = trpc.useUtils();
 
-  // When brand/season changes, reset the selection
-  useEffect(() => {
-    setSelectedSetId(null);
-  }, [brand?.id, season?.id]);
+  const context = `${brand?.id}/${season?.id}`;
+  const pickSet = (id: string | undefined) => setPickedSetIds(prev => ({ ...prev, [context]: id }));
 
-  // When new sets arrive, select the default
-  useEffect(() => {
-    if (parameterSets.length > 0 && !selectedSetId) {
-      const defaultSet =
-        parameterSets.find(s => s.isDefault) ?? parameterSets[0];
-      setSelectedSetId(defaultSet.id);
-    }
-  }, [parameterSets, selectedSetId]);
-
-  const selectedSet =
-    parameterSets.find(s => s.id === selectedSetId) ?? parameterSets[0] ?? null;
+  // The default is picked as soon as the list arrives, so that another variant becoming the default
+  // does not move the user. A picked one the list does not have yet was just created.
+  const pickedSetId = pickedSetIds[context];
+  const selectedSet = parameterSets.find(s => s.id === pickedSetId) ?? defaultSet(parameterSets) ?? null;
+  if (!pickedSetId && selectedSet) pickSet(selectedSet.id);
 
   const invalidateSets = () => {
     utils.pricing.parameterSets.list.invalidate({
@@ -58,7 +54,7 @@ export default function PricingPage() {
   const createMutation = trpc.pricing.parameterSets.create.useMutation({
     onSuccess: data => {
       toast.success('Variante creata con successo');
-      setSelectedSetId(data.id);
+      pickSet(data.id);
       invalidateSets();
     },
     onError: err =>
@@ -83,9 +79,9 @@ export default function PricingPage() {
   });
 
   const removeMutation = trpc.pricing.parameterSets.remove.useMutation({
-    onSuccess: () => {
+    onSuccess: (_data, { id }) => {
       toast.success('Variante eliminata');
-      setSelectedSetId(null);
+      pickSet(defaultSet(parameterSets.filter(s => s.id !== id))?.id);
       invalidateSets();
     },
     onError: err => toast.error(getTrpcErrorMessage(err)),
@@ -178,8 +174,8 @@ export default function PricingPage() {
             >
               <ParameterSetPanel
                 sets={parameterSets}
-                selectedSetId={selectedSetId}
-                onSelectSet={setSelectedSetId}
+                selectedSetId={selectedSet?.id ?? null}
+                onSelectSet={pickSet}
                 onCreateSet={data =>
                   createMutation.mutate({
                     brandId: brand.id,

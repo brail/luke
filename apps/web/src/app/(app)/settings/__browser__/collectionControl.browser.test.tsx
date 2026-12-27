@@ -92,3 +92,14 @@ test('a new override is offered on the active phases only, not on a retired one 
   expect(screen.getByRole('option').elements().map(o => o.textContent)).not.toContain('Archivio');
 });
 
+test('the thresholds being edited stay on a re-render, and follow the stored ones when they change', async () => {
+  const screen = await render(<CollectionControlPage />);
+  const days = screen.getByRole('spinbutton', { name: 'Da giorni' });
+  await days.fill('9');
+  await screen.rerender(<CollectionControlPage />);
+  await expect.element(days).toHaveValue(9);
+
+  h.perPhaseOverride = {};
+  await screen.rerender(<CollectionControlPage />);
+  await expect.element(days).toHaveValue(5);
+});
