@@ -26,6 +26,7 @@ import {
 import { ConfirmDialog } from '../../../../../components/ConfirmDialog';
 import { PermissionButton } from '../../../../../components/PermissionButton';
 import { PhaseBadge } from '../../../../../components/PhaseBadge';
+import { StoredImage } from '../../../../../components/StoredImage';
 import { Badge } from '../../../../../components/ui/badge';
 import { Button } from '../../../../../components/ui/button';
 import { Checkbox } from '../../../../../components/ui/checkbox';
@@ -94,7 +95,7 @@ function RowPhoto({ src, alt }: { src: string; alt: string }) {
     </div>
   );
   return (
-    <img
+    <StoredImage
       src={src}
       alt={alt}
       className="h-[88px] w-[110px] rounded object-contain border bg-muted/5" // 88x110px: see comment on RowPhoto above

@@ -13,6 +13,7 @@ import {
 
 import { SectionCard } from '../../../../../components/SectionCard';
 import { SettingsFormGate } from '../../../../../components/settings/SettingsFormShell';
+import { StoredImage } from '../../../../../components/StoredImage';
 import { Button } from '../../../../../components/ui/button';
 import { FileDropZone } from '../../../../../components/ui/file-drop-zone';
 import { Input } from '../../../../../components/ui/input';
@@ -208,7 +209,7 @@ export function ProfileTab() {
             <div className="w-36 flex-shrink-0 space-y-3">
               {logoPreviewUrl ? (
                 <div className="space-y-2">
-                  <img
+                  <StoredImage
                     src={logoPreviewUrl}
                     alt="Logo aziendale"
                     className="h-20 w-full rounded-md border object-contain p-1"

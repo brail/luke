@@ -6,6 +6,7 @@ import { useState } from 'react';
 import type { RouterOutputs } from '@luke/api';
 import { fullName } from '@luke/core';
 
+import { StoredImage } from '../../../../../components/StoredImage';
 import { Badge } from '../../../../../components/ui/badge';
 import { Button } from '../../../../../components/ui/button';
 import {
@@ -174,7 +175,7 @@ export function MerchandisingPlanTable({
                     <TableCell className="text-muted-foreground text-xs">{row.order + 1}</TableCell>
                     <TableCell>
                       {defaultImg ? (
-                        <img
+                        <StoredImage
                           src={defaultImg.url ?? ''}
                           alt={row.articleCode}
                           className="w-10 h-10 object-cover rounded-sm border"

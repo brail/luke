@@ -16,6 +16,7 @@ import {
 } from '@luke/core';
 
 import { ConfirmDialog } from '../../../../../components/ConfirmDialog';
+import { StoredImage } from '../../../../../components/StoredImage';
 import { Badge } from '../../../../../components/ui/badge';
 import { Button } from '../../../../../components/ui/button';
 import {
@@ -363,7 +364,7 @@ export function SpecsheetModal({ open, onOpenChange, row, canUpdate, onSaved }: 
                 <div className="space-y-2">
                   {specsheet.images.map(img => (
                     <div key={img.id} className="relative group rounded-md overflow-hidden border">
-                      <img
+                      <StoredImage
                         src={img.url ?? ''}
                         alt={img.caption ?? ''}
                         className="w-full object-cover max-h-40"

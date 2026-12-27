@@ -22,6 +22,7 @@ import { PermissionButton } from '../../../../../components/PermissionButton';
 import { PhaseBadge } from '../../../../../components/PhaseBadge';
 import { PhaseSelect } from '../../../../../components/PhaseSelect';
 import { formatPlanningGroupLabel, PlanningGroupSelect } from '../../../../../components/PlanningGroupSelect';
+import { StoredImage } from '../../../../../components/StoredImage';
 import { Badge } from '../../../../../components/ui/badge';
 import { Button } from '../../../../../components/ui/button';
 import { FileDropZone } from '../../../../../components/ui/file-drop-zone';
@@ -636,7 +637,7 @@ export function PictureSidePanel({
         <div className="flex flex-col items-center gap-3 py-2">
           {pictureUrl && !imgFailed ? (
             <div className="relative">
-              <img
+              <StoredImage
                 src={pictureUrl}
                 alt="Foto riga"
                 className="h-36 w-full max-w-xs rounded-md object-contain border bg-muted/5"

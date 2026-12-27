@@ -12,6 +12,7 @@ import { BrandInputSchema, type BrandInput, normalizeCode } from '@luke/core';
 import { buildTempBrandLogoUploadUrl } from '@luke/core';
 
 import { PermissionTooltip } from '../../../../../components/PermissionTooltip';
+import { StoredImage } from '../../../../../components/StoredImage';
 import { Button } from '../../../../../components/ui/button';
 import {
   Dialog,
@@ -341,7 +342,7 @@ export function BrandDialogWithPermissions({
                   <div className="flex items-center gap-4">
                     {tempLogoUrl || logoUrl ? (
                       <div className="relative shrink-0">
-                        <img
+                        <StoredImage
                           src={tempLogoUrl || logoUrl || ''}
                           alt="Logo brand"
                           className="h-16 w-16 rounded-lg object-cover border"

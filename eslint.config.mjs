@@ -404,6 +404,8 @@ export default [
     rules: {
       // Read a form value in render with `useWatch`, not `form.watch()`.
       'react-hooks/incompatible-library': 'error',
+      // A stored picture is a `StoredImage`, a static asset a `next/image`.
+      '@next/next/no-img-element': 'error',
     },
   },
   {
