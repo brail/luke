@@ -12,7 +12,7 @@
 
 import { describe, it, expect, beforeAll, beforeEach } from 'vitest';
 
-import { classifyMargin } from '@luke/core';
+import { classifyMargin, DEPRECATED_CONFIG_KEYS } from '@luke/core';
 import { PrismaClient } from '@luke/db';
 
 import { seedAdminUser, seedAppConfigs, seedContextData } from '../prisma/seed';
@@ -98,22 +98,16 @@ describe('Bootstrap & Seed', () => {
   it('seedAppConfigs crea configurazioni base', async () => {
     await seedAppConfigs(prisma);
 
-    const [nextAuthSecret, appName, appEnvironment, passwordMinLength, authStrategy] =
+    const [deprecated, passwordMinLength, authStrategy] =
       await Promise.all([
-        prisma.appConfig.findUnique({ where: { key: 'auth.nextAuthSecret' } }),
-        prisma.appConfig.findUnique({ where: { key: 'app.name' } }),
-        prisma.appConfig.findUnique({ where: { key: 'app.environment' } }),
+        prisma.appConfig.count({ where: { key: { in: [...DEPRECATED_CONFIG_KEYS] } } }),
         prisma.appConfig.findUnique({
           where: { key: 'security.password.minLength' },
         }),
         prisma.appConfig.findUnique({ where: { key: 'auth.strategy' } }),
       ]);
 
-    expect(nextAuthSecret).toBeTruthy();
-    expect(nextAuthSecret?.isEncrypted).toBe(true);
-    // Deprecated keys with no reader: no longer seeded (ADR-033 keeps them registered).
-    expect(appName).toBeNull();
-    expect(appEnvironment).toBeNull();
+    expect(deprecated).toBe(0);
     expect(passwordMinLength?.value).toBe('12');
     expect(authStrategy?.value).toBe('local-first');
   });
@@ -130,6 +124,16 @@ describe('Bootstrap & Seed', () => {
     expect(count2).toBe(count1); // No duplication
   });
 
+  it('seedAppConfigs leaves a stored deprecated key as it is', async () => {
+    const stored = await prisma.appConfig.create({
+      data: { key: 'auth.nextAuthSecret', value: 'ciphertext', isEncrypted: true },
+    });
+
+    await seedAppConfigs(prisma);
+
+    expect(await prisma.appConfig.findUniqueOrThrow({ where: { key: stored.key } })).toEqual(stored);
+  });
+
   it('no LDAP configuration in the seed', async () => {
     await seedAppConfigs(prisma);
 
@@ -144,10 +148,8 @@ describe('Bootstrap & Seed', () => {
     await seedAppConfigs(prisma);
 
     const criticalKeys = [
-      'auth.nextAuthSecret',
       'security.password.minLength',
       'auth.strategy',
-      'app.locale',
       'app.defaultTimezone',
     ];
 
@@ -159,10 +161,8 @@ describe('Bootstrap & Seed', () => {
 
     // Verify specific values
     const authStrategy = configs.find(c => c.key === 'auth.strategy');
-    const locale = configs.find(c => c.key === 'app.locale');
 
     expect(authStrategy?.value).toBe('local-first');
-    expect(locale?.value).toBe('it-IT');
   });
 
   it('rateLimit is valid JSON', async () => {

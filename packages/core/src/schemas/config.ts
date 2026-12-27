@@ -75,8 +75,7 @@ const integerConfigSchema = <T extends z.ZodType<number, number>>(inner: T) =>
  */
 export const AppConfigRegistry = {
   // ── App ──────────────────────────────────────────────────────────────────
-  // Deprecated in 3.1.0, no reader: kept so stored rows stay valid; removed at the next major
-  // (ADR-033). The seed no longer writes them.
+  // The first three: `DEPRECATED_CONFIG_KEYS`.
   'app.name':            z.string().min(1),
   'app.environment':     z.string(),
   'app.locale':          z.string(),
@@ -152,10 +151,7 @@ export const AppConfigRegistry = {
   // ── Storage — asset derivative pipeline (thumb/card/export image variants) ────
   'storage.derivatives.enabled': booleanConfigSchema,
 
-  // ── Storage — legacy providers, written as `storage.${provider}` JSON blobs ───
-  // The only keys in the codebase assembled from a variable. They are registered rather than
-  // exempted so `saveConfig` can validate them like every other key: the interpolation is over a
-  // two-value enum, so both keys are known statically even though neither is spelled out.
+  // ── Storage — legacy providers, JSON blobs (`DEPRECATED_CONFIG_KEYS`) ─────
   'storage.smb':   jsonConfigSchema(smbStorageProviderConfigSchema),
   'storage.drive': jsonConfigSchema(driveStorageProviderConfigSchema),
 
@@ -304,7 +300,6 @@ const DEFAULT_ALERT_THRESHOLDS: CollectionAlertThresholds = {
  *   refuses to start rather than substituting one of its own.
  */
 export const APP_CONFIG_DEFAULTS = {
-  'app.name':            'Luke',
   'app.baseUrl':         'http://localhost:3000',
   'app.defaultTimezone': 'Europe/Rome',
   // No organization-wide brand or season: each user starts from their own last choice.
@@ -404,6 +399,24 @@ export function validateConfigValue(
 export const CRITICAL_CONFIG_KEYS: AppConfigKey[] = [
   'auth.strategy',
 ] satisfies AppConfigKey[];
+
+/**
+ * Keys nothing reads any more, and the seed does not write. They stay registered, so a stored row
+ * stays valid, readable and restorable, until the next major version removes them (ADR-033).
+ * Deleting one changes nothing. A key no source file names must be listed here (P17 in
+ * `tools/scripts/check-platform-integrity.ts`).
+ */
+export const DEPRECATED_CONFIG_KEYS = [
+  'app.name',
+  'app.environment',
+  'app.locale',
+  'security.session.maxAge',
+  'security.session.updateAge',
+  'backup.target.bucket',
+  'auth.nextAuthSecret',
+  'storage.smb',
+  'storage.drive',
+] as const satisfies readonly AppConfigKey[];
 
 /**
  * Keys whose value is a credential: stored encrypted whatever the writer asks (`prepareConfigWrite`
@@ -515,13 +528,12 @@ export const CONFIG_ROUTER_KEY_REGEX = new RegExp(
  * `http://localhost:3000`), or Google ownership (`integrations.google.ownerTag`: a new tag would
  * make Luke's own calendars and events strangers to it, ADR-054), or the sessions a restore ended
  * (`auth.sessionsNotBefore`: deleting it would make them valid again). `auth.ldap.enabled` changes
- * only through the LDAP settings save, which refuses turning LDAP off under `ldap-only` (#246). `auth.nextAuthSecret` is a legacy key the seed
- * still writes. Deleting any other key under `CONFIG_ROUTER_PREFIXES` resets it to its default or
+ * only through the LDAP settings save, which refuses turning LDAP off under `ldap-only` (#246).
+ * Deleting any other key under `CONFIG_ROUTER_PREFIXES` resets it to its default or
  * leaves it unconfigured, which an update can do as well.
  */
 export const UNDELETABLE_CONFIG_KEYS = [
   ...CRITICAL_CONFIG_KEYS,
-  'auth.nextAuthSecret',
   'auth.ldap.enabled',
   'auth.ldap.url',
   'auth.ldap.searchBase',

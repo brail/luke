@@ -35,6 +35,7 @@ import { dirname, join } from 'node:path';
 import { after, test } from 'node:test';
 
 import {
+  CONFIG_REGISTRY,
   PRISMA_SCHEMA,
   TURBO_JSON,
   VALID_REPO,
@@ -1514,4 +1515,46 @@ test('P16 zero-discovery: no tracked vitest config reports it rather than passin
   const files = { ...VALID_REPO };
   for (const path of Object.keys(files)) if (/vitest(\.[a-z-]+)?\.config\.mts$/.test(path)) delete files[path];
   expectFailure(files, /No tracked vitest config/);
+});
+
+// ---------------------------------------------------------------------------
+// P17 — an AppConfig key no source names is listed as deprecated (#102)
+// ---------------------------------------------------------------------------
+
+/** The baseline with one more registered key, and `extra` files beside it. */
+function withUnreadKey(extra: RepoFiles = {}): RepoFiles {
+  const registry = CONFIG_REGISTRY.replace("  'app.old':", "  'app.unread': z.string(),\n  'app.old':");
+  return { ...withFile('packages/core/src/schemas/config.ts', registry), ...extra };
+}
+
+const UNREAD = /No source names the AppConfig key `app\.unread`/;
+
+test('P17 fails on a registered key no source names', () => {
+  expectFailure(withUnreadKey(), UNREAD);
+});
+
+test('P17 does not count a comment, a test or part of a longer string as naming the key', () => {
+  expectFailure(
+    withUnreadKey({
+      'apps/api/src/comment.ts': "// 'app.unread'\nexport const text = 'app.unread.more';\n",
+      'apps/api/src/__tests__/unread.test.ts': "getConfig(prisma, 'app.unread');\n",
+    }),
+    UNREAD
+  );
+});
+
+test('P17 accepts a key named in a component, a package or an API script', () => {
+  expectClean(withUnreadKey({ 'apps/web/src/Page.tsx': "export const Page = () => <Row name=\"app.unread\" />;\n" }));
+  expectClean(withUnreadKey({ 'packages/nav/src/deep/config.ts': "read('app.unread');\n" }));
+  expectClean(withUnreadKey({ 'apps/api/scripts/tool.ts': "read('app.unread');\n" }));
+});
+
+test('P17 is one-way: a deprecated key a source names is left alone', () => {
+  expectClean(withFile('apps/api/src/restore.ts', "export const KEYS = ['app.old'];\n"));
+});
+
+test('P17 zero-discovery: a registry it cannot read is reported rather than passing', () => {
+  const message = /No key was read from `AppConfigRegistry`/;
+  expectFailure(withoutFile('packages/core/src/schemas/config.ts'), message);
+  expectFailure(withFile('packages/core/src/schemas/config.ts', 'export const AppConfigRegistry = build();\n'), message);
 });

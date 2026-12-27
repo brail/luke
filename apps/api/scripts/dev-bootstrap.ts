@@ -73,29 +73,20 @@ async function bootstrap() {
 
     // 5. Sanity checks
     console.log('\n🔍 Sanity checks...');
-    const [userCount, configCount, adminUser, criticalConfigs] =
+    const [userCount, configCount, adminUser, passwordPolicy] =
       await Promise.all([
         prisma.user.count(),
         prisma.appConfig.count(),
         prisma.user.findFirst({ where: { username: 'admin' } }),
-        prisma.appConfig.findMany({
-          where: {
-            key: {
-              in: [
-                'auth.nextAuthSecret',
-                'security.password.minLength',
-              ],
-            },
-          },
-        }),
+        prisma.appConfig.findUnique({ where: { key: 'security.password.minLength' } }),
       ]);
 
     console.log(`   - User count: ${userCount}`);
     console.log(`   - Config count: ${configCount}`);
     console.log(`   - Admin user: ${adminUser ? '✅' : '❌'}`);
-    console.log(`   - Critical configs: ${criticalConfigs.length}/2`);
+    console.log(`   - Password policy: ${passwordPolicy ? '✅' : '❌'}`);
 
-    if (!adminUser || criticalConfigs.length < 2) {
+    if (!adminUser || !passwordPolicy) {
       throw new Error('Sanity checks failed');
     }
 

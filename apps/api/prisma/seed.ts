@@ -7,13 +7,11 @@
  * - seedAppConfigs(prisma): Creates base configurations (no LDAP)
  */
 
-import { randomBytes } from 'crypto';
 import { homedir } from 'os';
 import { join } from 'path';
 
 import { APP_CONFIG_DEFAULTS, DEFAULT_PASSWORD_POLICY, type AppConfigKey } from '@luke/core';
 import { createPrismaClient, type PrismaClient } from '@luke/db';
-
 
 import { getConfigOrDefault, prepareConfigWrite } from '../src/lib/configManager';
 
@@ -74,20 +72,7 @@ export async function seedAdminUser(prisma: PrismaClient): Promise<void> {
 export async function seedAppConfigs(prisma: PrismaClient): Promise<void> {
   console.log('⚙️  Seeding base configuration...');
 
-  // Generate NextAuth secret (JWT secret now derived via HKDF)
-  const nextAuthSecret = randomBytes(32).toString('hex');
-
   const initialConfigs: { key: AppConfigKey; value: string; encrypt: boolean }[] = [
-    {
-      key: 'auth.nextAuthSecret',
-      value: nextAuthSecret,
-      encrypt: true,
-    },
-    {
-      key: 'app.locale',
-      value: 'it-IT',
-      encrypt: false,
-    },
     {
       key: 'app.defaultTimezone',
       value: APP_CONFIG_DEFAULTS['app.defaultTimezone'],
@@ -136,16 +121,6 @@ export async function seedAppConfigs(prisma: PrismaClient): Promise<void> {
     {
       key: 'security.tokenVersionCacheTTL',
       value: APP_CONFIG_DEFAULTS['security.tokenVersionCacheTTL'], // 60 seconds default
-      encrypt: false,
-    },
-    {
-      key: 'security.session.maxAge',
-      value: '28800', // 8h in seconds
-      encrypt: false,
-    },
-    {
-      key: 'security.session.updateAge',
-      value: '14400', // 4h in seconds
       encrypt: false,
     },
     // Rate Limiting (single JSON object)

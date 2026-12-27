@@ -192,9 +192,8 @@ describe('the registry is consulted on the write path, not only on the read path
     expect(validateConfigValue('smtp.from', 'Luke <noreply@example>').success).toBe(false);
   });
 
-  it('covers the two keys assembled from a variable', () => {
-    // `storage.${provider}` is the only interpolated key in the codebase. Registered, so the JSON
-    // blob it writes is validated like every other value instead of being exempt by construction.
+  it('covers the two legacy storage blobs', () => {
+    // Deprecated and written by nobody, still registered: a stored or restored blob is validated.
     for (const provider of ['smb', 'drive'] as const) {
       expect(isAppConfigKey(`storage.${provider}`)).toBe(true);
     }

@@ -2,7 +2,7 @@
 
 > Current guidance, kept up to date; not a decision record. The ADRs linked here decide: where this page and an Accepted ADR disagree, the ADR holds.
 
-_Last reviewed: 2026-12-11_
+_Last reviewed: 2026-12-27_
 
 ## Rules in force
 
@@ -19,6 +19,7 @@ _Last reviewed: 2026-12-11_
 - A non-production instance calls only the families of outside systems `LUKE_OUTBOUND_ALLOW` lists (`mail`, `ldap`, `nav`, `google`, `github`, `storage`, `public-data`), none when unset; production calls every family and refuses to start with the variable set. `initInstance` (`apps/api/src/lib/instanceRole.ts`) sets the policy from the environment in the server and in every script, before anything connects, and an unset policy refuses every call. Each adapter checks its family first (`assertOutboundAllowed`, `outboundFetch` in `@luke/core/server`); `.semgrep/rules/outbound-boundary.yml` refuses a client built without that check. The allowance is per family, not per destination. [ADR-058](../058-non-production-instances-refuse-outbound-calls-unless-allowed.md)
 - `apps/web/src/auth.ts` throws when `NEXTAUTH_SECRET` is absent in production; outside production it derives the secret from the master key. [ADR-018](../018-runtime-configuration-and-bootstrap-environment.md)
 - Every AppConfig key is declared in `AppConfigRegistry` (`packages/core/src/schemas/config.ts`) with a Zod schema, numeric bounds included, every value is stored as a string, and `saveConfig` and `saveConfigs` accept only a registered key and validate its plaintext against that schema before writing. [ADR-018](../018-runtime-configuration-and-bootstrap-environment.md)
+- A registered key nothing reads any more is listed in `DEPRECATED_CONFIG_KEYS` and stays registered until the next major version, so its stored row stays valid, readable and restorable; the seed does not write it, and P17 of `pnpm check:platform` fails on a key that no source names and the list lacks. [ADR-018](../018-runtime-configuration-and-bootstrap-environment.md#errata), [ADR-033](../033-release-identity-versioning-contract-and-release-trains.md)
 - A setting that is not configured is absent, removed with `deleteConfig`, never stored empty; `integrations.auth.saveLdapConfig` removes an empty mapped value and keeps the stored Bind DN or bind password when either is left blank. [ADR-018](../018-runtime-configuration-and-bootstrap-environment.md#errata)
 - Defaults are declared once, in `APP_CONFIG_DEFAULTS`: `getConfigOrDefault` falls back with a warning on a stored value the registry refuses, while `getStoredConfigOrDefault` throws `InvalidStoredConfigError`, naming the key and never the value, where the fallback would silently do the wrong thing (`storage.type`, `backup.schedule.scope`). [ADR-018](../018-runtime-configuration-and-bootstrap-environment.md#errata)
 - Application code reads configuration through `getConfig`, `getTypedConfig`, `getConfigOrDefault` and `getStoredConfigOrDefault` in `apps/api/src/lib/configManager.ts`, never from `process.env`; all four decrypt a row flagged `isEncrypted`, with no option not to, and a value that does not decrypt throws instead of falling back to the default. [ADR-018](../018-runtime-configuration-and-bootstrap-environment.md#errata)
@@ -42,6 +43,7 @@ _Last reviewed: 2026-12-11_
 | ADR | Role |
 | --- | --- |
 | [018](../018-runtime-configuration-and-bootstrap-environment.md) ([errata](../018-runtime-configuration-and-bootstrap-environment.md#errata)) | in force |
+| [033](../033-release-identity-versioning-contract-and-release-trains.md) | related — in force under Release and deployment |
 | [045](../045-bootstrap-guard-refuses-tls-verification-switched-off.md) ([errata](../045-bootstrap-guard-refuses-tls-verification-switched-off.md#errata)) | in force |
 | [046](../046-web-server-refuses-tls-verification-switched-off.md) | in force |
 | [051](../051-request-limits-per-user-and-per-address-in-three-lanes.md) | in force |

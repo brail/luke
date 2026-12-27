@@ -2,8 +2,8 @@
  * Deterministic gate for the Luke platform: the invariants that hold the
  * approved technology stack together, plus the Prisma relation invariants of
  * CLAUDE.md rules 6 and 8 (P13), the Turbo own-build rule for emitting watch
- * tasks (P14), the pnpm override hygiene of luke-deps §6 (P15), and one module cache per vitest config
- * (P16).
+ * tasks (P14), the pnpm override hygiene of luke-deps §6 (P15), one module cache per vitest config
+ * (P16), and the AppConfig keys no source names (P17).
  *
  * ## Why it exists
  *
@@ -33,6 +33,7 @@ import { existsSync, readFileSync } from 'fs';
 import { join, posix } from 'path';
 
 import { valid, validRange } from 'semver';
+import * as ts from 'typescript';
 
 import { lockfilePackages as parseLockfilePackages } from './lib/pnpmLockfile';
 import { mapping, scalar, sequenceEntries, splitSelector } from './lib/pnpmWorkspace';
@@ -1081,6 +1082,81 @@ function checkVitestModuleCaches(root: string, problems: Problem[]): void {
   }
 }
 
+/** The AppConfig registry, and the two declarations of it P17 reads. */
+const CONFIG_REGISTRY = {
+  file: 'packages/core/src/schemas/config.ts',
+  registry: 'AppConfigRegistry',
+  deprecated: 'DEPRECATED_CONFIG_KEYS',
+} as const;
+
+/** Where a key may be named: the apps' and packages' sources and the API's scripts, not their tests. */
+const CONFIG_KEY_SOURCES = ['apps/*/src/*.ts', 'apps/*/src/*.tsx', 'packages/*/src/*.ts', 'apps/api/scripts/*.ts'];
+const TEST_SOURCE = /__tests__|__browser__|\.test\.|\.spec\./;
+
+function walk(node: ts.Node, visit: (node: ts.Node) => void): void {
+  visit(node);
+  ts.forEachChild(node, child => walk(child, visit));
+}
+
+/**
+ * P17 — an AppConfig key that no source names is listed in `DEPRECATED_CONFIG_KEYS` (#102). One-way, and
+ * it claims only that: a key named somewhere is not proven to be read, and a listed key is not proven
+ * unread. "Named" is a string literal equal to the key, so a comment does not count, nor does a key
+ * built from parts.
+ */
+function checkUnnamedConfigKeys(root: string, problems: Problem[]): void {
+  const { file, registry, deprecated } = CONFIG_REGISTRY;
+  const source = ts.createSourceFile(file, read(root, file) ?? '', ts.ScriptTarget.Latest);
+  const keys = new Map<string, number>();
+  const listed = new Set<string>();
+  walk(source, node => {
+    if (!ts.isVariableDeclaration(node) || !ts.isIdentifier(node.name) || !node.initializer) return;
+    let value = node.initializer;
+    while (ts.isAsExpression(value) || ts.isSatisfiesExpression(value)) value = value.expression;
+    if (node.name.text === registry && ts.isObjectLiteralExpression(value)) {
+      for (const { name } of value.properties) {
+        if (name && (ts.isStringLiteral(name) || ts.isIdentifier(name))) {
+          keys.set(name.text, source.getLineAndCharacterOfPosition(name.getStart(source)).line + 1);
+        }
+      }
+    }
+    if (node.name.text === deprecated) {
+      walk(value, child => {
+        if (ts.isStringLiteral(child)) listed.add(child.text);
+      });
+    }
+  });
+  if (keys.size === 0) {
+    problems.push({
+      file,
+      line: 1,
+      message: `No key was read from \`${registry}\`: it moved or changed shape, and P17 would pass without having read anything.`,
+    });
+    return;
+  }
+
+  const unnamed = new Set([...keys.keys()].filter(key => !listed.has(key)));
+  for (const path of CONFIG_KEY_SOURCES.flatMap(pathspec => tracked(root, pathspec))) {
+    if (path === file || TEST_SOURCE.test(path)) continue;
+    const text = read(root, path) ?? '';
+    // Parsing is the slow part: only a file that spells a key still missing can name it.
+    if (![...unnamed].some(key => text.includes(key))) continue;
+    walk(ts.createSourceFile(path, text, ts.ScriptTarget.Latest), node => {
+      if (ts.isStringLiteralLike(node)) unnamed.delete(node.text);
+    });
+  }
+  for (const key of unnamed) {
+    problems.push({
+      file,
+      line: keys.get(key) ?? 1,
+      message:
+        `No source names the AppConfig key \`${key}\`. If nothing reads it, add it to \`${deprecated}\` ` +
+        '(it stays registered until the next major version). If it is read through a name built from ' +
+        'parts, write the whole key at the read instead.',
+    });
+  }
+}
+
 /**
  * A dependency required by an emitted declaration graph must stay declared.
  *
@@ -1857,6 +1933,7 @@ export function checkPlatformIntegrity(root: string, now: Date = new Date()): Pr
   checkDeclarationGraphDependencies(all, problems);
   checkWorkspaceDependencyDirection(all, problems);
   checkVitestModuleCaches(root, problems);
+  checkUnnamedConfigKeys(root, problems);
 
   return problems;
 }

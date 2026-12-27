@@ -218,12 +218,24 @@ export function vitestConfig(name: string): string {
   ].join('\n');
 }
 
+/** The AppConfig registry in the form P17 reads: one key a source names, one deprecated. */
+export const CONFIG_REGISTRY = `export const AppConfigRegistry = {
+  // A comment naming 'app.unread' is not a read.
+  'app.read': z.string(),
+  'app.old': z.string(),
+} as const satisfies Record<string, z.ZodTypeAny>;
+
+export const DEPRECATED_CONFIG_KEYS = ['app.old'] as const satisfies readonly AppConfigKey[];
+`;
+
 /** The healthy baseline. Every negative case is a mutation of exactly one file. */
 export const VALID_REPO: RepoFiles = {
   // P16: each its own module cache; the same name in two packages is two directories.
   'packages/core/vitest.config.mts': vitestConfig('unit'),
   'apps/api/vitest.config.mts': vitestConfig('unit'),
   'apps/api/vitest.integration.config.mts': vitestConfig('integration'),
+  'packages/core/src/schemas/config.ts': CONFIG_REGISTRY,
+  'apps/api/src/reader.ts': "export const value = getConfig(prisma, 'app.read');\n",
   'packages/db/prisma/fixture.prisma': PRISMA_SCHEMA,
   'turbo.json': JSON.stringify(TURBO_JSON, null, 2),
   'package.json': JSON.stringify(ROOT_PACKAGE_JSON, null, 2),

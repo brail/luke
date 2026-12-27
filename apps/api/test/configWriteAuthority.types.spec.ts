@@ -38,7 +38,7 @@ describe('saveConfig only accepts registered keys', () => {
 
   it('accepts a registered key, including the two built from an enum', () => {
     // No `@ts-expect-error`: these must keep compiling. `storage.${provider}` narrows because
-    // `provider` is the two-value enum the tRPC input declares, not an open string.
+    // `provider` is a two-value enum, not an open string.
     const provider = 'drive' as 'smb' | 'drive';
     void (() => saveConfig(prisma, 'security.password.minLength', '12'));
     void (() => saveConfig(prisma, `storage.${provider}`, '{}'));

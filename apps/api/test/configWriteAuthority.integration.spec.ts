@@ -312,5 +312,18 @@ describe('AppConfig write authority', () => {
       await expectToThrow(caller.config.delete({ key: 'app.baseUrl' }), { code: 'CONFLICT' });
       expect(await testPrisma.appConfig.findUnique({ where: { key: 'app.baseUrl' } })).not.toBeNull();
     });
+
+    it('removes the deprecated `auth.nextAuthSecret`, which nothing reads, and records it', async () => {
+      const caller = await createCallerAs('admin');
+      const key = 'auth.nextAuthSecret';
+      await testPrisma.appConfig.create({ data: { key, value: 'ciphertext', isEncrypted: true } });
+
+      await caller.config.delete({ key });
+
+      expect(await testPrisma.appConfig.findUnique({ where: { key } })).toBeNull();
+      expect(await testPrisma.auditLog.findMany({ where: { action: 'CONFIG_DELETE' } })).toMatchObject([
+        { result: 'SUCCESS', metadata: { key } },
+      ]);
+    });
   });
 });
