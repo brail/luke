@@ -137,6 +137,7 @@ describe('sectionTree — any depth', () => {
         ...actual,
         sectionEnum: { options: ['dashboard', 'admin', 'admin.brands', 'admin.brands.logos'] },
         childSectionsOf: (s: string) => tree[s] ?? [],
+        isLeafSection: (s: string) => !tree[s]?.length,
         ancestorSectionsOf: (s: string) => (s.includes('.') ? [s.slice(0, s.lastIndexOf('.'))] : []),
       };
     });

@@ -65,7 +65,7 @@ import {
   resolveEventBrandAccess,
   resolvePlanningGroupBrandAccess,
 } from '../services/brandScope.service.js';
-import { hasBrandAccess, listUsersWithBrandAccess, resolveBrandAccess, resolveEventAudience, resolveEventAudienceOne, usersReachedByFunctions } from '../services/calendarAudience.service.js';
+import { hasBrandAccess, listUsersWithBrandAccess, brandAccessByUser, resolveEventAudience, resolveEventAudienceOne, usersReachedByFunctions } from '../services/calendarAudience.service.js';
 import { calendarGuard, guardedTransaction } from '../services/editLock.service.js';
 import { maskHolidayOverlaps, visibilityOf } from '../services/eventMasking.service.js';
 import { assertEventFunctionsActive } from '../services/functionVisibility.service.js';
@@ -167,7 +167,7 @@ async function notifyShareChanges(
     // event, `null`), and not through a team holding one of its functions.
     const [audience, access] = await Promise.all([
       resolveEventAudienceOne(event.id, ctx.prisma),
-      resolveBrandAccess(shares.revoked, ctx.prisma),
+      brandAccessByUser(shares.revoked, ctx.prisma),
     ]);
     const stillReads = new Set(audience);
     lostAccess = shares.revoked.filter(userId => {

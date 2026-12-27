@@ -1,7 +1,7 @@
 'use client';
 
 import {
-  childSectionsOf,
+  isLeafSection,
   effectiveSectionAccess,
   SECTION_TO_PERMISSION,
   sectionPermissionHeld,
@@ -81,7 +81,7 @@ export function SectionAccessList({
   return (
     <div className="space-y-2">
       {sectionRows().map(section => {
-        const isParent = childSectionsOf(section).length > 0;
+        const isParent = !isLeafSection(section);
         const locked = isSectionLocked(section, disabledSections);
         const overridden = isSectionOverridden(section, overrides, disabledSections);
         const checked = resolve(section, true);

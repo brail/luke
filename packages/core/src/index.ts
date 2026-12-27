@@ -58,6 +58,7 @@ export {
 export {
   ancestorSectionsOf,
   childSectionsOf,
+  isLeafSection,
   parentSectionOf,
 } from './rbac/sectionHierarchy.js';
 

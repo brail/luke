@@ -285,7 +285,7 @@ describe('buildDigestTasks — delete snapshot too wide (pre-fix audit)', () => 
   it('re-filters the snapshot by brand: the out-of-brand recipient is dropped', async () => {
     // Simulates an AuditLog row written by the pre-fix resolver: `visibleUserIds` includes
     // userDY, who has no access to brandDX. The event itself no longer exists — only the audit
-    // row does — so this exercises resolveBrandAccess's re-filter, not resolveEventAudience.
+    // row does — so this exercises brandAccessByUser's re-filter, not resolveEventAudience.
     const phantomEventId = randomUUID();
     const auditRow = await prisma.auditLog.create({
       data: {

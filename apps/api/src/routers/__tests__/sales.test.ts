@@ -65,9 +65,6 @@ const mockPrisma = {
   season: {
     findUnique: vi.fn(),
   },
-  user: {
-    findUnique: vi.fn(),
-  },
   navPfSalesHeader: {
     findMany: vi.fn(),
   },
@@ -114,7 +111,6 @@ describe('Sales Router Integration', () => {
     // Setup default mock returns
     (mockPrisma.brand.findUnique as any).mockResolvedValue(mockBrand);
     (mockPrisma.season.findUnique as any).mockResolvedValue(mockSeason);
-    (mockPrisma.user.findUnique as any).mockResolvedValue(mockUser);
     (mockPrisma.navPfSyncState.findUnique as any).mockResolvedValue(mockSyncState);
   });
 
@@ -402,21 +398,6 @@ describe('Sales Router Integration', () => {
 
       expect(typeof userId).toBe('string');
       expect(userId.length).toBeGreaterThan(0);
-    });
-
-    it('should include user firstName/lastName in Excel author field', () => {
-      const firstName = mockUser.firstName;
-      const lastName = mockUser.lastName;
-      const author = [firstName, lastName].filter(Boolean).join(' ');
-
-      expect(author).toBe('Test User');
-    });
-
-    it('should fallback to email if name not available', () => {
-      const userWithoutName = { ...mockUser, firstName: '', lastName: '' };
-      const author = userWithoutName.email;
-
-      expect(author).toBe('user@example.com');
     });
   });
 });

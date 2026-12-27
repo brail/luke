@@ -32,6 +32,7 @@ import { exportTimestamp } from '../lib/export/xlsxStreaming';
 import { withIdempotency } from '../lib/idempotencyTrpc';
 import { confirmPendingFile } from '../lib/pendingFile';
 import { requirePermission } from '../lib/permissions';
+import { exportAuthor } from '../lib/personReference';
 import { withRateLimit } from '../lib/ratelimit';
 import { lockRow } from '../lib/rowLock';
 import { sseStore } from '../lib/sseStore';
@@ -683,20 +684,14 @@ const exportRouter = router({
       if (!row) throw new TRPCError({ code: 'NOT_FOUND', message: 'Riga non trovata' });
       await assertBrandAccess(ctx, row.collectionLayout.brandId);
 
-      const exportUser = await ctx.prisma.user.findUnique({
-        where: { id: ctx.session.user.id },
-        select: { firstName: true, lastName: true, username: true },
-      });
-      const fullName = exportUser
-        ? [exportUser.firstName, exportUser.lastName].filter(Boolean).join(' ') || exportUser.username
-        : ctx.session.user.username;
+      const author = await exportAuthor(ctx.prisma, ctx.session.user);
 
       const { collectionLayout, ...rowData } = row;
       const timeZone = await getUserTimeZone(ctx.prisma, ctx.session.user.id, ctx.logger);
       const buffer = await buildCollectionRowPdf(
         { brand: collectionLayout.brand, season: collectionLayout.season, row: rowData },
         ctx.prisma,
-        fullName,
+        author,
         new Date(),
         timeZone,
         ctx.logger,
@@ -773,17 +768,10 @@ const exportRouter = router({
       if (!layout) throw new TRPCError({ code: 'NOT_FOUND', message: 'Layout non trovato' });
       await assertBrandAccess(ctx, layout.brandId);
 
-      const exportUser = await ctx.prisma.user.findUnique({
-        where: { id: ctx.session.user.id },
-        select: { firstName: true, lastName: true, username: true },
-      });
-
-      const fullName = exportUser
-        ? [exportUser.firstName, exportUser.lastName].filter(Boolean).join(' ') || exportUser.username
-        : ctx.session.user.username;
+      const author = await exportAuthor(ctx.prisma, ctx.session.user);
 
       const timeZone = await getUserTimeZone(ctx.prisma, ctx.session.user.id, ctx.logger);
-      const buffer = await buildCollectionLayoutPdf(layout, ctx.prisma, fullName, new Date(), timeZone, ctx.logger);
+      const buffer = await buildCollectionLayoutPdf(layout, ctx.prisma, author, new Date(), timeZone, ctx.logger);
       await logAudit(ctx, {
         action: 'COLLECTION_LAYOUT_EXPORT_PDF',
         targetType: 'CollectionLayout',

@@ -34,6 +34,11 @@ export function childSectionsOf(section: Section): readonly Section[] {
   return CHILDREN_OF.get(section) ?? [];
 }
 
+/** Whether the section has no children: the only kind an override, a role default or a guard acts on (ADR-027). */
+export function isLeafSection(section: Section): boolean {
+  return childSectionsOf(section).length === 0;
+}
+
 /** Every section this one is nested under, nearest first. */
 export function ancestorSectionsOf(section: Section): Section[] {
   const ancestors: Section[] = [];

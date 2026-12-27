@@ -7,7 +7,7 @@ import {
   type SectionDefault,
 } from '../schemas/rbac.js';
 
-import { ancestorSectionsOf, childSectionsOf } from './sectionHierarchy.js';
+import { ancestorSectionsOf, childSectionsOf, isLeafSection } from './sectionHierarchy.js';
 
 import type { Role } from '../rbac.js';
 
@@ -118,7 +118,7 @@ export function sectionPermissionHeld(role: string, section: Section): boolean {
 export function refusedRoleDefaults(defaults: SectionAccessDefaults): { role: string; section: Section }[] {
   return Object.entries(defaults).flatMap(([role, sections]) =>
     sectionEnum.options
-      .filter(section => sections?.[section] === 'enabled' && childSectionsOf(section).length === 0)
+      .filter(section => sections?.[section] === 'enabled' && isLeafSection(section))
       .filter(section => !sectionPermissionHeld(role, section))
       .map(section => ({ role, section }))
   );

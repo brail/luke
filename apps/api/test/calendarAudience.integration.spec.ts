@@ -21,7 +21,7 @@ import { describe, it, expect, beforeAll } from 'vitest';
 import type { PrismaClient } from '@luke/db';
 
 import {
-  resolveBrandAccess,
+  brandAccessByUser,
   resolveEventAudienceOne,
 } from '../src/services/calendarAudience.service';
 
@@ -242,7 +242,7 @@ describe('invariants', () => {
   it('P_access is never violated: every recipient in the audience really has access to the event brand', async () => {
     for (const eventId of [eventX, eventY, eventNoVis]) {
       const audience = await resolveEventAudienceOne(eventId, prisma);
-      const accessMap = await resolveBrandAccess(audience, prisma);
+      const accessMap = await brandAccessByUser(audience, prisma);
       for (const uid of audience) {
         // "not in the map" would mean excluded (inactive/pending) — must never happen here,
         // since these ids just came out of resolveEventAudience itself.

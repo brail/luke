@@ -9,10 +9,10 @@ import {
   type Section,
 } from '../../schemas/rbac.js';
 import { effectiveSectionAccess, refusedRoleDefaults, sectionPermissionHeld } from '../effectiveAccess.js';
-import { ancestorSectionsOf, childSectionsOf, parentSectionOf } from '../sectionHierarchy.js';
+import { ancestorSectionsOf, childSectionsOf, isLeafSection, parentSectionOf } from '../sectionHierarchy.js';
 
 const SECTIONS: readonly Section[] = sectionEnum.options;
-const LEAVES = SECTIONS.filter(s => childSectionsOf(s).length === 0);
+const LEAVES = SECTIONS.filter(isLeafSection);
 const resourceOf = (permission: string) => permission.split(':')[0];
 /** Actions that change nothing: reads, the audit-wide read, revision history, exports. */
 const NON_MUTATING_ACTIONS = new Set(['read', 'read_all', 'view_revisions', 'export']);

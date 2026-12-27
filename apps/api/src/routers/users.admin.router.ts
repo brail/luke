@@ -6,7 +6,7 @@
 import { TRPCError } from '@trpc/server';
 import { z } from 'zod';
 
-import { APPROVAL_HAS_EMAIL_MESSAGE, APPROVAL_NEEDS_EMAIL_MESSAGE, ApprovePendingUserInputSchema, isSyntheticLdapEmail, LDAP_SYNTHETIC_EMAIL_DOMAIN, UserIdSchema } from '@luke/core';
+import { APPROVAL_HAS_EMAIL_MESSAGE, APPROVAL_NEEDS_EMAIL_MESSAGE, ApprovePendingUserInputSchema, fullName, isSyntheticLdapEmail, LDAP_SYNTHETIC_EMAIL_DOMAIN, UserIdSchema } from '@luke/core';
 import { invalidateRbacCache } from '@luke/core/server';
 
 import { logAudit } from '../lib/auditLog';
@@ -17,6 +17,7 @@ import { isUniqueViolation } from '../lib/error';
 import { acquireLastAdminLock } from '../lib/lastAdminGuard';
 import { sendAccountApprovedEmail, sendPasswordResetEmail } from '../lib/mailer';
 import { can, logAccessDenied, requirePermission } from '../lib/permissions';
+import { PERSON_REFERENCE_SELECT } from '../lib/personReference';
 import { withRateLimit } from '../lib/ratelimit';
 import { lockRow } from '../lib/rowLock';
 import { revokingTransaction } from '../lib/sessionRevocation';
@@ -293,7 +294,7 @@ export const usersAdminRouter = router({
       // Verify the user exists
       const targetUser = await ctx.prisma.user.findUnique({
         where: { id: input.id },
-        select: { id: true, email: true, firstName: true, lastName: true },
+        select: PERSON_REFERENCE_SELECT,
       });
 
       if (!targetUser) {
@@ -321,7 +322,7 @@ export const usersAdminRouter = router({
 
       return {
         success: true,
-        message: `Sessioni revocate per ${targetUser.firstName} ${targetUser.lastName}`,
+        message: `Sessioni revocate per ${fullName(targetUser)}`,
       };
     }),
 

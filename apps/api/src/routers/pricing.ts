@@ -17,6 +17,7 @@ import {
 import { logAudit } from '../lib/auditLog';
 import { exportTimestamp } from '../lib/export/xlsxStreaming';
 import { requirePermission } from '../lib/permissions';
+import { exportAuthor } from '../lib/personReference';
 import { withRateLimit } from '../lib/ratelimit';
 import { router, protectedProcedure } from '../lib/trpc';
 import { getUserTimeZone } from '../lib/userTimeZone';
@@ -86,27 +87,21 @@ const exportRouter = router({
     .input(z.object({ brandId: z.uuid(), seasonId: z.uuid() }))
     .mutation(async ({ ctx, input }) => {
       await assertBrandAccess(ctx, input.brandId);
-      const [sets, brand, season, exportUser] = await Promise.all([
+      const [sets, brand, season, author] = await Promise.all([
         ctx.prisma.pricingParameterSet.findMany({
           where: { brandId: input.brandId, seasonId: input.seasonId },
           orderBy: { orderIndex: 'asc' },
         }),
         ctx.prisma.brand.findUniqueOrThrow({ where: { id: input.brandId }, select: { name: true, code: true, logoKey: true } }),
         ctx.prisma.season.findUniqueOrThrow({ where: { id: input.seasonId }, select: { code: true, year: true } }),
-        ctx.prisma.user.findUnique({
-          where: { id: ctx.session.user.id },
-          select: { firstName: true, lastName: true, username: true },
-        }),
+        exportAuthor(ctx.prisma, ctx.session.user),
       ]);
       if (sets.length === 0) {
         const { TRPCError } = await import('@trpc/server');
         throw new TRPCError({ code: 'NOT_FOUND', message: 'Nessun parametro trovato per questo contesto' });
       }
-      const fullName = exportUser
-        ? [exportUser.firstName, exportUser.lastName].filter(Boolean).join(' ') || exportUser.username
-        : ctx.session.user.username;
       const timeZone = await getUserTimeZone(ctx.prisma, ctx.session.user.id, ctx.logger);
-      const buffer = await buildPricingGridPdf(sets, brand, season, ctx.prisma, fullName, new Date(), timeZone);
+      const buffer = await buildPricingGridPdf(sets, brand, season, ctx.prisma, author, new Date(), timeZone);
       await logAudit(ctx, {
         action: 'PRICING_GRID_EXPORT_PDF',
         targetType: 'Brand',

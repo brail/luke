@@ -6,7 +6,7 @@
 import { TRPCError } from '@trpc/server';
 
 import {
-  childSectionsOf,
+  isLeafSection,
   effectiveSectionAccess,
   refusedRoleDefaults,
   SECTION_TO_PERMISSION,
@@ -135,7 +135,7 @@ export async function applySectionOverride(
   section: Section,
   enabled: boolean | null
 ) {
-  if (childSectionsOf(section).length > 0) {
+  if (!isLeafSection(section)) {
     throw new TRPCError({
       code: 'BAD_REQUEST',
       message: `La sezione ${section} dipende dalle sue sottosezioni: abilita o disabilita quelle.`,

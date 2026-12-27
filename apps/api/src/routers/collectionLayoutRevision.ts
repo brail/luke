@@ -22,6 +22,7 @@ import { logAudit } from '../lib/auditLog';
 import { exportTimestamp } from '../lib/export/xlsxStreaming';
 import { withIdempotency } from '../lib/idempotencyTrpc';
 import { requirePermission } from '../lib/permissions';
+import { exportAuthor } from '../lib/personReference';
 import { withRateLimit } from '../lib/ratelimit';
 import { router, protectedProcedure } from '../lib/trpc';
 import { getUserTimeZone } from '../lib/userTimeZone';
@@ -195,15 +196,9 @@ export const collectionLayoutRevisionRouter = router({
         const { collectionLayoutId } = await resolveRevisionBrandAccess(ctx, input.revisionId);
 
         const revision = await revisionForExport(ctx, input.revisionId);
-        const exportUser = await ctx.prisma.user.findUnique({
-          where: { id: ctx.session.user.id },
-          select: { firstName: true, lastName: true, username: true },
-        });
-        const fullName = exportUser
-          ? [exportUser.firstName, exportUser.lastName].filter(Boolean).join(' ') || exportUser.username
-          : ctx.session.user.email;
+        const author = await exportAuthor(ctx.prisma, ctx.session.user);
         const timeZone = await getUserTimeZone(ctx.prisma, ctx.session.user.id, ctx.logger);
-        const buf = await buildRevisionPdf(input.revisionId, collectionLayoutId, fullName, timeZone, revision, ctx.prisma, ctx.logger);
+        const buf = await buildRevisionPdf(input.revisionId, collectionLayoutId, author, timeZone, revision, ctx.prisma, ctx.logger);
         const { brand, season } = revision.collectionLayout;
         return {
           data: buf.toString('base64'),

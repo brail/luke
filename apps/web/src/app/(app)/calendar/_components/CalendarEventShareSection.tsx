@@ -2,6 +2,8 @@
 
 import { useState } from 'react';
 
+import { fullName } from '@luke/core';
+
 import { Checkbox } from '../../../../components/ui/checkbox';
 import { Label } from '../../../../components/ui/label';
 import { trpc } from '../../../../lib/trpc';
@@ -29,11 +31,6 @@ interface Props {
   delta: ShareDelta;
   onChange: (delta: ShareDelta) => void;
   disabled?: boolean;
-}
-
-function displayName(u: { firstName: string; lastName: string; username: string }) {
-  const full = [u.firstName, u.lastName].filter(Boolean).join(' ');
-  return full || u.username;
 }
 
 /**
@@ -88,7 +85,7 @@ export function CalendarEventShareSection({ planningGroupId, visibilityFunctionI
           {rows.map(u => (
             <label key={u.id} className="flex cursor-pointer items-center gap-2 px-2.5 py-1.5 text-sm hover:bg-muted/40">
               <Checkbox checked={isShared(u.id)} onCheckedChange={() => toggle(u.id)} disabled={disabled} />
-              <span className="flex-1 truncate">{displayName(u)}</span>
+              <span className="flex-1 truncate">{fullName(u)}</span>
               <span className="text-xs text-muted-foreground">{u.username}</span>
             </label>
           ))}

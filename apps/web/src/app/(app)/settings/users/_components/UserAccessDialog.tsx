@@ -4,6 +4,8 @@ import { Info, Settings2 } from 'lucide-react';
 import { useState } from 'react';
 import { toast } from 'sonner';
 
+import { fullName } from '@luke/core';
+
 import { Button } from '../../../../../components/ui/button';
 import {
   Dialog,
@@ -60,7 +62,7 @@ export function UserAccessDialog({ user, open, onOpenChange }: UserAccessDialogP
         <DialogHeader className="px-6 py-4 border-b shrink-0">
           <DialogTitle className="flex items-center gap-2">
             <Settings2 className="h-4 w-4" />
-            Gestisci accesso — {user.firstName} {user.lastName}
+            Gestisci accesso — {fullName(user)}
           </DialogTitle>
           <DialogDescription>
             Configura sezioni visibili. Gli override si applicano sopra i default del ruolo{' '}

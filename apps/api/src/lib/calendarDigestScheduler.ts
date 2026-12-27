@@ -24,7 +24,7 @@
  * brand, every admin included.
  * Recipients for deleted events: the snapshot in `AuditLog.metadata.visibleUserIds` (captured by
  * the pre-fix resolver, so wider than it should be) re-filtered at read time through
- * `resolveBrandAccess` — the invariant holds even against audit rows written before this fix.
+ * `brandAccessByUser` — the invariant holds even against audit rows written before this fix.
  *
  * If SMTP is not configured the tick logs a warning and claims nothing.
  */
@@ -52,7 +52,7 @@ import {
 } from '@luke/core';
 import type { CalendarDigestDeliveryStatus, Prisma, PrismaClient } from '@luke/db';
 
-import { hasBrandAccess, resolveBrandAccess, resolveEventAudience } from '../services/calendarAudience.service';
+import { hasBrandAccess, brandAccessByUser, resolveEventAudience } from '../services/calendarAudience.service';
 
 import { APPROVED_USER_WHERE } from './approvedUsers';
 import { isRedactedValue } from './auditLog';
@@ -370,7 +370,7 @@ export async function buildDigestTasks(
     // The deleted-branch snapshot (AuditLog.metadata.visibleUserIds) was captured by the
     // pre-fix resolver and may be wider than the current brand-scoped audience — this map
     // re-filters it below. Also covers `onlyUserId` for the manual-bypass check.
-    resolveBrandAccess([...brandAccessCandidateIds], prisma),
+    brandAccessByUser([...brandAccessCandidateIds], prisma),
   ]);
   const liveEventMap = new Map(liveEvents.map(e => [e.id, e]));
   const deletedCalendarBrandMap = new Map(deletedCalendarBrands.map(c => [c.id, c.brandId]));

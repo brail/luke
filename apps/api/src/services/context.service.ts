@@ -51,7 +51,7 @@ export interface ContextResult {
 
 /**
  * Union of `brandScopes` across a set of (already active-team-filtered) team memberships. The one
- * traversal both `getUserAllowedBrandIds` (single user) and `resolveBrandAccess`
+ * traversal both `getUserAllowedBrandIds` (single user) and `brandAccessByUser`
  * (`calendarAudience.service.ts`, batched multi-user) share — they fetch differently-shaped rows
  * for different reasons (the batched path also filters `isActive`/`pendingApproval`, which this
  * one deliberately doesn't do), but the "team → brandScopes → union" step itself is identical and

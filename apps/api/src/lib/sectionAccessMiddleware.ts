@@ -8,7 +8,7 @@
 import { TRPCError } from '@trpc/server';
 
 import {
-  childSectionsOf,
+  isLeafSection,
   effectiveSectionAccess,
   type Section,
 } from '@luke/core';
@@ -27,7 +27,7 @@ import { t } from './t';
  *   built, at module load, so the API does not start with such a guard.
  */
 export function withSectionAccess(section: Section) {
-  if (childSectionsOf(section).length > 0) {
+  if (!isLeafSection(section)) {
     throw new Error(
       `withSectionAccess('${section}'): a section with children cannot guard a procedure — name the section the procedure belongs to`
     );

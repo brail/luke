@@ -24,7 +24,7 @@
  * Both implement the same predicate — notifications must never exceed what the read path grants,
  * and vice versa.
  *
- * `resolveBrandAccess` is `P_access` alone, exported because the calendar digest also needs
+ * `brandAccessByUser` is `P_access` alone, exported because the calendar digest also needs
  * it on delete-audit snapshots, where the event no longer exists to resolve `P_relevance` from.
  */
 
@@ -53,7 +53,7 @@ export function teamGrantsFunctionAndBrand(functionId: string, brandId: string):
  * Accepts a transaction client too: the event dialog's save validates a grantee's brand access
  * inside its own `$transaction` (`applyEventShares`, #256).
  */
-export async function resolveBrandAccess(
+export async function brandAccessByUser(
   userIds: string[],
   prisma: PrismaClient | Prisma.TransactionClient
 ): Promise<Map<string, Set<string> | null>> {
@@ -83,7 +83,7 @@ export async function resolveBrandAccess(
 }
 
 /**
- * Applies `P_access` given a `resolveBrandAccess` map entry: `undefined` (not in the map) means
+ * Applies `P_access` given a `brandAccessByUser` map entry: `undefined` (not in the map) means
  * excluded — inactive, pending, or never resolved — `null` means a `*:*` holder (unrestricted), otherwise
  * membership in the set is required. The one place this three-way check is written, so every call
  * site stays correct if `P_access`'s definition of "covers" ever changes.
@@ -243,7 +243,7 @@ export async function resolveEventAudience(
   )];
 
   const [accessMap, usersByBrand] = await Promise.all([
-    resolveBrandAccess([...allCandidateIds], prisma),
+    brandAccessByUser([...allCandidateIds], prisma),
     usersWithBrandAccess(brandIdsNeedingFallback, prisma),
   ]);
 

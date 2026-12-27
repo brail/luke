@@ -1,4 +1,5 @@
-import type { Prisma } from '@luke/db';
+import { fullName } from '@luke/core';
+import type { Prisma, PrismaClient } from '@luke/db';
 
 /**
  * A person named in a record another user reads — a team member, an assignee, a share candidate:
@@ -18,3 +19,8 @@ export const PERSON_REFERENCE_ORDER = [
   { firstName: 'asc' },
   { id: 'asc' },
 ] as const satisfies Prisma.UserOrderByWithRelationInput[];
+
+/** The caller's name as the author of a file they export; the session's username if their row is gone. */
+export async function exportAuthor(prisma: PrismaClient, caller: { id: string; username: string }): Promise<string> {
+  return fullName((await prisma.user.findUnique({ where: { id: caller.id }, select: PERSON_REFERENCE_SELECT })) ?? caller);
+}

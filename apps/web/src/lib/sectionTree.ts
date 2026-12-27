@@ -1,6 +1,7 @@
 import {
   ancestorSectionsOf,
   childSectionsOf,
+  isLeafSection,
   isGloballyDisabled,
   sectionEnum,
   type Section,
@@ -43,7 +44,7 @@ function switchableLeaves(section: Section, disabledSections: readonly Section[]
 
 /** Every section without children. */
 export function leafSections(): Section[] {
-  return sectionEnum.options.filter(section => childSectionsOf(section).length === 0);
+  return sectionEnum.options.filter(isLeafSection);
 }
 
 /** `true` when the kill switch leaves nothing to switch under the section. */

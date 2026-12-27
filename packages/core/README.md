@@ -37,7 +37,7 @@ Shared, runtime-neutral contracts for the Luke monorepo: Zod schemas and their i
 | `refusedRoleDefaults`, `SectionPermissionMissingError` | The `(role, leaf)` pairs a role-defaults map turns on without the leaf's permission (ADR-043), and the error `setRbacSectionDefaultsTx` throws with that list before it writes |
 | `isGloballyDisabled` | Layer 0: whether the kill switch covers a section or any section it is nested under; shared by the resolver and the access dialogs |
 | `sectionAccessDefaultsSchema`, `SectionDefault` | The stored per-role section defaults: partial over roles and sections, `'enabled'`, `'disabled'` or `'auto'` |
-| `parentSectionOf`, `childSectionsOf`, `ancestorSectionsOf` | The section tree, derived from the dot notation of `sectionEnum` |
+| `parentSectionOf`, `childSectionsOf`, `ancestorSectionsOf`, `isLeafSection` | The section tree, derived from the dot notation of `sectionEnum` |
 | `sectionEnum`, `SECTION_TO_PERMISSION`, `SECTION_ACCESS_DEFAULTS` | The three declarations that must move together when a navigation section is added |
 
 ### Utilities and storage

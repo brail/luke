@@ -27,7 +27,7 @@ import { PERSON_REFERENCE_SELECT } from '../lib/personReference';
 import { lockRow } from '../lib/rowLock';
 
 import { callerEventVisibility, type BrandScopeCtx } from './brandScope.service';
-import { eventVisibilityWhere, hasBrandAccess, resolveBrandAccess } from './calendarAudience.service';
+import { eventVisibilityWhere, hasBrandAccess, brandAccessByUser } from './calendarAudience.service';
 import { calendarGuard, exemptTransaction, guardedOrExempt, guardedTransaction, type EditGuard, type GuardedTx } from './editLock.service';
 import { visibilityOf } from './eventMasking.service';
 import {
@@ -710,7 +710,7 @@ async function applyEventShares(
         message: "L'evento non ha funzioni ed è già visibile a tutto il brand: assegnagli una funzione prima di condividerlo con singole persone",
       });
     }
-    const accessMap = await resolveBrandAccess([...delta.grant], tx);
+    const accessMap = await brandAccessByUser([...delta.grant], tx);
     const rejectedIds = delta.grant.filter(userId => !hasBrandAccess(accessMap.get(userId), event.brandId));
     if (rejectedIds.length > 0) {
       const rejected = await tx.user.findMany({ where: { id: { in: rejectedIds } }, select: PERSON_REFERENCE_SELECT });
