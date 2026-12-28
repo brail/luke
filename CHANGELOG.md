@@ -4,6 +4,116 @@ All notable changes to Luke are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+## [3.1.0-rc.5] - 2026-12-28
+
+### Added
+- **api**: Add a storage sweep for files no record names
+- **api**: Refuse outbound calls on non-production instances unless allowed
+
+### Changed
+- **core**: Define backup statuses once and share them with api and web
+- **api**: Remove the procedures nothing calls
+- **api**: Stop returning decrypted values from the config router
+- **api**: Remove the file clean-up that never ran
+- **api**: Remove the one-phase brand logo upload
+- **web**: Draw the order-portfolio and KIMO tabs with one component each
+- **web**: Reuse the logo and the load-more button
+- **nav**: Run the order-portfolio and KIMO syncs from one scheduler
+- **api**: Take row locks through one helper
+- Share display names and the leaf-section rule
+- **auth**: Resolve the local identity by one shared rule
+- **core**: Name the data directory once
+- Delete the code nothing uses
+- **web**: Read form values with useWatch
+- **web**: Delete the unused sidebar skeleton
+- **web**: Stop writing refs while rendering the SSE hooks
+- **web**: Load the NAV sync forms without an effect
+
+### Dependencies
+- **deps**: Drop the @azure/msal-node override identity no longer needs
+
+### Documentation
+- **adr**: Record the start sweeps that assume one API instance
+- Mark citations of superseded ADRs
+- **tools**: Refuse citations of superseded ADRs without their marker
+- State the paged table and option list rule in CLAUDE.md
+- Write order portfolio in English prose and guard the term
+
+### Fixed
+- **api**: Delete the stored files of removed rows, groups and images
+- **web**: Send one row reorder per drag
+- **api**: Delete a brand logo's file when the logo is removed
+- **api**: Hold the planning edit lock until the guarded write commits
+- **web**: Keep mutation controls disabled while they run
+- **api**: Extend the planning edit lock to every calendar writer
+- **api**: Restore the database in one transaction
+- **api**: Finish a restore in one transaction and keep the instance's storage
+- **api**: Stop new work at once when a restore is asked, and wait for running work
+- **api**: Close the instance before a restore's safety snapshot and keep it closed on failure
+- **api**: Count NAV sync intervals from the stored last attempt
+- **api**: Come back closed after a restore interrupted by a restart
+- **api**: Forget every cached copy of restored data after a restore
+- **api**: Log failed backup cleanups and sweep leftovers at start
+- **api**: Minor correction to the restore flow
+- **api**: Answer refused deletes with the check, not a 500
+- **api**: Track detached request work so shutdown and tests wait
+- **api**: Hold a vendor hard delete's NAV check and audit its refusals
+- **api**: Drain running work at shutdown instead of disconnecting under it
+- **deps**: Lift tedious past GHSA-2mw9-3rwf-qwcg
+- **api**: Send buffered calendar notices after the shutdown drain
+- **deps**: Lift semver past GHSA-rfgr-cjwv-66j6
+- **nav**: Harden the SQL Server connection settings
+- **api**: Fail interrupted backup records at start and drop their files
+- **deps**: Lift vite past GHSA-p4f5-76q4-ffq7
+- **api**: Keep backup states final and reap only unowned records
+- **test**: Give every vitest config its own module cache
+- **web**: Disable backup delete while the backup is running
+- **api**: Hold the vendor NAV unlink's rows check and audit its refusals
+- **web**: Derive cookie and transport security from the public URL
+- Retry only failures a retry can change
+- **web**: Price revisions with their own brand, and fix entry, sort and fullscreen
+- One margin unit, one decimal in exports, worst-quotation row status
+- **api**: Page lists by keyset and serve whole option sets
+- **web**: Load every page of admin tables and option lists
+- **api**: Audit calendar notes, closure prefill and confirm, manual sales syncs
+- **api**: Answer each manual replica sync outcome for what it is
+- List only active brands and seasons unless includeInactive
+- **api**: Skip scheduled NAV syncs while the configuration is incomplete
+- **deps**: Lift mysql2 past GHSA-f763-mv98-7rv9
+- **core**: Mark inactive values with a phrase per kind
+- **deps**: Lift es-toolkit past GHSA-mc5p-3gj7-h877
+- **api**: Remove the unused catalog reorder and flag audit rows without a target
+- **web**: Show failed loads and explain the calendar commands a role cannot use
+- **api**: Bound every input array
+- **web**: Stop refused saves from surfacing as unhandled rejections
+- **api**: Release the restore lockdown when the migrations cannot be read
+- **calendar**: Publish events that need more calendars than one sweep creates
+- **web**: Remove the import/export page that reported imports it never made
+- **api**: Let a process that imports the rate limits exit
+- **web**: Scroll the day view to the current hour on coming back to today
+- **web**: Start the brand dialog afresh at every opening
+- **web**: Keep the pricing variant and result the user works on
+- **web**: Stop dialogs from losing what is being typed
+- **web**: Keep the sidebar groups the user opens and closes
+- **web**: Take decimals as typed in pricing and merchandising
+- **web**: Keep the maintenance lock screen usable over an open dialog
+- **web**: Tie form controls to their label and error
+- **api**: Keep a disk failure from misleading the restore marker
+
+### Maintenance
+- **ops**: Retire the RC refresh script
+- **web**: Generate route types before the typecheck
+- **security**: Drop the stale glob exception from osv-scanner
+- **security**: Renew the unzipper exception to 2027-04-08
+- **web**: Refuse an awaited mutateAsync whose refusal nobody handles
+- **core**: Mark the configuration keys nothing reads as deprecated
+- Refuse unused files, exports and dependencies
+- **web**: Delete the empty lint suppressions file
+
+### Performance
+- **db**: Index the stored-file key columns
+- **web**: Load stored pictures only when they near the screen
+
 ## [3.1.0-rc.4] - 2026-12-09
 
 ### Added
