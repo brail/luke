@@ -2,8 +2,6 @@
 
 import { type ReactNode, useRef } from 'react';
 
-import { useMaintenanceLocked } from '../hooks/useMaintenanceLocked';
-
 import { Dialog, DialogContent, DialogTitle } from './ui/dialog';
 
 
@@ -29,11 +27,8 @@ interface FullscreenOverlayProps {
 export function FullscreenOverlay({ open, onOpenChange, title, meta, actions, children }: FullscreenOverlayProps) {
   // Opened by state, not by a `DialogTrigger`: Radix has no control to give the focus back to.
   const opener = useRef<Element | null>(null);
-  // A modal holds the focus and the pointer: over the maintenance lock screen it would leave that
-  // screen unusable. It steps aside while the lock is on, and comes back after it.
-  const locked = useMaintenanceLocked();
   return (
-    <Dialog open={open && !locked} onOpenChange={onOpenChange}>
+    <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent
         showCloseButton={false}
         aria-describedby={undefined}

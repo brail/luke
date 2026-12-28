@@ -1,19 +1,12 @@
 import { useState } from 'react';
 import { toast, Toaster } from 'sonner';
-import { beforeEach, expect, onTestFinished, test, vi } from 'vitest';
+import { expect, onTestFinished, test, vi } from 'vitest';
 import { userEvent } from 'vitest/browser';
 import { render } from 'vitest-browser-react';
 
 import { FullscreenOverlay } from '../FullscreenOverlay';
 import { Button } from '../ui/button';
 import { Popover, PopoverContent, PopoverTrigger } from '../ui/popover';
-
-const maintenance = vi.hoisted(() => ({ locked: false }));
-vi.mock('../../hooks/useMaintenanceLocked', () => ({ useMaintenanceLocked: () => maintenance.locked }));
-
-beforeEach(() => {
-  maintenance.locked = false;
-});
 
 /**
  * The collection layout and the calendar show their table over the whole page. Escape pressed in a
@@ -92,19 +85,6 @@ test('closing it gives the focus back to the control that opened it', async () =
   await userEvent.keyboard('{Escape}');
 
   await expect.element(opener).toHaveFocus();
-});
-
-test('steps aside while the maintenance lock screen covers the page, and comes back after it', async () => {
-  const screen = await render(<Page />);
-  await expect.element(screen.getByRole('dialog', { name: 'Collection Layout' })).toBeVisible();
-
-  maintenance.locked = true;
-  await screen.rerender(<Page />);
-  await expect.element(screen.getByRole('dialog', { name: 'Collection Layout' })).not.toBeInTheDocument();
-
-  maintenance.locked = false;
-  await screen.rerender(<Page />);
-  await expect.element(screen.getByRole('dialog', { name: 'Collection Layout' })).toBeVisible();
 });
 
 test('a toast shown over it can be used, and does not close it', async () => {

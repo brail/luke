@@ -1,10 +1,10 @@
 'use client';
 
+import { usePathname } from 'next/navigation';
 import { useEffect, useRef, useState } from 'react';
 
 import { getMaintenanceUrgencyTier } from '@luke/core';
 
-import { useMaintenanceLocked } from '../../hooks/useMaintenanceLocked';
 import { useMaintenanceStatus } from '../../hooks/useMaintenanceStatus';
 import { usePermission } from '../../hooks/usePermission';
 import {
@@ -21,13 +21,20 @@ import { MaintenanceBanner } from './MaintenanceBanner';
 import { MaintenanceLockScreen } from './MaintenanceLockScreen';
 
 /**
+ * The pages never covered: an administrator signed out during a window must reach the login form to
+ * end it, the recovery link (`/auth/reset?token=…`) must work, and signing out stays reachable as a
+ * plain address (`/logout`, #238).
+ */
+const UNCOVERED_PATHS = ['/login', '/auth/reset', '/logout'];
+
+/**
  * Global maintenance-mode UI, mounted once at the root provider tree (before `{children}`,
  * so the banner renders above the entire app including the sidebar layout).
  *
  * - `SCHEDULED`: persistent top banner with a live countdown, plus a blocking "Ho capito"
  *   alert dialog re-shown at each `warningLeadMinutes` threshold the backend confirms crossed.
  * - `ACTIVE`, signed-in non-admin: full-screen lock via `MaintenanceLockScreen` on every page but
- *   the uncovered ones (`useMaintenanceLocked`): there the API itself refuses a login from whoever
+ *   the uncovered ones (`UNCOVERED_PATHS`): there the API itself refuses a login from whoever
  *   cannot bypass maintenance, a reset link still works, and the sign-out confirmation stays reachable.
  * - `ACTIVE`, admin: discrete top banner only, never locked out.
  *
@@ -37,9 +44,10 @@ import { MaintenanceLockScreen } from './MaintenanceLockScreen';
 export function MaintenanceGate() {
   const { state } = useMaintenanceStatus();
   const { can } = usePermission();
-  const locked = useMaintenanceLocked();
+  const pathname = usePathname();
   // Whoever bypasses maintenance keeps working through it — the server's rule (`bypassesMaintenance`).
   const bypasses = can('maintenance:update');
+  const locked = state?.status === 'ACTIVE' && !bypasses && !UNCOVERED_PATHS.includes(pathname);
 
   const isScheduled = state?.status === 'SCHEDULED';
 
