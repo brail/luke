@@ -104,6 +104,9 @@ const FormLabel = React.forwardRef<
 });
 FormLabel.displayName = 'FormLabel';
 
+/** What `FormControl` hands to its child, for a control that forwards it to the element taking the focus. */
+export type FormControlProps = Pick<React.ComponentPropsWithoutRef<'div'>, 'id' | 'aria-describedby' | 'aria-invalid'>;
+
 const FormControl = React.forwardRef<
   React.ElementRef<typeof Slot>,
   React.ComponentPropsWithoutRef<typeof Slot>

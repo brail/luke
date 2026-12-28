@@ -103,3 +103,12 @@ test('a failure is not shown again when the dialog reopens', async () => {
   await expect.element(screen.getByLabelText('Passphrase')).toHaveValue('');
   expect(screen.getByRole('alert').elements()).toHaveLength(0);
 });
+
+test('without a package, the drop zone is described by the error', async () => {
+  const screen = await render(<BackupImportDialog open onOpenChange={vi.fn()} onImported={vi.fn()} />);
+  await screen.getByLabelText('Passphrase').fill('a passphrase');
+  await screen.getByRole('button', { name: 'Importa' }).click();
+
+  await expect.element(screen.getByRole('button', { name: /^Trascina qui il file/ }))
+    .toHaveAccessibleDescription('Seleziona un pacchetto .lukebak');
+});

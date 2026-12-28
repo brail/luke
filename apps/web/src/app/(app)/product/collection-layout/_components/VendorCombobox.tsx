@@ -15,6 +15,7 @@ import {
   CommandItem,
   CommandList,
 } from '../../../../../components/ui/command';
+import { type FormControlProps } from '../../../../../components/ui/form';
 import {
   Popover,
   PopoverContent,
@@ -28,7 +29,7 @@ export type VendorListItem = RouterOutputs['vendors']['list']['items'][number];
 
 type VendorOption = Pick<Vendor, 'id' | 'name' | 'nickname'>;
 
-interface VendorComboboxProps {
+interface VendorComboboxProps extends FormControlProps {
   value: string | null;
   /** The vendor the row already has, labelled whatever the search returns. */
   selectedVendor?: VendorOption | null;
@@ -53,7 +54,7 @@ const labelOf = (vendor: VendorOption) => vendor.nickname ?? vendor.name;
  * @param selectedVendor - The row's current vendor, for its label.
  * @param onChange - Called with the new vendor ID and vendor, or nulls on clear.
  */
-export function VendorCombobox({ value, selectedVendor, onChange, disabled }: VendorComboboxProps) {
+export function VendorCombobox({ value, selectedVendor, onChange, disabled, ...controlProps }: VendorComboboxProps) {
   const [open, setOpen] = useState(false);
   const [search, setSearch] = useState('');
   const [debouncedSearch, setDebouncedSearch] = useState('');
@@ -85,6 +86,7 @@ export function VendorCombobox({ value, selectedVendor, onChange, disabled }: Ve
     <Popover open={open} onOpenChange={handleOpenChange}>
       <PopoverTrigger asChild>
         <Button
+          {...controlProps}
           variant="outline"
           role="combobox"
           aria-expanded={open}

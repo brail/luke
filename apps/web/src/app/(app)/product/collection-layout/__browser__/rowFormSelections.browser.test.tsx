@@ -105,7 +105,13 @@ test('a quotation is offered the parameter sets of the picked vendor', async () 
   };
   expect(await sets()).toEqual(['— Nessuno —', 'Pelle (USD/EUR)', 'Tessuto (USD/EUR)']);
 
-  await screen.getByText('Seleziona fornitore…').click();
+  await screen.getByRole('combobox', { name: 'Fornitore' }).click();
   await screen.getByRole('option', { name: 'Conceria' }).click();
   expect(await sets()).toEqual(['— Nessuno —', 'Tessuto (USD/EUR)']);
+});
+
+test('a click on the label of the vendor opens its list', async () => {
+  const screen = await renderDrawer();
+  await screen.getByText('Fornitore', { exact: true }).click();
+  await expect.element(screen.getByPlaceholder('Cerca fornitore…')).toHaveFocus();
 });

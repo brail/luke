@@ -2,6 +2,7 @@
 
 import { trpc } from '../lib/trpc';
 
+import { type FormControlProps } from './ui/form';
 import {
   Select,
   SelectContent,
@@ -19,7 +20,7 @@ const OPTIONS = [
   { value: 'BOTH', label: 'Entrambi' },
 ] as const;
 
-interface Props {
+interface Props extends FormControlProps {
   value: string;
   onValueChange: (value: string) => void;
   disabled?: boolean;
@@ -35,7 +36,7 @@ interface Props {
  * vendor at compute time — an event applies to a whole planning group (many rows, potentially
  * many vendors), so there's no single "the" vendor country to show at the event level.
  */
-export function CalendarDaysRelevanceSelect({ value, onValueChange, disabled }: Props) {
+export function CalendarDaysRelevanceSelect({ value, onValueChange, disabled, ...controlProps }: Props) {
   const { data: company } = trpc.company.profile.get.useQuery(undefined, {
     enabled: value === 'COMPANY' || value === 'BOTH',
     staleTime: 5 * 60 * 1000,
@@ -44,7 +45,7 @@ export function CalendarDaysRelevanceSelect({ value, onValueChange, disabled }: 
   return (
     <div className="space-y-1">
       <Select value={value} onValueChange={onValueChange} disabled={disabled}>
-        <SelectTrigger><SelectValue /></SelectTrigger>
+        <SelectTrigger {...controlProps}><SelectValue /></SelectTrigger>
         <SelectContent>
           <SelectItem value={NO_RELEVANCE_VALUE}>— Nessuna (giorni di calendario) —</SelectItem>
           {OPTIONS.map(o => <SelectItem key={o.value} value={o.value}>{o.label}</SelectItem>)}

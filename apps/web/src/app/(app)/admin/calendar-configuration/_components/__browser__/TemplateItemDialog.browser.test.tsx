@@ -41,8 +41,7 @@ const dialog = (siblingItems: { id: string; title: string; phaseId: string | nul
 );
 
 async function choosePhase(screen: Awaited<ReturnType<typeof render>>, label: string) {
-  // The first combobox of the form is the phase.
-  await screen.getByRole('combobox').nth(0).click();
+  await screen.getByRole('combobox', { name: 'Fase', exact: true }).click();
   await screen.getByRole('option', { name: label }).click();
 }
 
@@ -167,4 +166,10 @@ test('reopened after an unsaved edit, it starts from its item, and a new item is
   await expect.element(title).toHaveValue('');
   await choosePhase(screen, 'Prototipo');
   await expect.element(offset).toHaveValue(50);
+});
+
+test('the deadline count is named by its label', async () => {
+  const screen = await render(dialog());
+
+  await expect.element(screen.getByRole('combobox', { name: 'Conteggio giorni scadenza' })).toBeVisible();
 });

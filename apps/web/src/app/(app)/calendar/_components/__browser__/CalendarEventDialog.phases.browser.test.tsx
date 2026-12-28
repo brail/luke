@@ -124,3 +124,9 @@ test('a new event is offered the phases still free in the picked planning group'
   await phase.click();
   await expect.element(screen.getByRole('option', { name: 'Design' })).toBeVisible();
 });
+
+test('the deadline count is named by its label', async () => {
+  const screen = await renderDialog(eventOn('design'));
+
+  await expect.element(screen.getByRole('combobox', { name: 'Conteggio giorni scadenza' })).toBeVisible();
+});

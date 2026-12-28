@@ -183,12 +183,12 @@ function TemplateItemForm({ open, onClose, onSaved, templateId, item, availableF
         </div>
 
         <div className="space-y-1">
-          <Label>Fase</Label>
+          <Label htmlFor="phaseId">Fase</Label>
           <Controller
             name="phaseId"
             control={control}
             render={({ field }) => (
-              <PhaseSelect value={field.value} onValueChange={value => { field.onChange(value); proposeOffset(value); }} phases={phaseOptions} />
+              <PhaseSelect id="phaseId" value={field.value} onValueChange={value => { field.onChange(value); proposeOffset(value); }} phases={phaseOptions} />
             )}
           />
           <p className="text-xs text-muted-foreground">
@@ -197,12 +197,12 @@ function TemplateItemForm({ open, onClose, onSaved, templateId, item, availableF
         </div>
 
         <div className="space-y-1">
-          <Label>Conteggio giorni scadenza</Label>
+          <Label htmlFor="calendarDaysRelevance">Conteggio giorni scadenza</Label>
           <Controller
             name="calendarDaysRelevance"
             control={control}
             render={({ field }) => (
-              <CalendarDaysRelevanceSelect value={field.value} onValueChange={field.onChange} />
+              <CalendarDaysRelevanceSelect id="calendarDaysRelevance" value={field.value} onValueChange={field.onChange} />
             )}
           />
           <p className="text-xs text-muted-foreground">

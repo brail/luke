@@ -6,8 +6,9 @@ import { toast } from 'sonner';
 import { cn } from '../../lib/utils';
 
 import { Button } from './button';
+import { type FormControlProps } from './form';
 
-interface FileDropZoneProps {
+interface FileDropZoneProps extends FormControlProps {
   onFile: (file: File) => void;
   accept?: string[];
   maxSizeMB?: number;
@@ -23,6 +24,7 @@ export function FileDropZone({
   disabled,
   className,
   children,
+  ...controlProps
 }: FileDropZoneProps) {
   // An image upload takes a paste: a click selects the area, and the picker opens from `Sfoglia…`
   // or with Enter (#54). Any other file, as an import dialog takes, opens the picker on a click.
@@ -101,6 +103,7 @@ export function FileDropZone({
 
   return (
     <div
+      {...controlProps}
       className={cn(
         'transition-[box-shadow,background-color]',
         !openOnClick && !disabled && 'outline-none focus-within:ring-2 focus-within:ring-ring',
