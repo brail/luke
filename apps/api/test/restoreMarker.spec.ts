@@ -11,6 +11,7 @@ import { join } from 'path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import {
+  discardRestoreMarker,
   imageLatestMigration,
   readRestoreMarker,
   removeRestoreMarker,
@@ -73,6 +74,24 @@ describe('restore marker', () => {
   ])('reads %s as unreadable', async (_case, content) => {
     await mkdir(join(dir, 'luke'), { recursive: true });
     await writeFile(restoreMarkerPath(), content);
+    expect(await readRestoreMarker()).toMatchObject({ kind: 'unreadable' });
+  });
+});
+
+describe('discarding a refused restore\'s marker (#368)', () => {
+  it('removes its own, leaves another restore\'s, and is harmless without one', async () => {
+    await discardRestoreMarker(MARKER.restoreId);
+    await writeRestoreMarker(MARKER);
+    await discardRestoreMarker('trace-2');
+    expect(await readRestoreMarker()).toEqual({ kind: 'valid', marker: MARKER });
+    await discardRestoreMarker(MARKER.restoreId);
+    expect(await readRestoreMarker()).toEqual({ kind: 'absent' });
+  });
+
+  it('leaves an unreadable one and says so', async () => {
+    await mkdir(join(dir, 'luke'), { recursive: true });
+    await writeFile(restoreMarkerPath(), '{ not json');
+    await expect(discardRestoreMarker(MARKER.restoreId)).rejects.toThrow();
     expect(await readRestoreMarker()).toMatchObject({ kind: 'unreadable' });
   });
 });

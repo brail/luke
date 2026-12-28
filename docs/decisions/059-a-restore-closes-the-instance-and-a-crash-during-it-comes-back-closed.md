@@ -64,3 +64,9 @@ On 2026-12-13 the owner approved the design below, after two independent reviews
   and maintenance in the same way until a restart.
 - The marker is per volume and the waits are per process: the single-instance constraint stands
   ([ADR-011](011-single-instance-scaling-constraint.md)).
+
+## Errata
+
+Appended under [ADR-030](030-documentation-architecture-canonical-language-and-historical-records.md); the sections above are unchanged.
+
+- **2026-12-28 — Decision 4, "Only ending maintenance removes it".** Since the commit that adds this entry, a restore refused before its close is stored, because its marker could not be prepared or written, also removes a marker that reached the disk. It removes only one that carries its own `restoreId`. Once the close is stored, only ending maintenance removes the marker, as decided.

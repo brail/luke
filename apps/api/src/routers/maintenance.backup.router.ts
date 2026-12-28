@@ -37,6 +37,7 @@ import { classifySchemaCompatibility, runMigrationBridgeJob } from '../lib/backu
 import { neutralizeStagedRestore, type NeutralizationReport } from '../lib/backup/nonProductionRestore';
 import {
   assertStorageNotHeld,
+  discardRestoreMarker,
   holdStorageForState,
   imageLatestMigration,
   restoreMarkerPath,
@@ -769,6 +770,10 @@ export const backupRouter = router({
               await writeRestoreMarker(marker);
             } catch (err) {
               ctx.logger.error({ err, path: restoreMarkerPath() }, 'Restore: the restore marker could not be prepared or written; nothing was touched');
+              // Before the audit row, which can fail too: left behind, it would close the next start.
+              await discardRestoreMarker(marker.restoreId).catch((discardErr: unknown) => {
+                ctx.logger.error({ err: discardErr, path: restoreMarkerPath() }, 'Restore: could not confirm the removal of the refused restore\'s marker');
+              });
               await auditRestoreFailure('INTERNAL_SERVER_ERROR');
               throw new TRPCError({
                 code: 'INTERNAL_SERVER_ERROR',

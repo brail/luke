@@ -121,6 +121,17 @@ export async function removeRestoreMarker(): Promise<void> {
 }
 
 /**
+ * Removes the marker of a restore refused before its close: a write that fails after its rename leaves
+ * one behind. Another restore's marker stays; so does an unreadable one, which may be another's, and
+ * its cause is thrown.
+ */
+export async function discardRestoreMarker(restoreId: string): Promise<void> {
+  const read = await readRestoreMarker();
+  if (read.kind === 'unreadable') throw read.cause;
+  if (read.kind === 'valid' && read.marker.restoreId === restoreId) await removeRestoreMarker();
+}
+
+/**
  * Why storage is held (#311): the interrupted restore's tail is pending, its state could not be
  * determined, or the marker could not be read. In each the database may hold the backup's storage
  * settings, and serving a provider built from them would read and write another store.

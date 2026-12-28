@@ -26,6 +26,7 @@ import { backupBlobKey, backupMetaKey } from '../src/lib/backup/dumpPipeline';
 import { bridgeDatabaseName } from '../src/lib/backup/migrationBridge';
 import { RESTORE_STAGING_DATABASE } from '../src/lib/backup/nonProductionRestore';
 import * as pgConnection from '../src/lib/backup/pgConnection';
+import * as restoreMarker from '../src/lib/backup/restoreMarker';
 import {
   imageLatestMigration,
   readRestoreMarker,
@@ -133,6 +134,16 @@ async function expectClosedAndTold(marker: RestoreMarker, outcome: string) {
   expect(await notices()).toHaveLength(1);
 }
 
+/** A restart under the same image completes the pending tail; the outcome is not told twice. */
+async function expectRestartCompletesTail(marker: RestoreMarker) {
+  releaseStorageHoldForTests();
+  await restart();
+  expect(storageHoldReason()).toBeNull();
+  expect(await schemaExists(marker.stashSchema)).toBe(false);
+  expect(await outcomeRows(marker)).toHaveLength(1);
+  expect(await notices()).toHaveLength(1);
+}
+
 describe('restart after an interrupted restore', () => {
   it('does nothing without a marker', async () => {
     await restart();
@@ -223,13 +234,18 @@ describe('restart after an interrupted restore', () => {
     })).rejects.toMatchObject({ code: 'PRECONDITION_FAILED' });
     expect(await readRestoreMarker()).toMatchObject({ kind: 'valid', marker: { phase: 'applying' } });
 
-    // A restart under the same image completes it; the outcome is not told twice.
-    releaseStorageHoldForTests();
+    await expectRestartCompletesTail(marker);
+  });
+
+  it('unreadable image migrations leave the tail pending and storage held; a restart completes it (#368)', async () => {
+    const marker = await tailPending();
+    vi.spyOn(restoreMarker, 'imageLatestMigration').mockRejectedValueOnce(new Error('EACCES'));
     await restart();
-    expect(storageHoldReason()).toBeNull();
-    expect(await schemaExists(marker.stashSchema)).toBe(false);
-    expect(await outcomeRows(marker)).toHaveLength(1);
-    expect(await notices()).toHaveLength(1);
+    await expectClosedAndTold(marker, 'restored-tail-pending');
+    expect(storageHoldReason()).toBe('tail-pending');
+    expect(await readRestoreMarker()).toMatchObject({ kind: 'valid', marker: { phase: 'applying' } });
+
+    await expectRestartCompletesTail(marker);
   });
 
   it('replaying after the tail: restored, files not replayed', async () => {

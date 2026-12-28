@@ -126,13 +126,13 @@ async function recover(prisma: PrismaClient, marker: RestoreMarker, log: Recover
     });
   if (state !== 'restored-tail-pending') return { state, ...none };
 
-  // The tail is completed only by the image that wrote it; the entrypoint refuses another one.
-  const latest = await imageLatestMigration();
-  if (latest !== marker.imageMigrationName) {
-    log.error({ latest, expected: marker.imageMigrationName }, 'Restore recovery: another image; the pending tail is not completed');
-    return { state, ...none };
-  }
   try {
+    // The tail is completed only by the image that wrote it; the entrypoint refuses another one.
+    const latest = await imageLatestMigration();
+    if (latest !== marker.imageMigrationName) {
+      log.error({ latest, expected: marker.imageMigrationName }, 'Restore recovery: another image; the pending tail is not completed');
+      return { state, ...none };
+    }
     const tail = await completeRestoreTail(prisma, {
       stashSchema: marker.stashSchema,
       preserveAuditLog: marker.preserveAuditLog,
@@ -141,7 +141,7 @@ async function recover(prisma: PrismaClient, marker: RestoreMarker, log: Recover
     log.info(tail, 'Restore recovery: pending tail completed');
     return { state: 'restored', storageKeysDiffering: tail.storageKeysDiffering };
   } catch (err) {
-    log.error({ err }, 'Restore recovery: the pending tail failed; storage stays held until a restart completes it');
+    log.error({ err }, 'Restore recovery: the pending tail was not completed; storage stays held until a restart completes it');
     return { state, ...none };
   }
 }

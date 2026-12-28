@@ -8,6 +8,8 @@
  * and settings. Real HTTP pipeline through `inject`: global limiter, tRPC adapter and raw routes.
  */
 
+import { chmod, mkdir, rmdir } from 'fs/promises';
+
 import cookie from '@fastify/cookie';
 import multipart from '@fastify/multipart';
 import rateLimit from '@fastify/rate-limit';
@@ -26,8 +28,9 @@ import { BACKUP_WORK_RUNNING, RESTORE_CLOSING, RESTORE_RUNNING } from '../src/li
 import * as importPipeline from '../src/lib/backup/importPipeline';
 import * as migrationBridge from '../src/lib/backup/migrationBridge';
 import * as restoreMarker from '../src/lib/backup/restoreMarker';
-import { readRestoreMarker, releaseStorageHoldForTests, storageHoldReason } from '../src/lib/backup/restoreMarker';
+import { readRestoreMarker, releaseStorageHoldForTests, restoreMarkerPath, storageHoldReason } from '../src/lib/backup/restoreMarker';
 import * as restorePipeline from '../src/lib/backup/restorePipeline';
+import { lukeDataDir } from '../src/lib/backup/workDirs';
 import { runBackupSchedulerTick } from '../src/lib/backupScheduler';
 import * as configManager from '../src/lib/configManager';
 import { setGlobalErrorHandler } from '../src/lib/error';
@@ -370,6 +373,15 @@ describe('a restore closes the instance before its safety snapshot (#311)', () =
     (await prisma.appConfig.findUnique({ where: { key: 'maintenance.mode.state' } }))?.value ?? '{}'
   ) as { status?: string };
   const failureRows = () => prisma.auditLog.count({ where: { action: 'BACKUP_RESTORE', result: 'FAILURE' } });
+  const expectRefusedBeforeClose = () => expect(restore()).rejects.toMatchObject({
+    code: 'INTERNAL_SERVER_ERROR',
+    message: expect.stringContaining('Restore annullato prima di toccare il database'),
+  });
+  const expectLeftOpen = async () => {
+    expect(refusedByRestoreLockdown('editor')).toBe(false);
+    expect((await storedState()).status).not.toBe('ACTIVE');
+    expect(await failureRows()).toBe(1);
+  };
 
   /** A mutation held open until `open()`, as another request's write in flight. */
   function heldMutation() {
@@ -440,9 +452,7 @@ describe('a restore closes the instance before its safety snapshot (#311)', () =
 
     expect(snapshot).not.toHaveBeenCalled();
     expect(apply).not.toHaveBeenCalled();
-    expect(refusedByRestoreLockdown('editor')).toBe(false);
-    expect((await storedState()).status).not.toBe('ACTIVE');
-    expect(await failureRows()).toBe(1);
+    await expectLeftOpen();
   });
 
   it('unreadable image migrations leave the instance open and unchanged, with its FAILURE row (#112)', async () => {
@@ -450,16 +460,43 @@ describe('a restore closes the instance before its safety snapshot (#311)', () =
     vi.spyOn(restoreMarker, 'imageLatestMigration').mockRejectedValueOnce(new Error('EACCES'));
     const apply = vi.spyOn(restorePipeline, 'applyStagedRestore');
 
-    await expect(restore()).rejects.toMatchObject({
-      code: 'INTERNAL_SERVER_ERROR',
-      message: expect.stringContaining('Restore annullato prima di toccare il database'),
-    });
+    await expectRefusedBeforeClose();
 
     expect(apply).not.toHaveBeenCalled();
-    expect(refusedByRestoreLockdown('editor')).toBe(false);
-    expect((await storedState()).status).not.toBe('ACTIVE');
-    expect(await failureRows()).toBe(1);
+    await expectLeftOpen();
     expect(await readRestoreMarker()).toMatchObject({ kind: 'absent' });
+  });
+
+  // Root ignores directory permissions.
+  it.skipIf(process.getuid?.() === 0)('a marker renamed into place but not synced goes with the refused restore (#368)', async () => {
+    await restoreMarker.removeRestoreMarker(); // an earlier test's
+    const dir = lukeDataDir();
+    await mkdir(dir, { recursive: true });
+    await chmod(dir, 0o300); // entries can change, the directory cannot be opened to sync it
+    try {
+      await expectRefusedBeforeClose();
+    } finally {
+      await chmod(dir, 0o700);
+    }
+
+    await expectLeftOpen();
+    expect(await readRestoreMarker()).toEqual({ kind: 'absent' });
+  });
+
+  it('a marker that cannot be written leaves an earlier restore\'s in place (#368)', async () => {
+    vi.spyOn(restorePipeline, 'applyStagedRestore').mockResolvedValue(RESTORE_TAIL);
+    await restore(); // leaves its marker
+    const earlier = await readRestoreMarker();
+    expect(earlier).toMatchObject({ kind: 'valid' });
+    const temp = `${restoreMarkerPath()}.tmp`;
+    await mkdir(temp); // the write fails before the rename
+    try {
+      await expectRefusedBeforeClose();
+    } finally {
+      await rmdir(temp);
+    }
+
+    expect(await readRestoreMarker()).toEqual(earlier);
   });
 
   it('a failed sign-out at the close stays closed, with its FAILURE row and outcome', async () => {
